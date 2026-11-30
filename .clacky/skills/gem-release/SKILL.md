@@ -203,7 +203,13 @@ Ask the user whether to use `--update-latest` before running the script.
 
 The script uses `set -euo pipefail` and stops on any failure. Common issues:
 
-- **Tests fail** → fix tests before re-running
+- **Tests fail** → triage before touching code. A failure count alone does not mean a regression:
+  1. Re-run the failing file on its own, then the whole suite once (`bundle exec rspec <file>` / `bundle exec rspec`).
+  2. Both green → it was a flake. Retry the script; do not change code to "fix" it.
+  3. Still red → it is real, fix it.
+  Check the same commit's CI run (`gh run list --branch main --limit 3`) as the tiebreaker — a green CI leg on identical code argues for a flake.
+  Known flaky spot: `spec/ui2/markdown_renderer_spec.rb` — the coloured-table rows at 94/95/134/184 columns and the box-diagram floating-label example failed as a one-off on v1.5.26 even though they stub `TTY::Screen.width`; they appear sensitive to load order and the real terminal size. Treat those five first.
+  A Step 2 failure leaves the version unbumped and the tree clean, so a plain retry costs one test run and nothing else.
 - **Web search smoke test fails (Bing)** → This often happens due to datacenter IP fingerprinting (anti-scrape blocking) returning irrelevant top-domain filler (like Mr.Bricolage). If you see "No ruby-related result from bing" during the smoke test:
   1. Manually run `bundle exec rspec spec/integration/web_search_smoke_spec.rb --tag smoke` to verify
   2. If it's the anti-scrape block, temporarily edit `spec/integration/web_search_smoke_spec.rb` to skip the relevance check on failure (e.g., using `skip "Bing returned anti-scrape garbage..."`)
