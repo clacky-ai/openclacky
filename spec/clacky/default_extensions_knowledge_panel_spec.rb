@@ -369,6 +369,16 @@ RSpec.describe "Knowledge management (store writes + API)" do
     let(:now) { Time.new(2026, 11, 20, 10, 30, 0, "+08:00") }
     let(:log_path) { File.join(File.expand_path(root), "stats", "2026-11.jsonl") }
 
+    # Hours and days are bucketed in the process's local zone, so the zone has
+    # to be pinned: these rows are written with +08:00 wall clock in mind.
+    around do |example|
+      tz = ENV["TZ"]
+      ENV["TZ"] = "Asia/Shanghai"
+      example.run
+    ensure
+      ENV["TZ"] = tz
+    end
+
     # A channel question: one row per ask, attributed to the conversation.
     def ask(question, hits: [], at: now, session: "s1", name: "微信 | 黄土标",
             channel: { platform: "weixin", channel_instance_id: "default", user_id: "u1" })
