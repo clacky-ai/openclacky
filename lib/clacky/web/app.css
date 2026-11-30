@@ -6949,7 +6949,7 @@ body {
 .ns-ctx-popover--model {
   position: fixed;
   /* Position will be calculated dynamically via JavaScript */
-  min-width: 15rem;
+  min-width: min(20rem, calc(100vw - 1.5rem));
   max-width: min(22rem, calc(100vw - 1.5rem));
   z-index: 1000;
   max-height: calc(100vh - 6rem);
