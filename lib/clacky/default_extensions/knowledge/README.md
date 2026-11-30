@@ -19,12 +19,17 @@ Open **Knowledge Base** in the sidebar — a full-page manager:
 
 - **Upload file**: saved into the location that is open (pick a folder first). One md, txt, PDF or Word (doc / docx / wps) file at a time. It is converted to text and opened in the editor for preview; fix anything you need, then click **Import** to save it. Cancel discards it.
 - **Import folder**: pick a folder in the system folder dialog (a folder on your own computer, also when the server runs in the cloud). After the browser asks you to confirm uploading N files, a list of the supported files found is shown by relative path; untick any you don't want, then Import uploads and saves them one by one, without per-file content preview. The picked folder is placed inside the current folder with its whole sub-folder structure kept, so importing several books gives one folder per book. The import is a one-off copy.
+- **Record audio**: talk instead of typing — each sentence is transcribed and appears in the dialog as you speak. Press **Stop recording** and everything recognised so far is kept: edit the title, choose the folder, then **Save to knowledge base** writes it as one document. **Tidy up with AI** rewrites the rough transcript with the current chat model — filler words dropped, every fact kept, split into paragraphs — and **Back to transcript** puts your own words back; transcripts over 20,000 characters skip the tidy-up but can still be saved. Nothing is saved unless you confirm.
+- Recording needs a secure page: use the `https://` address (or `localhost` on the machine running the server). Over plain `http://server-ip` the browser hides the microphone, and the page tells you so.
+- Voice recognition needs a speech-to-text (STT) model added in **Settings › Models**; without it the recorder says so and nothing is imported.
 - PDF and Word text is recognised automatically — scans and complex layouts may contain mistakes; you can open any document later to fix it.
 - **Delete**: documents and folders are moved to the trash and can be restored. A folder stays when its last document is deleted.
 
 ### Recall test
 
 Type a question the way a user would and see which passages the Knowledge Base agent retrieves. The top few results are marked "Used". Use it to check coverage and whether real wording finds the right document. The box remembers your last searches — click the clock icon to re-run one, or clear them all.
+
+The **Test questions** list on the right holds the questions you test most often: click one to run it straight away. Add with **+**, delete with the bin icon on hover. The list is saved with the Knowledge Base on the server, so everyone using this deployment sees the same questions.
 
 ### Asking questions
 

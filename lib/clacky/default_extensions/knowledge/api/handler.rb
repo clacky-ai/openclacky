@@ -13,6 +13,10 @@ require_relative "../lib/importer"
 class KnowledgeExt < Clacky::ApiExtension
   timeout 15
 
+  # Past this size the model either truncates silently or costs a lot for one
+  # click, so the panel refuses to tidy up and keeps the raw transcript.
+  MAX_SUMMARY_CHARS = 20_000
+
   # GET /api/ext/knowledge/entries
   get "/entries" do
     store = Clacky::Knowledge.store
@@ -105,6 +109,64 @@ class KnowledgeExt < Clacky::ApiExtension
     json(ok: true, path: rel)
   end
 
+  # GET /api/ext/knowledge/cases   recall-test question list
+  get "/cases" do
+    json(cases: Clacky::Knowledge.store.recall_cases)
+  end
+
+  # POST /api/ext/knowledge/cases  body: { cases: ["…"] }
+  # Whole-list replace: the panel keeps the order it shows.
+  post "/cases" do
+    list = json_body["cases"]
+    error!("cases must be an array", status: 422) unless list.is_a?(Array)
+    json(cases: Clacky::Knowledge.store.save_recall_cases(list))
+  end
+
+  # POST /api/ext/knowledge/transcribe  body: { audio_base64, mime_type? }
+  # One voice segment → text, for the "record audio" importer. Same STT path
+  # (and billing) as the meeting panel; nothing is stored here.
+  post "/transcribe", timeout: 120 do
+    b = json_body
+    audio = b["audio_base64"].to_s
+    error!("audio_base64 required", status: 422) if audio.empty?
+    mime = b["mime_type"].to_s.split(";").first.to_s.strip
+    mime = "audio/webm" if mime.empty?
+
+    result = call_stt(audio, mime)
+    unless result["success"]
+      # Missing STT is a settings gap, not a service failure — the panel turns
+      # this type into a message that points at the media settings row.
+      if result["error_type"] == "not_configured"
+        error!("No speech-to-text model is configured.", status: 422, error_type: "stt_not_configured")
+      else
+        error!(result["error"] || "STT failed", status: 502)
+      end
+    end
+    record_stt_usage(result)
+    json(text: result["text"].to_s.strip)
+  end
+
+  # POST /api/ext/knowledge/summarize  body: { text, lang? }
+  # Rewrites a raw transcript into written prose with the user's chat model —
+  # spoken notes ramble too much to file as they are. The panel keeps the raw
+  # text, so a failure here never loses anything.
+  post "/summarize", timeout: 180 do
+    b = json_body
+    text = b["text"].to_s.strip
+    error!("text required", status: 422) if text.empty?
+    error!("text too long (max #{MAX_SUMMARY_CHARS} characters)", status: 422) if text.length > MAX_SUMMARY_CHARS
+
+    result = call_llm(summary_prompt(text, b["lang"]))
+    unless result["success"]
+      if result["error_type"] == "not_configured"
+        error!("No chat model is configured.", status: 422, error_type: "llm_not_configured")
+      else
+        error!(result["error"] || "Summarize failed", status: 502)
+      end
+    end
+    json(text: result["text"])
+  end
+
   # POST /api/ext/knowledge/search  body: { query, limit? }
   # Same BM25 index the agent uses — shows what a question would retrieve.
   post "/search" do
@@ -174,5 +236,73 @@ class KnowledgeExt < Clacky::ApiExtension
       folder: entry.folder, source: entry.source, body: entry.body.strip,
       updated_at: File.mtime(entry.path).utc.iso8601
     }
+  end
+
+  # ── Voice import: STT + rewrite ────────────────────────────────────────────
+
+  private def call_stt(audio_base64, mime_type)
+    Clacky::Media::Generator.new(agent_config).generate_transcription(
+      audio_base64: audio_base64,
+      mime_type: mime_type
+    )
+  rescue StandardError => e
+    logger.error("STT call failed: #{e.message}")
+    { "success" => false, "text" => nil, "error" => e.message }
+  end
+
+  # Every transcribed segment costs money upstream, including the ones the
+  # user later edits away, so the ledger row is written per segment.
+  private def record_stt_usage(result)
+    require_relative "../../../billing/media_usage"
+    Clacky::Billing::MediaUsage.record(result, kind: "stt")
+  rescue StandardError => e
+    logger.warn("STT billing record failed: #{e.message}")
+  end
+
+  # One-off chat completion on the user's current model — the same card the
+  # agent uses, so there is nothing extra to configure.
+  private def call_llm(prompt)
+    config = agent_config
+    return { "success" => false, "error_type" => "not_configured" } unless config
+
+    opts = config.client_options
+    api_key = opts.delete(:api_key).to_s
+    return { "success" => false, "error_type" => "not_configured" } if api_key.empty?
+
+    require_relative "../../../client"
+    client = Clacky::Client.new(api_key, **opts)
+    text = client.send_message(prompt, model: config.model_name, max_tokens: 4000).to_s.strip
+    return { "success" => false, "error" => "empty response" } if text.empty?
+
+    { "success" => true, "text" => text }
+  rescue StandardError => e
+    logger.error("LLM call failed: #{e.message}")
+    { "success" => false, "error" => e.message }
+  end
+
+  private def summary_prompt(text, lang)
+    if lang.to_s.start_with?("en")
+      <<~PROMPT
+        The text below is a speech-to-text transcript of someone talking. Rewrite it as clean written prose for a knowledge base:
+        - Remove filler words ("um", "you know"), stutters, false starts and repetitions.
+        - Keep every fact, number, name and conclusion. Never add anything the transcript does not say.
+        - Split it into natural paragraphs; use short Markdown headings when several topics are covered.
+        - Output only the rewritten text. No preface, no explanation, no quotes around it.
+
+        Transcript:
+        #{text}
+      PROMPT
+    else
+      <<~PROMPT
+        下面是一段口头讲话的语音转写。请把它整理成通顺的书面文字，用于存入知识库：
+        - 删掉「嗯、那个、就是说」这类口头语，以及结巴、重复、说到一半改口的部分。
+        - 保留全部事实、数字、名称和结论，不要添加转写里没有的内容，不要编造。
+        - 按内容分成自然段落；涉及多个话题时可以用简短的小标题（Markdown）。
+        - 只输出整理后的正文，不要写前言、说明或引号。
+
+        转写原文：
+        #{text}
+      PROMPT
+    end
   end
 end

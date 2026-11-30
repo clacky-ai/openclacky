@@ -108,6 +108,36 @@ RSpec.describe "Knowledge management (store writes + API)" do
     end
   end
 
+  describe "recall test cases" do
+    it "starts empty and keeps the list beside kb.yml, outside entries/" do
+      expect(store.recall_cases).to eq([])
+
+      expect(store.save_recall_cases([" 开放时间？ ", "", "开放时间？", "门票多少"]))
+        .to eq(["开放时间？", "门票多少"])
+      expect(store.cases_path).to eq(File.join(File.expand_path(root), "recall_cases.json"))
+      expect(store.entries).to be_empty
+      expect(store.folders).to be_empty
+      expect(store.recall_cases).to eq(["开放时间？", "门票多少"])
+    end
+
+    it "ignores a corrupt or unexpected file instead of raising" do
+      FileUtils.mkdir_p(root)
+      File.write(store.cases_path, "{not json")
+      expect(store.recall_cases).to eq([])
+
+      File.write(store.cases_path, JSON.generate("cases" => ["a", 2, nil]))
+      expect(store.recall_cases).to eq(%w[a 2])
+    end
+
+    it "caps the number of questions and each question's length" do
+      max = Clacky::Knowledge::Store::MAX_CASES
+      expect(store.save_recall_cases((1..(max + 5)).map { |i| "q#{i}" }).size).to eq(max)
+
+      chars = Clacky::Knowledge::Store::MAX_CASE_CHARS
+      expect(store.save_recall_cases(["字" * (chars + 50)]).first.length).to eq(chars)
+    end
+  end
+
   describe "API handler" do
     let(:handler_class) do
       Clacky::ApiExtension.reset_registry!
@@ -117,13 +147,69 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
     after { Clacky::ApiExtension.reset_registry! }
 
-    def call(method, pattern, body: nil, query: {}, query_string: nil)
+    def call(method, pattern, body: nil, query: {}, query_string: nil, http_server: nil)
       route = handler_class.routes.find { |r| r.method == method && r.pattern == pattern }
       req = double("request", body: body && JSON.generate(body), query: query, query_string: query_string)
-      handler_class.new(req: req, res: nil, route: route, params: {}, http_server: nil).invoke
+      handler_class.new(req: req, res: nil, route: route, params: {}, http_server: http_server).invoke
       raise "handler did not respond"
     rescue Clacky::ApiExtension::Halt => halt
       [halt.status, JSON.parse(halt.payload)]
+    end
+
+    describe "voice import" do
+      let(:stt) { double("stt") }
+
+      before do
+        allow(Clacky::Media::Generator).to receive(:new).and_return(stt)
+        allow(Clacky::Billing::MediaUsage).to receive(:record)
+      end
+
+      it "transcribes one segment and hands the text back" do
+        allow(stt).to receive(:generate_transcription)
+          .with(audio_base64: "AAA", mime_type: "audio/wav")
+          .and_return("success" => true, "text" => " 清明前后采摘 ")
+
+        expect(call(:post, "/transcribe", body: { audio_base64: "AAA", mime_type: "audio/wav;codecs=opus" }))
+          .to eq([200, { "text" => "清明前后采摘" }])
+        expect(Clacky::Billing::MediaUsage).to have_received(:record).with(hash_including("success" => true), kind: "stt")
+      end
+
+      it "reports a missing STT model as a settings gap, not a failure" do
+        allow(stt).to receive(:generate_transcription).and_return("success" => false, "error_type" => "not_configured")
+
+        status, data = call(:post, "/transcribe", body: { audio_base64: "AAA" })
+        expect(status).to eq(422)
+        expect(data["error_type"]).to eq("stt_not_configured")
+        expect(Clacky::Billing::MediaUsage).not_to have_received(:record)
+      end
+
+      it "rejects a segment with no audio" do
+        expect(call(:post, "/transcribe", body: { mime_type: "audio/wav" })).to eq([422, { "error" => "audio_base64 required" }])
+      end
+
+      it "asks for a chat model before tidying up a transcript" do
+        status, data = call(:post, "/summarize", body: { text: "嗯那个 今天讲一下 就是 采摘" })
+        expect(status).to eq(422)
+        expect(data["error_type"]).to eq("llm_not_configured")
+      end
+
+      it "rewrites the transcript with the current chat model" do
+        config = double("config",
+                        client_options: { api_key: "sk-test", base_url: "https://api.example.com", model: "m" },
+                        model_name: "m")
+        server = double("server")
+        server.instance_variable_set(:@agent_config, config)
+        client = double("client", send_message: "今天讲一下采摘。")
+        allow(Clacky::Client).to receive(:new).and_return(client)
+
+        expect(call(:post, "/summarize", body: { text: "嗯那个 今天讲一下 就是 采摘" }, http_server: server))
+          .to eq([200, { "text" => "今天讲一下采摘。" }])
+        expect(client).to have_received(:send_message) do |prompt, model:, max_tokens:|
+          expect(prompt).to include("嗯那个 今天讲一下 就是 采摘")
+          expect(model).to eq("m")
+          expect(max_tokens).to be > 0
+        end
+      end
     end
 
     it "creates, lists, reads and updates entries" do
@@ -186,6 +272,17 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(data["top_k"]).to eq(5)
       expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
       expect(data["hits"].first).to include("path" => "产品/青岚茶.md", "folder" => "产品")
+    end
+
+    it "reads and replaces the recall test question list" do
+      expect(call(:get, "/cases").last).to eq("cases" => [])
+
+      status, data = call(:post, "/cases", body: { cases: ["开放时间？", "开放时间？", "门票"] })
+      expect(status).to eq(200)
+      expect(data["cases"]).to eq(["开放时间？", "门票"])
+      expect(call(:get, "/cases").last["cases"]).to eq(["开放时间？", "门票"])
+
+      expect(call(:post, "/cases", body: { cases: "nope" })).to eq([422, { "error" => "cases must be an array" }])
     end
 
     def preview(name, data)
@@ -264,6 +361,95 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(upload("a.exe", "x").first).to eq(415)
       expect(upload("空.md", "")).to eq([422, { "error" => "empty file" }])
       expect(store.entries).to be_empty
+    end
+  end
+
+  describe "panel recall-test UI" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "keeps the question list on the server rather than in browser storage" do
+      expect(view).to include('call("GET", "/cases")', 'call("POST", "/cases"')
+      expect(view).to include("kb-recall-aside")
+      expect(view).not_to include("clacky-kb-recall-cases")
+    end
+
+    it "defines every recall.cases string in both language blocks" do
+      %w[recall.cases
+         recall.cases.add
+         recall.cases.ph
+         recall.cases.empty
+         recall.cases.empty.sub
+         recall.cases.del
+         recall.cases.added
+         recall.cases.deleted].each do |key|
+        count = view.scan(/"#{Regexp.escape(key)}":/).size
+        expect(count).to eq(2), "expected #{key} in both en and zh, found #{count}"
+      end
+    end
+    it "defines every record-audio string in both language blocks" do
+      %w[add.rec
+         add.rec.desc
+         rec.title
+         rec.starting
+         rec.listening
+         rec.stop
+         rec.wait
+         rec.empty
+         rec.hint
+         rec.nothing
+         rec.sec
+         rec.unsupported
+         rec.denied
+         rec.noDevice
+         rec.sttMissing
+         rec.segFailed
+         rec.confirmTitle
+         rec.defaultTitle
+         rec.source
+         rec.fieldTitle
+         rec.fieldFolder
+         rec.fieldBody
+         rec.summarize
+         rec.summarizing
+         rec.summarized
+         rec.restore
+         rec.tooLong
+         rec.llmMissing
+         rec.sumFailed
+         rec.save].each do |key|
+        count = view.scan(/"#{Regexp.escape(key)}":/).size
+        expect(count).to eq(2), "expected #{key} in both en and zh, found #{count}"
+      end
+    end
+
+    it "records through the shared browser recorder and saves via /entry" do
+      expect(view).to include('call("POST", "/transcribe"', 'call("POST", "/summarize"')
+      expect(view).to include("Clacky.AudioRecorder")
+      expect(view).to include('source: t("rec.source")')
+    end
+
+    it "refuses backdrop and Escape dismissal of the recorder dialog" do
+      expect(view).to include("const dismissable = !(options && options.dismissable === false);")
+      expect(view).to match(/if \(dismissable\) \{[\s\S]{0,300}?overlay\.addEventListener\("mousedown"/)
+      expect(view).to match(/modal\("kb-modal-rec",[\s\S]{0,400}?\{ dismissable: false \}\);/)
+    end
+
+    it "drives the folder picker with the shared CustomSelect component" do
+      expect(view).to include("CustomSelect.init({ trigger, dropdown, portal: true")
+      expect(view).not_to include("el(\"select\"")
+    end
+  end
+
+  describe "shared audio recorder" do
+    let(:recorder) { File.read(File.expand_path("../../lib/clacky/web/lib/audio-recorder.js", __dir__)) }
+    let(:index) { File.read(File.expand_path("../../lib/clacky/web/index.html", __dir__)) }
+
+    it "is loaded by the web UI and exposes the documented API" do
+      expect(index).to include('<script src="/lib/audio-recorder.js"></script>')
+      %w[secure supported getSupportedMime encode start].each do |name|
+        expect(recorder).to include("#{name}: #{name}")
+      end
+      expect(recorder).to include('err.code = secure() ? "unsupported" : "insecure_context"')
     end
   end
 end

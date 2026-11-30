@@ -75,6 +75,40 @@ module Clacky
         entry_paths.map { |path| load_entry(path) }
       end
 
+      # ── Recall test case list ──────────────────────────────────────────
+      # Questions the owner re-runs after editing documents. Kept beside
+      # kb.yml rather than inside entries/ so it is never indexed as a
+      # document, and so it travels with the knowledge folder (backups too).
+      MAX_CASES = 100
+      MAX_CASE_CHARS = 300
+
+      def cases_path
+        File.join(@root, "recall_cases.json")
+      end
+
+      def recall_cases
+        return [] unless File.file?(cases_path)
+
+        data = JSON.parse(File.read(cases_path, encoding: "UTF-8"))
+        data = data["cases"] if data.is_a?(Hash)
+        return [] unless data.is_a?(Array)
+
+        clean_cases(data)
+      rescue JSON::ParserError, SystemCallError
+        []
+      end
+
+      def save_recall_cases(list)
+        cleaned = clean_cases(list)
+        FileUtils.mkdir_p(@root)
+        File.write(cases_path, JSON.pretty_generate(cleaned))
+        cleaned
+      end
+
+      private def clean_cases(list)
+        Array(list).map { |q| q.to_s.strip[0, MAX_CASE_CHARS] }.reject(&:empty?).uniq.first(MAX_CASES)
+      end
+
       def find(id)
         entries.find { |e| e.id == id.to_s }
       end
