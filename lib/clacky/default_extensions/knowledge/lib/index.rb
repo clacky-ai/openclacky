@@ -50,6 +50,32 @@ module Clacky
         best.values.sort_by { |h| -h.score }.first(limit)
       end
 
+      # Whether a passage really answers the question. Filler words match any
+      # unrelated paragraph ("什么" appears in half of them), so they are peeled
+      # off before deciding: what is left has to show up — two terms for a real
+      # question, the only term for a one-word one. Rows that fail this still
+      # inject their snippet; only the statistics count them as a gap.
+      #
+      # Order in the alternation matters: longer phrases first, or "是多少"
+      # would be eaten by "多少" and leave a dangling "是".
+      QUESTION_FILLERS = /
+        是什么人|是什么样的|是什么|是谁|是啥|什么样|什么时候|什么的
+        |多少钱|多少|几点|多久|多远|多大|多高|多长|有多
+        |怎么样|怎么|怎样|如何|为什么|为啥
+        |哪一年|哪一个|哪个|哪些|哪里|哪儿|在哪里|在哪儿
+        |请问|想问|我想问|你知道|帮我查|麻烦|一下
+        |的话|呢|吗|啊|呀|吧|的
+      /x
+
+      def self.relevant?(query, hit)
+        terms = tokenize(query.to_s.gsub(QUESTION_FILLERS, " ")).uniq
+        return false if terms.empty?
+
+        text = "#{hit.entry.title}\n#{hit.text}".downcase
+        covered = terms.count { |t| text.include?(t) }
+        covered >= [2, terms.size].min
+      end
+
       private def term_score(chunk, term)
         tf = chunk.terms[term]
         return 0.0 unless tf

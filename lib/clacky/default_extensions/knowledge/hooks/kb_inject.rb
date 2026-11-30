@@ -19,6 +19,17 @@ Clacky::ExtensionHookRegistry.add do |user_input, agent, context|
     next unless Clacky::Knowledge.enabled?
 
     hits = Clacky::Knowledge.index.search(question, limit: Clacky::Knowledge.top_k)
+    # Logged before the early return: an unanswered question is the most
+    # useful row in the log — it is how the gap list gets filled. Only hits
+    # that carry the question's terms count as grounding, and a hit that
+    # shares a single bigram ("什么" in an unrelated paragraph) is not one.
+    Clacky::Knowledge.stats.record(
+      question: question,
+      hits: Clacky::Knowledge.grounding_hits(question, hits).map { |h| { score: h.score, folder: h.entry.folder } },
+      session_id: agent.respond_to?(:session_id) ? agent.session_id : nil,
+      session_name: agent.respond_to?(:name) ? agent.name : nil,
+      channel_info: agent.respond_to?(:channel_info) ? agent.channel_info : nil
+    )
     next if hits.empty?
 
     agent.history.append(

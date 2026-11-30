@@ -109,6 +109,17 @@ class KnowledgeExt < Clacky::ApiExtension
     json(ok: true, path: rel)
   end
 
+  # GET /api/ext/knowledge/stats?range=week&session=&theme=
+  # Aggregated on the fly from the monthly question log: the range only picks
+  # which month files are read, so a year of history never blocks the panel.
+  get "/stats" do
+    json(Clacky::Knowledge.stats.report(
+      days: query_value("range").to_s,
+      session: query_value("session"),
+      theme: query_value("theme")
+    ))
+  end
+
   # GET /api/ext/knowledge/cases   recall-test question list
   get "/cases" do
     json(cases: Clacky::Knowledge.store.recall_cases)

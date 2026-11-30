@@ -364,6 +364,178 @@ RSpec.describe "Knowledge management (store writes + API)" do
     end
   end
 
+  describe "statistics" do
+    let(:stats) { Clacky::Knowledge.stats }
+    let(:now) { Time.new(2026, 11, 20, 10, 30, 0, "+08:00") }
+    let(:log_path) { File.join(File.expand_path(root), "stats", "2026-11.jsonl") }
+
+    # A channel question: one row per ask, attributed to the conversation.
+    def ask(question, hits: [], at: now, session: "s1", name: "微信 | 黄土标",
+            channel: { platform: "weixin", channel_instance_id: "default", user_id: "u1" })
+      stats.record(question: question, hits: hits, session_id: session,
+                   session_name: name, channel_info: channel, now: at)
+    end
+
+    def report(*args, **kwargs)
+      stats.report(*args, **kwargs)
+    end
+
+    describe "recording" do
+      it "appends one JSON line per question, outside entries/ so it is never indexed" do
+        ask("门票多少钱", hits: [{ score: 3.2, folder: "门票·开放/价格" }])
+        ask("能带宠物吗")
+
+        expect(File.exist?(log_path)).to be true
+        rows = File.readlines(log_path).map { |l| JSON.parse(l) }
+        expect(rows.size).to eq(2)
+        expect(rows.first).to be_an(Array)
+        expect(rows.first.size).to eq(Clacky::Knowledge::Stats::COLUMNS)
+        expect(rows.first[Clacky::Knowledge::Stats::N]).to eq(1)
+        expect(rows.first[Clacky::Knowledge::Stats::F]).to eq("门票·开放/价格")
+        expect(rows.last[Clacky::Knowledge::Stats::N]).to eq(0)
+        expect(store.entries).to be_empty
+        expect(store.folders).to be_empty
+      end
+
+      it "ignores blank questions and splits the log by month" do
+        ask("  ")
+        ask("昨天的问题", at: Time.new(2026, 10, 31, 9, 0, 0, "+08:00"))
+        expect(File.exist?(log_path)).to be false
+        ask("今天的问题")
+        expect(File.exist?(log_path)).to be true
+        expect(File.exist?(File.join(File.expand_path(root), "stats", "2026-10.jsonl"))).to be true
+      end
+    end
+
+    describe "report" do
+      it "counts questions, conversations, answered rate and gaps" do
+        ask("门票多少钱", hits: [{ score: 3.0, folder: "门票·开放/价格" }])
+        ask("能带宠物吗")
+        ask("门票多少钱？", hits: [{ score: 2.0, folder: "门票·开放/价格" }], session: "s2", name: "飞书 | 老李",
+            channel: { platform: "feishu", channel_instance_id: "work", user_id: "ou_x" })
+
+        data = report(days: 7, now: now)
+        expect(data[:kpi]).to include(total: 3, sessions: 2, hit: 2, gaps: 1, hit_rate: 0.6667)
+        expect(data[:themes].first).to include(key: "门票·开放", count: 2)
+        expect(data[:themes].last).to include(key: nil, count: 1)
+      end
+
+      it "labels a conversation with its newest known name, falling back to the first question" do
+        ask("你好", at: now - 300, name: "")
+        ask("你好", at: now - 200, name: "微信 | 黄土标")
+        ask("开放到几点", session: "s2", name: "", at: now - 100)
+        ask("开放到几点", session: "s2", name: "", at: now)
+
+        labels = report(days: 7, now: now)[:sessions].map { |s| [s[:key], s[:name]] }.to_h
+        expect(labels["s1"]).to eq("微信 | 黄土标")
+        expect(labels["s2"]).to eq("开放到几点")
+      end
+
+      it "only reads the month files the range covers, and picks up new rows" do
+        ask("九月的问题", at: Time.new(2026, 9, 3, 9, 0, 0, "+08:00"))
+        ask("十一月的问题", at: now)
+
+        expect(report(days: 7, now: now)[:kpi][:total]).to eq(1)
+        expect(report(days: "all", now: now)[:kpi][:total]).to eq(2)
+
+        ask("又问一个", at: now)
+        expect(report(days: 7, now: now)[:kpi][:total]).to eq(2)
+      end
+
+      it "filters by conversation and by topic" do
+        ask("门票多少钱", hits: [{ score: 3.0, folder: "楹联·匾额/来源" }])
+        ask("能带宠物吗", session: "s2", name: "飞书 | 老李", hits: [{ score: 3.0, folder: "门票·开放/规则" }],
+                                         channel: { platform: "feishu", channel_instance_id: "work", user_id: "ou_x" })
+        ask("有讲解吗", session: "s2", name: "飞书 | 老李",
+                       channel: { platform: "feishu", channel_instance_id: "work", user_id: "ou_x" })
+
+        expect(report(days: 7, session: "s2", now: now)[:kpi][:total]).to eq(2)
+        expect(report(days: 7, theme: "门票·开放", now: now)[:kpi][:total]).to eq(1)
+        unmatched = report(days: 7, theme: Clacky::Knowledge::Stats::NO_THEME, now: now)
+        expect(unmatched[:kpi][:total]).to eq(1)
+        expect(unmatched[:top].first[:q]).to eq("有讲解吗")
+
+        # Filter menus always offer everything the range contains.
+        expect(report(days: 7, session: "s2", now: now)[:filters][:sessions].size).to eq(2)
+      end
+
+      it "merges the same question asked in different wording" do
+        ["门票多少钱", "门票多少钱？", "门票多少", "请问门票多少钱", "门票多少钱呢？"].each do |q|
+          ask(q, hits: [{ score: 1.0, folder: "门票·开放/价格" }])
+        end
+        ask("能带宠物吗")
+
+        top = report(days: 7, now: now)[:top]
+        expect(top.size).to eq(2)
+        expect(top.first[:count]).to eq(5)
+        expect(top.first[:theme]).to eq("门票·开放")
+        expect(Clacky::Knowledge::Stats.new(store).normalize("  请问 门票多少钱？ ")).to eq("门票多少钱")
+      end
+
+      it "buckets the trend per day and finds the busiest hour" do
+        ask("a", at: Time.new(2026, 11, 18, 9, 0, 0, "+08:00"))
+        ask("b", at: Time.new(2026, 11, 18, 15, 0, 0, "+08:00"))
+        ask("c", at: Time.new(2026, 11, 19, 15, 30, 0, "+08:00"))
+
+        data = report(days: 7, now: now)
+        expect(data[:trend][:bucket]).to eq("day")
+        expect(data[:trend][:buckets]).to eql(
+          (14..20).map do |d|
+            key = format("2026-11-%02d", d)
+            { key: key, count: { "2026-11-18" => 2, "2026-11-19" => 1 }[key] || 0 }
+          end,
+        )
+        expect(data[:hours][:peak]).to eq(15)
+        expect(data[:hours][:buckets][15][:count]).to eq(2)
+      end
+
+      it "keeps silent days in the series so the chart is not one wide bar" do
+        ask("a", at: now)
+
+        report(days: 7, now: now)[:trend][:buckets].tap do |buckets|
+          expect(buckets.size).to eq(7)
+          expect(buckets.last).to eq(key: "2026-11-20", count: 1)
+          expect(buckets.first(6).map { |b| b[:count] }).to eq([0, 0, 0, 0, 0, 0])
+        end
+
+        expect(report(days: 90, now: now)[:trend][:buckets].size).to be >= 13
+        expect(report(days: 365, now: now)[:trend][:bucket]).to eq("month")
+        expect(report(days: 365, now: now)[:trend][:buckets].first[:key]).to eq("2025-11")
+      end
+
+      it "reports a web question without inventing a conversation source" do
+        stats.record(question: "开放时间", hits: [], session_id: "w1", session_name: "测试会话", now: now)
+        row = report(days: 7, now: now)
+        expect(row[:sessions].first).to include(src: "web", platform: "", name: "测试会话")
+        expect(row[:kpi][:sessions]).to eq(1)
+      end
+    end
+
+    describe "API handler" do
+      it "returns the aggregated report for the requested range" do
+        ask("门票多少钱", hits: [{ score: 3.0, folder: "门票·开放/价格" }], at: Time.now)
+        Clacky::ApiExtension.reset_registry!
+        load(File.join(KB_PANEL_EXT_DIR, "api/handler.rb"), true)
+        klass = Clacky::ApiExtension.pending_subclasses.last
+        route = klass.routes.find { |r| r.method == :get && r.pattern == "/stats" }
+        req = double("request", body: nil, query: { "range" => "week" }, query_string: "range=week")
+        begin
+          klass.new(req: req, res: nil, route: route, params: {}, http_server: nil).invoke
+          raise "handler did not respond"
+        rescue Clacky::ApiExtension::Halt => halt
+          body = JSON.parse(halt.payload)
+          expect(body["kpi"]["total"]).to eq(1)
+          expect(body["kpi"]["sessions"]).to eq(1)
+          expect(body["filters"]["sessions"].first["name"]).to eq("微信 | 黄土标")
+          expect(body["trend"]["buckets"]).to be_an(Array)
+          expect(body["top"].first["q"]).to eq("门票多少钱")
+        end
+      ensure
+        Clacky::ApiExtension.reset_registry!
+      end
+    end
+  end
+
   describe "panel recall-test UI" do
     let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
 
@@ -437,6 +609,84 @@ RSpec.describe "Knowledge management (store writes + API)" do
     it "drives the folder picker with the shared CustomSelect component" do
       expect(view).to include("CustomSelect.init({ trigger, dropdown, portal: true")
       expect(view).not_to include("el(\"select\"")
+    end
+  end
+
+  describe "panel statistics UI" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "opens the report as a dialog from the header actions, not the folder navigation" do
+      expect(view).to include('el("div", { class: "kb-head-actions" }, [statsBtn, recallBtn, addSourceButton()])')
+      expect(view).to include('t("stats.entry")')
+      expect(view).to include("function openStats()", 'modal("kb-modal-stats"', "document.body.appendChild(overlay)")
+      expect(view).to include(".kb-modal-stats { width: min(96vw, 1000px); height: min(90vh, 820px); }")
+      expect(view).not_to include("kb-nav-sep")
+      expect(view).not_to include("state.view")
+      expect(view).not_to include("statsPane")
+    end
+
+    it "rebuilds the dialog after the first answer fills the dependent filters" do
+      expect(view).to match(/if \(!hadFilters\) drawStatsModal\(\);\n    drawStatsBody\(\);/)
+      expect(view).to include('el("div", { class: "kb-stats-bar" }, [rangePicker, sessionPicker, themePicker])')
+    end
+
+    it "refetches on every open instead of reusing the previous answer" do
+      expect(view).to match(/state\.statsKey = "";\n    drawStatsModal\(\);\n    loadStats\(\);/)
+    end
+
+    it "defines every stats string in both language blocks" do
+      %w[stats.entry
+         stats.title
+         stats.sub
+         stats.range.today
+         stats.range.week
+         stats.range.month
+         stats.range.all
+         stats.allSessions
+         stats.allThemes
+         stats.unmatched
+         stats.kpi.total
+         stats.kpi.sessions
+         stats.kpi.hit
+         stats.kpi.hit.sub
+         stats.kpi.gaps
+         stats.trend
+         stats.unit.day
+         stats.unit.week
+         stats.unit.month
+         stats.themes
+         stats.top
+         stats.gaps
+         stats.gaps.sub
+         stats.hours
+         stats.peak
+         stats.sessions
+         stats.col.question
+         stats.col.topic
+         stats.col.times
+         stats.col.last
+         stats.col.session
+         stats.col.days
+         stats.empty
+         stats.gaps.empty
+         stats.src.web
+         stats.pf.feishu
+         stats.pf.weixin].each do |key|
+        count = view.scan(/"#{Regexp.escape(key)}":/).size
+        expect(count).to eq(2), "expected #{key} in both en and zh, found #{count}"
+      end
+    end
+
+    it "reloads from /stats with the range, conversation and topic filters" do
+      expect(view).to include('call("GET", `/stats?range=${encodeURIComponent(state.range)}`')
+      expect(view).to include("&session=${encodeURIComponent(state.statsSession)}")
+      expect(view).to include("&theme=${encodeURIComponent(state.statsTheme)}")
+      expect(view).to include("function loadStats()")
+    end
+
+    it "uses the shared CustomSelect for the filters and never a native select" do
+      expect(view).to include("const picker = (items, selected, onSelect) => selectBox(items, selected, onSelect).wrapper;")
+      expect(view).not_to include('el("select"')
     end
   end
 

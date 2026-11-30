@@ -37,6 +37,17 @@ module Clacky
         File.join(@root, "entries")
       end
 
+      # Question log for the statistics page, one file per month. Kept out of
+      # entries/ so it is never indexed as a document, and so a monthly file
+      # stays small enough to parse in milliseconds.
+      def stats_dir
+        File.join(@root, "stats")
+      end
+
+      def stats_path(time = Time.now)
+        File.join(stats_dir, "#{time.strftime('%Y-%m')}.jsonl")
+      end
+
       def config
         return {} unless File.file?(config_path)
         data = YAML.safe_load(File.read(config_path, encoding: "UTF-8"), permitted_classes: [Date, Time])

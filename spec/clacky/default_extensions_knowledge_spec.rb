@@ -204,6 +204,21 @@ RSpec.describe "Knowledge default extension" do
       write_entry("d.md", "福裕楼是府第式土楼。", title: "福裕楼")
       expect(Clacky::Knowledge.index.search("福裕楼").first.entry.title).to eq("福裕楼")
     end
+
+    it "only counts a hit that carries the question's own terms" do
+      hits = Clacky::Knowledge.index.search("振成楼是哪一年建的", limit: 5)
+      expect(Clacky::Knowledge.grounding_hits("振成楼是哪一年建的", hits)).not_to be_empty
+
+      # "什么人" only shares the bigram "什么" with an unrelated paragraph: the
+      # snippet is still injected, but it never counts as grounding material.
+      write_entry("d.md", "这里写的是什么话都不重要。", title: "杂记")
+      weak = Clacky::Knowledge.index.search("林鸿超是什么人")
+      expect(weak).not_to be_empty
+      expect(Clacky::Knowledge.grounding_hits("林鸿超是什么人", weak)).to be_empty
+
+      single = Clacky::Knowledge.index.search("擂茶")
+      expect(Clacky::Knowledge.grounding_hits("擂茶", single).size).to eq(1)
+    end
   end
 
   describe "on_start hook" do
@@ -234,6 +249,17 @@ RSpec.describe "Knowledge default extension" do
       write_entry("青岚茶志/第一章/起源.md", "青岚茶起源于清代。", title: "起源")
       hook.call("青岚茶起源", agent, {})
       expect(history.to_a.last[:content]).to include("[K1] 起源 · folder: 青岚茶志/第一章 (id: 青岚茶志/第一章/起源)")
+    end
+
+    it "still injects a weak match but logs it as a gap" do
+      write_entry("d.md", "这里写的是什么话都不重要。", title: "杂记")
+      hook.call("林鸿超是什么人", agent, {})
+
+      expect(history.to_a.last[:content]).to include("杂记")
+      rows = Dir[File.join(root, "stats", "*.jsonl")].flat_map { |f| File.readlines(f) }.map { |l| JSON.parse(l) }
+      expect(rows.size).to eq(1)
+      expect(rows.first[Clacky::Knowledge::Stats::N]).to eq(0)
+      expect(Clacky::Knowledge.stats.report(days: "all")[:kpi][:gaps]).to eq(1)
     end
 
     it "does nothing when disabled, unmatched, or for subagents" do

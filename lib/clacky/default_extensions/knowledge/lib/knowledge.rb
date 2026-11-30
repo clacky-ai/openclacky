@@ -2,6 +2,7 @@
 
 require_relative "store"
 require_relative "index"
+require_relative "stats"
 
 module Clacky
   # Shared entry point for the knowledge extension's hook and tools.
@@ -20,6 +21,10 @@ module Clacky
 
       def store
         Store.new(root)
+      end
+
+      def stats
+        Stats.new(store)
       end
 
       def enabled?
@@ -41,6 +46,12 @@ module Clacky
       def top_k
         k = store.config["inject_top_k"].to_i
         k > 0 ? k : DEFAULT_TOP_K
+      end
+
+      # Hits that can carry an answer. The rest are still injected (a weak
+      # snippet may help the model) but the log counts them as a gap.
+      def grounding_hits(question, hits)
+        Array(hits).select { |h| Index.relevant?(question, h) }
       end
 
       AGENT_ID = "knowledge"
