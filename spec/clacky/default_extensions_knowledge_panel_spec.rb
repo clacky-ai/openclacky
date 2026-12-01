@@ -546,6 +546,16 @@ RSpec.describe "Knowledge management (store writes + API)" do
     end
   end
 
+  describe "panel toolbar menu affordances" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "flips the Add data source chevron while its menu is open" do
+      expect(view).to include(".kb-btn.is-open .kb-chevron { transform: rotate(180deg); }")
+      expect(view).to include('btn.classList.add("is-open")')
+      expect(view).to include('openMenuBtn.classList.remove("is-open")')
+    end
+  end
+
   describe "panel recall-test UI" do
     let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
 
