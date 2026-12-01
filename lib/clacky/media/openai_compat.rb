@@ -23,6 +23,13 @@ module Clacky
         "portrait"  => "1024x1536"
       }.freeze
 
+      # The mainland chat preset uses a different host from the H3 image API.
+      MINIMAX_H3_ENDPOINTS = {
+        "https://api.minimaxi.com/v1" => "https://api.minimax.cn/v1/images/generations",
+        "https://api.minimax.cn/v1"   => "https://api.minimax.cn/v1/images/generations",
+        "https://api.minimax.io/v1"   => "https://api.minimax.io/v1/images/generations"
+      }.freeze
+
       DEFAULT_ASPECT = "landscape"
 
       # Video aspect ratios accepted by the gateway's /videos/generations
@@ -56,7 +63,10 @@ module Clacky
       DEEPSEEK_TTS_MAX_BILLING_CHARS = 2000
 
       def generate_image(prompt:, aspect_ratio: DEFAULT_ASPECT, output_dir: nil, n: 1, image: nil, images: nil, **_kwargs)
-        provider_id = Clacky::Providers.find_by_base_url(@base_url) || "custom"
+        h3_endpoint = if Clacky::Providers::MINIMAX_H3_MODELS.include?(@model)
+          MINIMAX_H3_ENDPOINTS[@base_url.to_s.chomp("/")]
+        end
+        provider_id = h3_endpoint ? "minimax" : (Clacky::Providers.find_by_base_url(@base_url) || "custom")
         aspect      = ASPECT_TO_SIZE.key?(aspect_ratio) ? aspect_ratio : DEFAULT_ASPECT
         size        = ASPECT_TO_SIZE[aspect]
 
@@ -91,7 +101,18 @@ module Clacky
           )
         end
 
+        if h3_endpoint && !input_images.empty?
+          return error_response(
+            error: "MiniMax H3 supports text-to-image generation only",
+            error_type: "invalid_argument", provider: provider_id, prompt: prompt, aspect_ratio: aspect
+          )
+        end
+
         payload = { model: @model, n: n }
+        if h3_endpoint
+          payload[:response_format] = "b64_json"
+          payload[:output_format] = "png"
+        end
         if gemini_family?(@model)
           # Gemini image models (routed via openclacky / openrouter gateway)
           # don't accept the OpenAI `size` parameter — they infer aspect from
@@ -109,7 +130,8 @@ module Clacky
         payload[:images] = input_images unless input_images.empty?
 
         begin
-          response = connection.post("images/generations") do |req|
+          response = connection.post(h3_endpoint || "images/generations") do |req|
+            req.options.timeout = 600 if h3_endpoint
             req.headers["Content-Type"]  = "application/json"
             req.headers["Authorization"] = "Bearer #{@api_key}"
             req.body = JSON.generate(payload)
@@ -145,6 +167,17 @@ module Clacky
 
         data = body["data"] || []
         first = data.first
+        if h3_endpoint && first && first["error"]
+          # The endpoint can return HTTP 200 with a mixture of failed and successful images.
+          first = data.find { |item| item["b64_json"] || item["url"] }
+          unless first
+            failure = data.first["error"]
+            return error_response(
+              error: [failure["code"], failure["message"]].compact.join(": "),
+              error_type: "api_error", provider: provider_id, prompt: prompt, aspect_ratio: aspect
+            )
+          end
+        end
         if first.nil?
           return error_response(
             error: "Upstream returned no image data",
