@@ -4,6 +4,21 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.27] - 2026-12-01
+
+### Added
+- Import notes into the knowledge base by voice: record audio, watch the transcript form as you speak, then edit the title, folder and full text before anything is saved
+- Add usage statistics to the knowledge panel, with hit rate, trending questions, unanswered gaps and a per-session table, filterable by range, session and theme
+- Choose which tools the knowledge base agent may use from a Settings dialog, allowing every tool by default
+
+### Improved
+- Widen the model picker popover so reasoning and media options stop cramping on narrow panels
+
+### Fixed
+- Stop portalled dropdowns from shrinking a couple of pixels on every scroll event until the list collapsed
+- Translate modal buttons before the app boots, so the access-key prompt no longer mixes English buttons with a localized message
+- Flip the chevron on the Add data source button while its menu is open
+
 ## [1.5.26] - 2026-11-27
 
 ### Added
