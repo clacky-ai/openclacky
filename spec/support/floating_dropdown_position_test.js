@@ -17,15 +17,25 @@ function load(viewportHeight) {
   const context = vm.createContext({
     window: {
       innerHeight: viewportHeight,
-      getComputedStyle: (el) => ({ maxHeight: el.computedMaxHeight || "none" }),
+      // Inline max-height wins over the stylesheet, exactly like a real panel
+      // that carries the clamp from a previous placement.
+      getComputedStyle: (el) => ({ maxHeight: el.style.maxHeight || el.computedMaxHeight || "none" }),
     },
   });
   vm.runInContext(source, context);
   return vm.runInContext("FloatingDropdown", context);
 }
 
-function dropdown(scrollHeight) {
-  return { style: {}, scrollHeight, computedMaxHeight: CSS_MAX_HEIGHT + "px" };
+function dropdown(naturalHeight) {
+  return {
+    style: {},
+    naturalHeight,
+    computedMaxHeight: CSS_MAX_HEIGHT + "px",
+    getBoundingClientRect() {
+      const clamp = parseFloat(this.style.maxHeight);
+      return { height: Number.isNaN(clamp) ? this.naturalHeight : Math.min(this.naturalHeight, clamp) };
+    },
+  };
 }
 
 function anchor(top, bottom) {
@@ -100,6 +110,20 @@ function assertInsideViewport(dd, viewportHeight) {
 
   ["position", "top", "bottom", "left", "right", "width", "minWidth", "maxHeight", "zIndex"]
     .forEach((key) => assert.equal(dd.style[key], "", `${key} is cleared`));
+}
+
+// The panel is re-placed on every scroll event of every container, so a
+// clamped height fed back into the measurement used to lose the border box
+// each pass: 280 → 278 → 276 … until the list disappeared.
+{
+  const dd = dropdown(27 * 32);
+  const panel = load(827);
+  const field = anchor(300, 340);
+
+  for (let i = 0; i < 5; i++) panel.place(dd, field);
+
+  assert.equal(dd.style.maxHeight, CSS_MAX_HEIGHT + "px", "clamped height is stable across re-placements");
+  assert.equal(dd.style.top, "344px");
 }
 
 console.log("floating dropdown positioning: ok");
