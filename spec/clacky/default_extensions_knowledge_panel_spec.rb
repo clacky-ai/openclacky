@@ -622,11 +622,37 @@ RSpec.describe "Knowledge management (store writes + API)" do
     end
   end
 
+  describe "panel agent-tool settings UI" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "exposes a positive switch from the header actions, in both languages" do
+      expect(view).to include('t("btn.settings")', 't("set.allTools")')
+      expect(view).to include('"btn.settings": "Settings"', '"btn.settings": "设置"')
+      expect(view).to include('"set.allTools": "Allow every tool"', '"set.allTools": "允许使用全部工具"')
+    end
+
+    it "defaults to on, so the unrestricted state is what a user sees first" do
+      expect(view).to include('(await call("GET", "/settings")).allow_all_tools !== false')
+    end
+
+    it "keeps one description of what turning it off does, instead of rewording it per state" do
+      expect(view).to include('t("set.allTools.desc")')
+      expect(view).to include('"set.allTools.desc": "关闭后，该 Agent 只能检索和阅读这里的资料')
+      expect(view).not_to include("set.allTools.on", "set.allTools.off")
+    end
+
+    it "reads and writes the setting through the API and says it lands on new sessions" do
+      expect(view).to include('call("GET", "/settings")', 'call("POST", "/settings", { allow_all_tools: allowAll })')
+      expect(view).to include('"set.saved": "已保存，新会话生效。"')
+      expect(view).to include(".kb-switch.on { background: var(--color-accent-primary); }")
+    end
+  end
+
   describe "panel statistics UI" do
     let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
 
     it "opens the report as a dialog from the header actions, not the folder navigation" do
-      expect(view).to include('el("div", { class: "kb-head-actions" }, [statsBtn, recallBtn, addSourceButton()])')
+      expect(view).to include('el("div", { class: "kb-head-actions" }, [statsBtn, recallBtn, addSourceButton(), settingsBtn])')
       expect(view).to include('t("stats.entry")')
       expect(view).to include("function openStats()", 'modal("kb-modal-stats"', "document.body.appendChild(overlay)")
       expect(view).to include(".kb-modal-stats { width: min(96vw, 1000px); height: min(90vh, 820px); }")

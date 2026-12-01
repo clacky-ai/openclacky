@@ -32,6 +32,14 @@ module Clacky
 
     DEFAULT_USER = "(No user profile configured yet. To personalize, create ~/.clacky/agents/USER.md)"
 
+    NO_TOOLS_ALLOW_OVERRIDE = Object.new.freeze
+
+    # Prompt files can gate a section on how the agent is configured, so one
+    # file serves both modes instead of duplicating the whole prompt:
+    #   {{#if tools_restricted}}…{{/if}}    kept only with a tool whitelist
+    #   {{#if !tools_restricted}}…{{/if}}   kept only without one
+    PROMPT_CONDITIONAL = /\{\{#if (!?\w+)\}\}(.*?)\{\{\/if\}\}/m
+
     attr_reader :name, :description
 
     def initialize(name)
@@ -94,11 +102,32 @@ module Clacky
     def tools_allow
       return @tools_allow if defined?(@tools_allow)
 
+      override = tools_allow_override
+      return @tools_allow = override unless override.equal?(NO_TOOLS_ALLOW_OVERRIDE)
+
       lists = [@base_unit&.spec, @ext_unit&.spec, @profile_data]
               .map { |src| src && src["tools_allow"] }
               .compact
               .map { |list| Array(list).map(&:to_s) }
       @tools_allow = lists.empty? ? nil : lists.reduce(:&)
+    end
+
+    # Owner-level override written by an extension's own management page
+    # (~/.clacky/ext-data/<ext_id>/agent_settings.yml). It wins over every
+    # manifest layer, in both directions: the owner may narrow a whitelist or
+    # lift it entirely, which the intersect-only manifest layers cannot express.
+    private def tools_allow_override
+      unit = @ext_unit || @base_unit
+      return NO_TOOLS_ALLOW_OVERRIDE unless unit
+
+      agents = ExtensionLoader.agent_settings(unit.ext_id)["agents"]
+      entry = agents.is_a?(Hash) ? agents[unit.id] : nil
+      return NO_TOOLS_ALLOW_OVERRIDE unless entry.is_a?(Hash) && entry.key?("tools_allow")
+
+      value = entry["tools_allow"]
+      return nil if value == "*" || value == ["*"]
+
+      Array(value).map(&:to_s)
     end
 
     # @return [Boolean] true when the agent runs with a tool whitelist
@@ -224,7 +253,7 @@ module Clacky
 
     # @return [String] agent-specific system prompt content
     def system_prompt
-      @system_prompt_content
+      render_prompt_conditionals(@system_prompt_content)
     end
 
     # @return [String] base prompt shared by all agents (bundled resource)
@@ -254,6 +283,29 @@ module Clacky
       else
         DEFAULT_USER
       end
+    end
+
+    # Prompt conditional rendering: a section tagged with a flag is kept or
+    # dropped from the prompt the agent actually receives. Unknown flags keep
+    # their body, so a typo cannot silently remove a rule.
+    private def render_prompt_conditionals(text)
+      return text unless text.include?("{{#if ")
+
+      rendered = text.gsub(PROMPT_CONDITIONAL) do
+        body = Regexp.last_match(2)
+        prompt_flag?(Regexp.last_match(1)) ? body : ""
+      end
+      rendered.gsub(/\n{3,}/, "\n\n")
+    end
+
+    private def prompt_flag?(flag)
+      negated = flag.start_with?("!")
+      value =
+        case negated ? flag.delete_prefix("!") : flag
+        when "tools_restricted" then tools_restricted?
+        else true
+        end
+      negated ? !value : value
     end
 
     private def load_profile_yml

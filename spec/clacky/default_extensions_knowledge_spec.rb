@@ -63,17 +63,25 @@ RSpec.describe "Knowledge default extension" do
       expect(tools.map(&:id)).to contain_exactly("kb_search", "kb_read")
       expect(tools.map { |t| t.spec["attach"] }).to all(eq(["knowledge"]))
       agent = result.agents.find { |a| a.id == "knowledge" }
-      expect(agent.spec).to include("title_zh" => "知识库", "tools_allow" => %w[kb_search kb_read])
+      expect(agent.spec).to include("title_zh" => "知识库")
+      # Unrestricted by default: the owner can narrow it from the Knowledge
+      # Base page (stored in ext-data, not here).
+      expect(agent.spec["tools_allow"]).to be_nil
       # Not built on general: no "versatile digital employee" prompt and no
       # tools attached to general (e.g. meeting) leak in.
       expect(agent.spec["base_agent"]).to be_nil
       expect(agent.spec["hidden"]).to be_falsey
       prompt = File.read(agent.spec["prompt_abs"])
-      expect(prompt).to include("[K1]", "kb_search", "only answer questions about the knowledge base")
+      expect(prompt).to include("[K1]", "kb_search")
       expect(prompt).not_to include("handled as usual")
+      # The scope rules are gated: dropping them (switch on = every tool) must
+      # also drop the refusal, otherwise the agent still turns work away.
+      expect(prompt).to include("{{#if tools_restricted}}", "{{#if !tools_restricted}}")
+      expect(prompt.index("{{#if tools_restricted}}")).to be < prompt.index("only answer questions about the knowledge base")
       # Off-topic requests get one fixed sentence: no general-knowledge
       # fallback, no alternative suggestions, no commands.
       expect(prompt).to include("这个问题和知识库无关，我无法回答", "This question is outside the knowledge base")
+      expect(prompt.index("{{#if tools_restricted}}")).to be < prompt.index("这个问题和知识库无关，我无法回答")
       expect(prompt).not_to include("answer from general knowledge only if helpful", "suggest what you can help with instead")
       panel = result.panels.find { |p| p.ext_id == "knowledge" }
       expect(panel.id).to eq("kb")

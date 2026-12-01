@@ -2,6 +2,7 @@
 
 require "fileutils"
 require "json"
+require "yaml"
 
 module Clacky
   # Discovers extension containers across three source layers and resolves them
@@ -87,6 +88,42 @@ module Clacky
       # Package-external directory holding an extension's persisted user data.
       def data_dir_for(id)
         File.join(DATA_DIR, id.to_s)
+      end
+
+      # Owner-level settings for an extension's agents, written by the
+      # extension's own management API and read by AgentProfile:
+      #
+      #   agents:
+      #     knowledge:
+      #       tools_allow: [kb_search, kb_read]
+      #
+      # Kept outside ext.yml because a package upgrade overwrites the manifest,
+      # and because this layer may LIFT a whitelist as well as narrow it: the
+      # manifest layers only ever intersect, so "give me the full toolset back"
+      # has no expression there.
+      def agent_settings_path(id)
+        File.join(data_dir_for(id), "agent_settings.yml")
+      end
+
+      # @return [Hash] parsed settings, {} when absent or unreadable
+      def agent_settings(id)
+        path = agent_settings_path(id)
+        return {} unless File.file?(path)
+        data = YAMLCompat.load_file(path)
+        data.is_a?(Hash) ? data : {}
+      rescue StandardError
+        {}
+      end
+
+      def save_agent_settings(id, data)
+        path = agent_settings_path(id)
+        if data.nil? || data.empty?
+          FileUtils.rm_f(path)
+          return path
+        end
+        FileUtils.mkdir_p(File.dirname(path))
+        File.write(path, YAML.dump(data))
+        path
       end
 
       # Scan all layers, resolve overrides, return a structured Result.

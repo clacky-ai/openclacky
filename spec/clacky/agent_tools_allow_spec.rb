@@ -173,5 +173,79 @@ RSpec.describe Clacky::Agent, "tools_allow whitelist" do
         expect(profile.tool_allowed?("terminal")).to be(true)
       end
     end
+
+    # The owner-level layer (an extension's own settings page writes it) must
+    # win over every manifest layer, in both directions.
+    it "narrows an unrestricted agent from the owner's extension settings" do
+      Dir.mktmpdir do |dir|
+        stub_result(dir)
+        allow(Clacky::ExtensionLoader).to receive(:agent_settings).with("demo")
+          .and_return("agents" => { "plain" => { "tools_allow" => %w[kb_probe] } })
+        profile = described_class.load("plain")
+        expect(profile.tools_allow).to eq(["kb_probe"])
+        expect(profile.tool_allowed?("terminal")).to be(false)
+      end
+    end
+
+    it "lifts a manifest whitelist with a single asterisk" do
+      Dir.mktmpdir do |dir|
+        stub_result(dir)
+        allow(Clacky::ExtensionLoader).to receive(:agent_settings).with("demo")
+          .and_return("agents" => { "kbq" => { "tools_allow" => "*" } })
+        profile = described_class.load("kbq")
+        expect(profile.tools_allow).to be_nil
+        expect(profile.tool_allowed?("terminal")).to be(true)
+      end
+    end
+
+    # The prompt has to follow the same switch as the whitelist: dropping the
+    # tools while keeping "I can only answer knowledge-base questions" is what
+    # made an unrestricted agent refuse ordinary requests.
+    it "renders prompt conditionals against the whitelist state" do
+      Dir.mktmpdir do |dir|
+        stub_result(dir)
+        File.write(File.join(dir, "plain.md"), <<~MD)
+          intro
+          {{#if tools_restricted}}
+          NARROWED
+          {{/if}}
+          {{#if !tools_restricted}}
+          FULL
+          {{/if}}
+          tail
+        MD
+
+        open_profile = described_class.load("plain")
+        expect(open_profile.system_prompt).to include("intro", "FULL", "tail")
+        expect(open_profile.system_prompt).not_to include("NARROWED", "{{#if")
+
+        allow(Clacky::ExtensionLoader).to receive(:agent_settings).with("demo")
+          .and_return("agents" => { "plain" => { "tools_allow" => %w[kb_probe] } })
+        narrowed = described_class.load("plain")
+        expect(narrowed.system_prompt).to include("intro", "NARROWED", "tail")
+        expect(narrowed.system_prompt).not_to include("FULL", "{{#if")
+      end
+    end
+
+    it "keeps the body of an unknown conditional flag instead of dropping a rule" do
+      Dir.mktmpdir do |dir|
+        stub_result(dir)
+        File.write(File.join(dir, "plain.md"), "{{#if someday_flag}}\nKEEP\n{{/if}}")
+        expect(described_class.load("plain").system_prompt).to include("KEEP")
+      end
+    end
+
+    it "reads and writes the owner settings file under the extension data dir" do
+      Dir.mktmpdir do |dir|
+        stub_const("Clacky::ExtensionLoader::DATA_DIR", File.join(dir, "ext-data"))
+        path = Clacky::ExtensionLoader.save_agent_settings("demo", "agents" => { "kbq" => { "tools_allow" => %w[kb_probe] } })
+        expect(path).to eq(File.join(dir, "ext-data", "demo", "agent_settings.yml"))
+        expect(Clacky::ExtensionLoader.agent_settings("demo")["agents"]["kbq"]["tools_allow"]).to eq(["kb_probe"])
+
+        Clacky::ExtensionLoader.save_agent_settings("demo", {})
+        expect(Clacky::ExtensionLoader.agent_settings("demo")).to eq({})
+        expect(File).not_to exist(path)
+      end
+    end
   end
 end

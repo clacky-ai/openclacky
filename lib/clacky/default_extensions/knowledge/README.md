@@ -68,6 +68,6 @@ Retrieval runs on the local machine — no network access and no embedding model
 
 ## Notes
 
-- The Knowledge Base agent can only search your documents: it can't run commands, read or write files, search the web, drive the browser, use skills, or read or update long-term memory. Anything else gets one fixed sentence back — "This question is outside the knowledge base, so I can't answer it." — with no alternatives, commands or suggestions (a greeting or "who are you" may get one short self-introduction first). When you need the full toolset, switch to the **General** agent.
+- By default the Knowledge Base agent has the full toolset — commands, files, web, skills and memory — and simply treats your documents as the authoritative source. Turn off **Settings › Allow every tool** to pin it to the two retrieval tools only: anything outside the knowledge base then gets one fixed sentence back, with no alternatives or suggestions (a greeting or "who are you" may get one short self-introduction first).
 - Other agents (General, Coding, etc.) get no knowledge injection and don't have the two tools above. Sub-agents are not injected either.
 - Scheduled tasks always run on the General agent and are unaffected by the default agent setting.
