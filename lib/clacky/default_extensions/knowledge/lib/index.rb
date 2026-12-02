@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "t2s"
+
 module Clacky
   module Knowledge
     # In-memory BM25 over paragraph chunks. Chinese runs are split into
@@ -17,7 +19,7 @@ module Clacky
       CHUNK_CHARS = 600
 
       def self.tokenize(text)
-        text.to_s.downcase.scan(/\p{Han}+|[a-z0-9]+/).flat_map do |run|
+        T2S.convert(text).downcase.scan(/\p{Han}+|[a-z0-9]+/).flat_map do |run|
           next [run] unless run.match?(/\p{Han}/)
           run.length == 1 ? [run] : run.chars.each_cons(2).map(&:join)
         end

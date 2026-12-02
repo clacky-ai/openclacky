@@ -157,6 +157,40 @@ RSpec.describe "Knowledge default extension" do
       expect(Clacky::Knowledge::Index.tokenize("振成楼 Hakka 1912")).to eq(%w[振成 成楼 hakka 1912])
       expect(Clacky::Knowledge::Index.tokenize("楼")).to eq(["楼"])
     end
+
+    it "folds traditional characters, so a simplified query tokenizes like the traditional text" do
+      expect(Clacky::Knowledge::Index.tokenize("客家語言的特徵"))
+        .to eq(Clacky::Knowledge::Index.tokenize("客家语言的特征"))
+      expect(Clacky::Knowledge::Index.tokenize("土客械鬥")).to eq(%w[土客 客械 械斗])
+    end
+
+    it "folds the variant spellings Hakka sources use for She and Yao" do
+      expect(Clacky::Knowledge::Index.tokenize("畬族"))
+        .to eq(Clacky::Knowledge::Index.tokenize("畲族"))
+      expect(Clacky::Knowledge::Index.tokenize("猺民"))
+        .to eq(Clacky::Knowledge::Index.tokenize("瑶民"))
+    end
+  end
+
+  describe "traditional-to-simplified table" do
+    let(:t2s) { Clacky::Knowledge::T2S }
+
+    it "keeps the source and target strings aligned, as String#tr requires" do
+      expect(t2s.from.length).to eq(t2s.to.length)
+      expect(t2s.pairs.size).to be > 3000
+    end
+
+    it "holds no ASCII metacharacters that #tr would read as a range or negation" do
+      expect(t2s.from).not_to match(/[A-Za-z0-9^\\-]/)
+    end
+
+    # A canary, not a proof of completeness: the table is a snapshot of
+    # OpenCC, and picking up a new traditional source is what this catches.
+    it "covers the characters traditional sources actually use" do
+      sample = "語韻鬥國學會兒臺灣華僑鄉鎮縣誌記錄體點為與這個們來時說對後從經產義處當發開關實現東廣"
+      unchanged = sample.chars.uniq.select { |c| t2s.convert(c) == c }
+      expect(unchanged).to be_empty
+    end
   end
 
   describe "enabled switch" do
@@ -211,6 +245,12 @@ RSpec.describe "Knowledge default extension" do
       expect(Clacky::Knowledge.index.search("福裕楼")).to be_empty
       write_entry("d.md", "福裕楼是府第式土楼。", title: "福裕楼")
       expect(Clacky::Knowledge.index.search("福裕楼").first.entry.title).to eq("福裕楼")
+    end
+
+    it "returns a traditional entry for a simplified question" do
+      write_entry("trad.md", "客家語言的特徵：保留中古音韻，土客械鬥頻繁。", title: "客家研究導論")
+      hits = Clacky::Knowledge.index.search("客家语言音韵")
+      expect(hits.first.entry.title).to eq("客家研究導論")
     end
 
     it "only counts a hit that carries the question's own terms" do
