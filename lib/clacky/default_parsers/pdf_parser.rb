@@ -30,7 +30,7 @@
 # to waste. The agent decides when (and which page) to OCR based on the
 # user's actual question.
 #
-# VERSION: 6
+# VERSION: 8
 
 require "open3"
 
@@ -57,6 +57,12 @@ rescue Errno::ENOENT
   nil
 end
 
+def compress_ranges(numbers)
+  numbers.chunk_while { |a, b| b == a + 1 }.map do |run|
+    run.size > 2 ? "#{run.first}-#{run.last}" : run.join(", ")
+  end.join(", ")
+end
+
 def main(argv)
   die "Usage: pdf_parser.rb <file_path>" if argv.empty?
   path = argv[0]
@@ -77,22 +83,45 @@ def main(argv)
     end
   end
 
-  output = body_chunks.join("\n\n")
+  # A fully-scanned book would otherwise emit one placeholder per page, which
+  # is pure token cost — the Notice below already says every page is an image.
+  fully_scanned = !pages.empty? && weak.size == pages.size
+  output = if fully_scanned
+             +"[This PDF has no text layer on any page — every page is a scanned image.]"
+           else
+             body_chunks.join("\n\n")
+           end
 
   if weak.any?
     abs_path = File.expand_path(path)
+    ocr_script = File.join(File.dirname(File.expand_path(__FILE__)), "deepseek_ocr.rb")
     notice = +"\n\n--- Notice ---\n\n"
-    notice << "#{weak.size} of #{pages.size} pages have no extractable text layer "
-    notice << "(likely scanned images).\n"
-    notice << "Pages without text: #{weak.join(', ')}\n\n"
-    notice << "To OCR a specific page, render it to PNG via shell, then "
-    notice << "file_reader the PNG (it will be transcribed via the "
-    notice << "vision/OCR pipeline):\n\n"
+    if fully_scanned
+      notice << "All #{pages.size} pages are scanned images with no text layer.\n\n"
+    else
+      notice << "#{weak.size} of #{pages.size} pages have no extractable text "
+      notice << "layer (likely scanned images).\n"
+      notice << "Pages without text: #{compress_ranges(weak)}\n\n"
+    end
+    notice << "If only a few pages are needed, render one to PNG and read it "
+    notice << "with file_reader (transcribed by the vision pipeline):\n\n"
     notice << "  pdftoppm -r 150 -f <N> -l <N> -png -singlefile "
     notice << "#{abs_path.inspect} /tmp/clacky-pdf-page-<N>\n"
     notice << "  # produces /tmp/clacky-pdf-page-<N>.png\n\n"
-    notice << "Only render pages you actually need. If the user's question "
-    notice << "is already answered by the extracted text above, skip OCR.\n"
+    notice << "If many pages are needed, send the whole file to a cloud OCR "
+    notice << "engine instead (DeepSeek, about 1.5 CNY per 1000 pages, strong "
+    notice << "on Chinese scans and vertical typesetting):\n\n"
+    notice << "  ruby #{ocr_script.inspect} #{abs_path.inspect} /tmp/ocr.md\n"
+    notice << "  # then file_reader /tmp/ocr.md\n\n"
+    notice << "That runs at roughly 0.2s per page but gives up past a 180s "
+    notice << "wall clock with no resumption, so split books over ~400 pages "
+    notice << "(or over 45 MB) first. Pages whose layout is too dense — "
+    notice << "wide tables, phonetic charts — come back marked "
+    notice << "\"(unreadable table)\"; render those individually if needed.\n\n"
+    unless fully_scanned
+      notice << "If the user's question is already answered by the extracted "
+      notice << "text above, skip OCR entirely.\n"
+    end
     output << notice
   end
 
