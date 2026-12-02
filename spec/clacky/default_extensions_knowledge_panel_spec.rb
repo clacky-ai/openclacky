@@ -269,7 +269,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
       store.save(title: "门楼", body: "振成楼门楼建于 1912 年。")
       status, data = call(:post, "/search", body: { query: "水温多少" })
       expect(status).to eq(200)
-      expect(data["top_k"]).to eq(5)
+      expect(data["top_k"]).to eq(10)
       expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
       expect(data["hits"].first).to include("path" => "产品/青岚茶.md", "folder" => "产品")
     end

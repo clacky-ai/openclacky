@@ -8,7 +8,7 @@ module Clacky
   # Shared entry point for the knowledge extension's hook and tools.
   module Knowledge
     DEFAULT_ROOT = "~/.clacky/knowledge"
-    DEFAULT_TOP_K = 5
+    DEFAULT_TOP_K = 10
     SNIPPET_CHARS = 400
     @mutex = Mutex.new
 
