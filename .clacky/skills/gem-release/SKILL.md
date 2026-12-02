@@ -160,6 +160,12 @@ Rules:
 - Translate technical terms into plain language
 - Keep each item one sentence, action-oriented
 
+The Fresh install line must pin `install.sh` to the release tag `v{version}`
+(never the mutable `main` branch) and check the SHA-256 of `scripts/install.sh`
+from the release tree before bash runs it. Compute that digest with
+`sha256sum scripts/install.sh` or `shasum -a 256 scripts/install.sh` and
+substitute `{install_sha256}`.
+
 Format (flexible — adapt as needed, but roughly):
 
 ```
@@ -180,7 +186,7 @@ Fixed:
 - ...
 
 Upgrade: click "Upgrade" in Web UI bottom-left, or `gem update openclacky`
-Fresh install: curl -sSL https://raw.githubusercontent.com/clacky-ai/openclacky/main/scripts/install.sh | bash
+Fresh install: curl -fsSL -o /tmp/openclacky-install.sh https://raw.githubusercontent.com/clacky-ai/openclacky/v{version}/scripts/install.sh && [ "$(openssl dgst -sha256 -r /tmp/openclacky-install.sh | awk '{print $1}')" = "{install_sha256}" ] && bash /tmp/openclacky-install.sh
 
 RubyGems: https://rubygems.org/gems/openclacky/versions/{version}
 GitHub: https://github.com/clacky-ai/openclacky/releases/tag/v{version}
