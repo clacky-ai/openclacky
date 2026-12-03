@@ -317,6 +317,7 @@ function load() {
   await h.tick();
   assert.equal(h.rt.chatId, "chat-2", "the panel switched to the new branch");
   assert.equal(h.rt.entries.length, 0, "the old conversation is gone once the new branch is live");
+  assert.equal(h.rt.notes.length, 1, "and the panel says this chat restarted");
   assert.equal(h.sends().length, 3, "both queued messages are delivered");
   assert.deepEqual(h.sends().slice(1).map((f) => [f.chat_id, f.text]), [
     ["chat-2", "second question"],

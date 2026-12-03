@@ -66,6 +66,17 @@ RSpec.describe Clacky::MessageFormat::OpenAIResponses do
       expect(content[0]).not_to have_key(:cache_control)
     end
 
+    it "gives a blank user message the same placeholder the block path uses" do
+      messages = [
+        { role: "user", content: "" },
+        { role: "user", content: "[Quoted excerpt from this conversation]\nhi\n[End of quoted excerpt]" }
+      ]
+
+      body = described_class.build_request_body(messages, model, tools, max_tokens, false)
+      expect(body[:input][0][:content]).to eq([{ type: "input_text", text: "..." }])
+      expect(body[:input][1][:content]).to a_string_including("Quoted excerpt")
+    end
+
     it "converts image_url blocks to input_image when vision is supported" do
       messages = [
         { role: "user", content: [

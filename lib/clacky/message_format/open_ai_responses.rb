@@ -123,7 +123,9 @@ module Clacky
 
       # Normalize canonical content to Responses API content format.
       #
-      # String content passes through as-is.
+      # String content passes through as-is, except a blank one: the Responses
+      # API has no empty text body, and a quote-only turn sends its text in the
+      # following injected message, so use the same placeholder as the block path.
       # Array content: text blocks -> input_text, image_url -> input_image
       # (non-vision models get a text placeholder for images).
       #
@@ -131,7 +133,11 @@ module Clacky
       # @param vision_supported [Boolean]
       # @return [String, Array]
       def normalize_content(content, vision_supported:)
-        return content.to_s unless content.is_a?(Array)
+        unless content.is_a?(Array)
+          return [{ type: "input_text", text: "..." }] if content.to_s.empty?
+
+          return content.to_s
+        end
 
         blocks = content.map { |b| normalize_block(b, vision_supported: vision_supported) }.compact
         blocks = [{ type: "input_text", text: "..." }] if blocks.empty?
