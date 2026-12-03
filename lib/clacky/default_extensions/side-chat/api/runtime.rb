@@ -140,7 +140,13 @@ module Clacky
           def ask(text:, files: [], references: [])
             prompt = text.to_s.strip[0, MAX_TEXT_CHARS].to_s
             files = [] unless files.is_a?(Array)
-            return :empty if prompt.empty? && files.empty?
+            # A staged quote is content in its own right — the main conversation
+            # (#_sendMessage) accepts a send with nothing but quotes, and the
+            # composer's hasExtra gate lets one through, so refusing it here
+            # would drop the frame and answer nothing. Normalise first: junk
+            # references collapse to [], leaving a genuinely empty send :empty.
+            refs = normalize_references(references)
+            return :empty if prompt.empty? && files.empty? && refs.empty?
 
             status = @mutex.synchronize do
               if @closed
@@ -154,7 +160,6 @@ module Clacky
             end
             return status unless status == :ok
 
-            refs = normalize_references(references)
             # The turn start is authoritative: the panel paints "running" from
             # this frame instead of guessing at send time, because an `attached`
             # snapshot answered before the send can land after it.

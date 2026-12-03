@@ -496,6 +496,36 @@ RSpec.describe "Side chat panel extension" do
       )
     end
 
+    it "accepts a send that carries nothing but a staged quote" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      own = runtime.open(parent_id: "session-quote", parent: build_parent(fork: fork))
+      send_frame("ext.side_chat.send",
+        "chat_id" => own.id,
+        "text" => "",
+        "references" => [{ "label" => "Assistant · #4", "text" => "some excerpt" }])
+
+      expect(wait_until { !own.running? }).to be true
+      expect(fork).to have_received(:run).with(
+        "",
+        files: [],
+        reference_contexts: [
+          hash_including(type: "quote", text: "some excerpt", context: a_string_including("Quoted excerpt"))
+        ]
+      )
+    end
+
+    it "still refuses a send with no text, no file and no usable quote" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      own = runtime.open(parent_id: "session-blank", parent: build_parent(fork: fork))
+      send_frame("ext.side_chat.send",
+        "chat_id" => own.id,
+        "text" => "   ",
+        "references" => [{ "label" => "Assistant · #5", "text" => "  " }])
+
+      sleep 0.2
+      expect(fork).not_to have_received(:run)
+    end
+
     it "tells the panel when its branch is gone" do
       send_frame("ext.side_chat.attach", "chat_id" => "nope")
 
