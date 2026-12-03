@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "open3"
 
 KB_PANEL_EXT_DIR = File.expand_path("../../lib/clacky/default_extensions/knowledge", __dir__)
 require File.join(KB_PANEL_EXT_DIR, "lib/knowledge")
@@ -671,9 +672,25 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).not_to include("statsPane")
     end
 
-    it "rebuilds the dialog after the first answer fills the dependent filters" do
-      expect(view).to match(/if \(!hadFilters\) drawStatsModal\(\);\n    drawStatsBody\(\);/)
+    it "rebuilds the dialog whenever the filter set on screen no longer matches the answer" do
+      expect(view).to match(/const sig = state\.stats \? JSON\.stringify\(state\.stats\.filters\) : "";/)
+      expect(view).to match(/if \(state\.stats && sig !== state\.statsFiltersSig\) \{\n      state\.statsFiltersSig = sig;\n      drawStatsModal\(\);/)
       expect(view).to include('el("div", { class: "kb-stats-bar" }, [rangePicker, sessionPicker, themePicker])')
+    end
+
+    it "drops an answer that a newer range or filter change has superseded" do
+      expect(view).to include("const seq = ++state.statsSeq;")
+      expect(view.scan("if (seq !== state.statsSeq) return;").size).to eq(2)
+    end
+
+    it "keeps the conversation and topic dropdowns in step with the range" do
+      script = File.expand_path("../support/knowledge_stats_filters_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
+    end
+
+    it "drops the conversation and topic dropdowns when the dialog closes" do
+      expect(view).to match(/if \(window\.CustomSelect && window\.CustomSelect\.closeAll\) window\.CustomSelect\.closeAll\(\);/)
     end
 
     it "refetches on every open instead of reusing the previous answer" do
