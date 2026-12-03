@@ -111,7 +111,9 @@ RSpec.describe Clacky::Server::HttpServer, "builtin extension detail and assets"
     after { FileUtils.remove_entry(@dir) }
 
     def serve(path)
-      server.send(:serve_ext_ui, double("req", path: path), response)
+      req = double("req", path: path, request_method: "GET")
+      allow(req).to receive(:[]).and_return(nil)
+      server.send(:serve_ext_ui, req, response)
     end
 
     it "serves an svg icon with the right content type" do

@@ -14,6 +14,7 @@ require "uri"
 require "securerandom"
 require "timeout"
 require "yaml"
+require "zlib"
 require "date"
 require "open3"
 require_relative "session_registry"
@@ -197,6 +198,18 @@ module Clacky
 
       WEB_ROOT = File.expand_path("../web", __dir__)
 
+      # Assets WEBrick's FileHandler hands over as plain text. On a thin VPS
+      # egress link (~2.5 Mbps steady) the ~4 MB of CSS/JS behind the web UI is
+      # what stretches first paint to ten seconds; gzip cuts it to a quarter.
+      COMPRESSIBLE_TYPES = %w[
+        application/javascript application/json application/xml
+        image/svg+xml text/css text/html text/javascript text/plain text/xml
+      ].freeze
+      COMPRESS_MIN_BYTES = 1024
+      # Compressed bodies live for the process lifetime; the ceiling only
+      # guards against an installation with hundreds of extension panels.
+      COMPRESS_CACHE_LIMIT = 16 * 1024 * 1024
+
       # Session sources that always run as the general agent, whatever the
       # user's configured default is. They either install/wire something up,
       # run a mechanical helper command, or fire unattended — all of them need
@@ -315,6 +328,9 @@ module Clacky
         # Install jobs: job_id => { stage:, progress:, error:, done: }
         @install_jobs       = {}
         @install_jobs_mutex = Mutex.new
+        @compressed_bodies       = {}
+        @compressed_bodies_mutex = Mutex.new
+        @compressed_bodies_bytes = 0
         # Access key authentication:
         # - localhost (127.0.0.1 / ::1) is always trusted; auth is skipped entirely.
         # - Any other bind address requires CLACKY_ACCESS_KEY env var.
@@ -541,9 +557,11 @@ module Clacky
                        .gsub("{{EXT_SCRIPTS}}", pure ? "" : self.send(:webui_ext_script_tags))
             res.status                = 200
             res["Content-Type"]       = "text/html; charset=utf-8"
-            res["Cache-Control"]      = "no-store"
-            res["Pragma"]             = "no-cache"
+            # no-cache still revalidates, so a gem update is picked up at once,
+            # but the browser no longer throws away the body on every reload.
+            res["Cache-Control"]      = "no-cache"
             res.body                  = html
+            self.send(:compress_response, req, res)
           elsif req.path.start_with?("/agent_ui/")
             self.send(:serve_agent_ui, req, res)
           elsif req.path.start_with?("/agent_avatar/")
@@ -558,8 +576,11 @@ module Clacky
             self.send(:serve_preview, req, res)
           else
             file_handler.service(req, res)
-            res["Cache-Control"] = "no-store"
-            res["Pragma"]        = "no-cache"
+            # WEBrick already sends ETag/Last-Modified; no-store was discarding
+            # them, forcing a full re-download of every asset on each reload.
+            res["Cache-Control"] = "no-cache"
+            res["Pragma"] = nil
+            self.send(:compress_response, req, res)
           end
         end
 
@@ -1432,8 +1453,8 @@ module Clacky
       # Visibility is entirely driven by `agent.panels: [id]` references in
       # profile.yml / ext.yml agents (see `panel_agents_map`). A panel that no
       # agent references stays hidden — panels never mount themselves.
-      # Served from /ext_ui/<ext_id>/<rel> with no-store so edits go live on
-      # page refresh. Never raises.
+      # Served from /ext_ui/<ext_id>/<rel> with no-cache (revalidate on every
+      # load) so edits go live on page refresh. Never raises.
       private def container_ext_script_tags
         result = Clacky::ExtensionLoader.load_all
         result.panels.map do |unit|
@@ -1692,9 +1713,10 @@ module Clacky
 
         res.status           = 200
         res["Content-Type"]  = ctype
-        res["Cache-Control"] = "no-store"
-        res["Pragma"]        = "no-cache"
+        res["Cache-Control"] = "no-cache"
+        res["Pragma"]        = nil
         res.body             = ctype.start_with?("image/") ? File.binread(abs) : File.read(abs)
+        compress_response(req, res)
       end
 
       # Serve agents/<name>/webui/<file> from built-in or user agent dir.
@@ -1705,7 +1727,7 @@ module Clacky
         dir = agent_profile_dirs[name]
         return (res.status = 404; res.body = "not found") unless dir && !rel.empty?
 
-        serve_static_under(File.join(dir, "webui"), rel, res)
+        serve_static_under(req, File.join(dir, "webui"), rel, res)
       end
 
       # GET /agent_avatar/<id> — serve an agent's avatar image (extension
@@ -1744,9 +1766,75 @@ module Clacky
         File.file?(user_png) ? user_png : nil
       end
 
+      # Compresses a text response body once per (path, content) pair and
+      # replays it from memory. WEBrick's FileHandler never negotiates
+      # Content-Encoding, so without this every CSS/JS byte crosses the wire
+      # as-is.
+      private def compress_response(req, res)
+        return unless res.status == 200
+        return unless req.request_method == "GET"
+        return if res["Content-Encoding"]
+        return unless accepts_gzip?(req["Accept-Encoding"])
+
+        body = res.body
+        unless body.is_a?(String)
+          # FileHandler streams files as an open IO; gzip needs the bytes, so
+          # read it, close it, and hand the response a string instead.
+          return unless body.respond_to?(:read)
+
+          io   = body
+          body = io.read
+          io.close if io.respond_to?(:close)
+          res.body = body
+        end
+
+        type = res["Content-Type"].to_s.split(";").first.to_s.strip.downcase
+        return unless COMPRESSIBLE_TYPES.include?(type)
+        return if body.bytesize < COMPRESS_MIN_BYTES
+
+        compressed = compress_cached(req.path, body)
+        return if compressed.bytesize >= body.bytesize
+
+        res.body                = compressed
+        res["Content-Encoding"] = "gzip"
+        res["Content-Length"]   = compressed.bytesize.to_s
+        res["Vary"]             = "Accept-Encoding"
+      end
+
+      private def accepts_gzip?(header)
+        return false if header.nil? || header.empty?
+
+        header.split(",").any? do |part|
+          coding, *params = part.split(";").map(&:strip)
+          next false unless coding.to_s.casecmp("gzip").zero?
+
+          quality = params.find { |p| p.downcase.start_with?("q=") }
+          quality.nil? || quality.split("=", 2).last.to_f.positive?
+        end
+      end
+
+      private def compress_cached(path, body)
+        key = "#{path}\0#{body.bytesize}\0#{body.hash}"
+        @compressed_bodies_mutex.synchronize do
+          hit = @compressed_bodies[key]
+          return hit if hit
+        end
+
+        compressed = Zlib.gzip(body)
+        @compressed_bodies_mutex.synchronize do
+          if @compressed_bodies_bytes + compressed.bytesize > COMPRESS_CACHE_LIMIT
+            @compressed_bodies.clear
+            @compressed_bodies_bytes = 0
+          end
+          @compressed_bodies[key] = compressed
+          @compressed_bodies_bytes += compressed.bytesize
+        end
+        compressed
+      end
+
       # Read-only static serve of `rel` under `root`, JS/CSS/HTML only, with
       # strict path containment so a crafted rel cannot escape `root`.
-      private def serve_static_under(root, rel, res)
+      private def serve_static_under(req, root, rel, res)
         root = File.expand_path(root)
         abs  = File.expand_path(File.join(root, rel))
         unless abs.start_with?(root + File::SEPARATOR) && File.file?(abs)
@@ -1765,9 +1853,10 @@ module Clacky
 
         res.status           = 200
         res["Content-Type"]  = ctype
-        res["Cache-Control"] = "no-store"
-        res["Pragma"]        = "no-cache"
+        res["Cache-Control"] = "no-cache"
+        res["Pragma"]        = nil
         res.body             = File.read(abs)
+        compress_response(req, res)
       end
       def api_browser_status(res)
         json_response(res, 200, @browser_manager.status)
