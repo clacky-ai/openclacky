@@ -20,6 +20,7 @@ RSpec.describe Clacky::ReasoningLevels do
     "GLM-5.3"            => %w[low high max],
     "GLM-4.6"            => %w[off high max],
     "kimi-k3"            => %w[low high max],
+    "MiniMax-M4"         => %w[low medium high xhigh max],
     "minimax-m3.1-flash" => %w[low medium high xhigh max],
     "minimax-m3"         => %w[off medium],
     "mimo-v2"            => %w[off medium],

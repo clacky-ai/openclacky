@@ -133,7 +133,7 @@ module Clacky
         response = anthropic_connection.post(anthropic_messages_path) { |r| r.body = body.to_json }
         parse_simple_anthropic_response(response)
       elsif responses_format?
-        body     = MessageFormat::OpenAIResponses.build_request_body(messages, api_model, [], max_tokens, false)
+        body     = MessageFormat::OpenAIResponses.build_request_body(messages, api_model, [], max_tokens, false, reasoning_effort: reasoning_effort)
         response = openai_connection.post("responses") { |r| r.body = body.to_json }
         parse_simple_openai_responses_response(response)
       else

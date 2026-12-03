@@ -126,8 +126,8 @@ module Clacky
             end
           body[:thinking] = { type: "enabled" }
           body[:output_config] = { effort: k3_effort } if k3_effort
-        elsif model.to_s.match?(/\Aminimax-m3[.]1-flash\z/i)
-          # Flash always thinks; use its lightest supported effort for "off".
+        elsif model.to_s.match?(/\Aminimax-(?:m4|m3[.]1-flash)\z/i)
+          # Both models always think; use the lightest supported effort for "off".
           effort = if OFF_EFFORT_VALUES.include?(reasoning_effort.to_s)
                      "low"
                    else

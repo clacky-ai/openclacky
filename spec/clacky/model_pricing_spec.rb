@@ -1424,6 +1424,13 @@ RSpec.describe Clacky::ModelPricing do
       expect(result[:cost]).to be_within(0.0001).of(0.36)
     end
 
+    it "bills MiniMax-M4 input, cached input and output at the published flat rates" do
+      usage = { prompt_tokens: 600_000, cache_read_input_tokens: 100_000, completion_tokens: 50_000 }
+      result = described_class.calculate_cost(model: "MiniMax-M4", usage: usage)
+      expect(result[:cost]).to be_within(0.00001).of(0.560)
+      expect(result[:source]).to eq(:price)
+    end
+
     it "bills MiniMax-M3.1-Flash at its flat rate" do
       usage = {
         prompt_tokens: 100_000,
