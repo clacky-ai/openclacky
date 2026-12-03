@@ -34,7 +34,7 @@ You can also attach a file with the paperclip or by dropping it on the panel, as
 ## Notes
 
 - At most 6 branches at once across sessions. A branch nobody has been attached to for an hour is reaped the next time a panel opens — there is no timer, so an idle branch lingers until then.
-- Branches live in the Clacky process: restarting Clacky ends them and the panel says the side chat expired — send again to start a new one.
+- Branches live in the Clacky process: restarting Clacky ends them, and the panel then says the earlier messages were reset and that what follows is a new conversation — nothing to re-send.
 - Reloading the page does not replay the panel's history. Asking again reattaches to the same branch, so the context is still there even though the earlier answers are not shown.
 - Model calls made here are billed to the session the panel belongs to, so the cost shows up in that session's usage.
 - The panel is a narrow column by default; drag the divider to widen it. The width is remembered per session.

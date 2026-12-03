@@ -429,6 +429,30 @@ function load() {
   assert.equal(h.rafs.length, 0, "opening the panel for a quote schedules no animation frame");
   assert.equal(h.rt.pendingQuotes.length, 0, "and the chip is staged in the same turn");
 
+  // ── An identical status line back to back is printed once ─────────────────
+  // A tool that fails the same way twice, or a frame the socket delivers twice,
+  // must not stack two copies of the same sentence.
+  toolEvent("chat-3", { type: "tool_error", error: "boom" });
+  toolEvent("chat-3", { type: "tool_error", error: "boom" });
+  assert.equal(h.rt.notes.filter((n) => n.text === "⚠ Tool error: boom").length, 1,
+    "the second copy is dropped");
+
+  // ── A branch the server no longer has says so, once ───────────────────────
+  // Restarting Clacky ends every branch, and the panel hears `gone` when it
+  // reattaches. The line only states where things stand — the next send forks a
+  // new branch on its own — so it must not read as "send the same message
+  // again", and a second copy of it would read as a second failure.
+  const entriesBeforeGone = h.rt.entries.length;
+  h.emit({ type: "ext.side_chat.gone", chat_id: "chat-3" });
+  h.emit({ type: "ext.side_chat.gone", chat_id: "chat-3" });
+  assert.equal(h.rt.chatId, null, "the dropped branch is forgotten");
+  assert.equal(h.rt.entries.length, entriesBeforeGone, "what was said stays readable");
+  assert.deepEqual(
+    h.rt.notes.filter((n) => n.text === "Earlier side chat messages were reset — this is a new conversation.").length,
+    1,
+    "the reset is stated once"
+  );
+
   // ── The panel binds one socket handler, however often it is reopened ───────
   assert.equal(h.listeners.length, 1, "one handler for the whole extension");
   h.rt.dispose();
