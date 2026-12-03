@@ -186,7 +186,7 @@ Fixed:
 - ...
 
 Upgrade: click "Upgrade" in Web UI bottom-left, or `gem update openclacky`
-Fresh install: curl -fsSL -o /tmp/openclacky-install.sh https://raw.githubusercontent.com/clacky-ai/openclacky/v{version}/scripts/install.sh && [ "$(openssl dgst -sha256 -r /tmp/openclacky-install.sh | awk '{print $1}')" = "{install_sha256}" ] && bash /tmp/openclacky-install.sh
+Fresh install: curl -fsSL -o /tmp/openclacky-install.sh https://raw.githubusercontent.com/clacky-ai/openclacky/v{version}/scripts/install.sh && if [ "$(openssl dgst -sha256 -r /tmp/openclacky-install.sh | awk '{print $1}')" = "{install_sha256}" ]; then bash /tmp/openclacky-install.sh; else echo "Checksum mismatch — aborting install."; false; fi
 
 RubyGems: https://rubygems.org/gems/openclacky/versions/{version}
 GitHub: https://github.com/clacky-ai/openclacky/releases/tag/v{version}
