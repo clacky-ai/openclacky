@@ -1,6 +1,6 @@
 ## How to open
 
-- **Knowledge Base in the sidebar** (below Creator Center): opens the manager where you organise and import documents.
+- **Knowledge Base at the bottom of the sidebar's More group**: opens the manager where you organise and import documents.
 - **Pick the Knowledge Base agent in a session**: questions are answered from your documents only.
 - Status: off by default. Enable **Knowledge Base** under **Extensions › All › Official** first; the sidebar entry and the agent card only appear after that. Turning it off removes the entry, the tools and the automatic retrieval together, while the documents you already imported are left untouched.
 
@@ -45,8 +45,8 @@ Uploaded md / txt files may start with a small block that sets the title and sou
 
 ```markdown
 ---
-title: Main Gate
-source: Building Annals, p. 12
+title: Roasting
+source: Qinglan Tea Annals, p. 12
 ---
 
 Body text…

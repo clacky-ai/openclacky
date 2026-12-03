@@ -10,8 +10,8 @@ author: OpenClacky
 license: MIT
 enabled_by_default: false
 contributes:
-  # Management page: a sidebar entry (below Creator Center) that opens a
-  # full-page workspace at #ext/knowledge. Global app chrome — not tied to
+  # Management page: a sidebar entry at the bottom of the More group that opens
+  # a full-page workspace at #ext/knowledge. Global app chrome — not tied to
   # any agent, so no `attach`.
   api: api/handler.rb
   panels:
