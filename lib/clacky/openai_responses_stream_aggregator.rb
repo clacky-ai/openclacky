@@ -24,7 +24,8 @@ module Clacky
   # Unlike Chat Completions, there is no "[DONE]" sentinel; the stream ends
   # with a "response.completed" / "response.done" (or "response.incomplete") event.
   class OpenAIResponsesStreamAggregator
-    def initialize(on_chunk: nil, on_text_delta: nil)
+    def initialize(on_chunk: nil, on_text_delta: nil, preserve_output: false)
+      @complete_items = {} if preserve_output
       @on_chunk = on_chunk
       @on_text_delta = on_text_delta
       @text = +""
@@ -80,6 +81,7 @@ module Clacky
         @usage ||= response["usage"] if response && response["usage"]
         # Also sync output items from the final response if our incremental
         # tracking missed anything (e.g. provider sent complete items only).
+        @native_output = response["output"] if @complete_items && response && response["output"]&.any?
         sync_from_final_output(response["output"]) if response && response["output"]
         emit_usage_progress(@usage) if @usage
       when "response.incomplete"
@@ -130,8 +132,14 @@ module Clacky
         }
       end
 
+      if @complete_items && !@complete_items.empty?
+        items = @complete_items.sort.map(&:last)
+        calls = items.select { |item| item["type"] == "function_call" }.map { |item| item["call_id"] }
+        has_text = items.any? { |item| item["type"] == "message" }
+        output = items if (@function_calls.keys - calls).empty? && (@text.empty? || has_text)
+      end
       result = {
-        "output" => output,
+        "output" => @native_output || output,
         "status" => @status || "completed",
         "usage"  => @usage || {}
       }
@@ -170,6 +178,7 @@ module Clacky
     private def handle_item_done(data)
       item = data["item"]
       return unless item
+      @complete_items[data["output_index"]] = item if @complete_items && data["output_index"]
 
       if item["type"] == "function_call"
         call_id = item["call_id"]

@@ -1582,6 +1582,7 @@ module Clacky
       # reasoning_content so every outgoing payload satisfies the provider's
       # "reasoning_content must be passed back" contract.
       msg[:reasoning_content] = response[:reasoning_content] if response[:reasoning_content]
+      msg[:minimax_tool_turn] = response[:minimax_tool_turn] if response[:minimax_tool_turn]
       check_stale!
       @history.append(msg) { |stored_message| response[:history_message] = stored_message }
 

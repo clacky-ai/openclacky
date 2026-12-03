@@ -1,5 +1,6 @@
 # frozen_string_literal: true
 
+require "digest"
 require "faraday"
 require "json"
 
@@ -124,6 +125,7 @@ module Clacky
     # Send a messages array and return the reply text.
     def send_messages(messages, model:, max_tokens:, reasoning_effort: nil)
       api_model = Providers.resolve_api_model(base_url: @base_url, api_key: @api_key, model: model)
+      messages = prepare_minimax_tool_turns(messages, api_model)
       if bedrock?
         body     = MessageFormat::Bedrock.build_request_body(messages, api_model, [], max_tokens)
         response = bedrock_connection.post(bedrock_endpoint(api_model)) { |r| r.body = body.to_json }
@@ -170,7 +172,7 @@ module Clacky
     def send_messages_with_tools(messages, model:, tools:, max_tokens:, enable_caching: false, reasoning_effort: nil, on_chunk: nil, on_text_delta: nil, agent_upstream_fails: nil, agent_upgrade_fails: nil)
       api_model = Providers.resolve_api_model(base_url: @base_url, api_key: @api_key, model: model)
       caching_enabled = enable_caching && supports_prompt_caching?(model)
-      cloned = deep_clone(messages)
+      cloned = deep_clone(prepare_minimax_tool_turns(messages, api_model))
 
       streaming_used = false
       first_chunk_at = nil
@@ -342,12 +344,12 @@ module Clacky
       raise_error(response) unless response.status == 200
       check_html_response(response)
       parsed_body = safe_json_parse(response.body, context: "LLM response")
-      MessageFormat::Anthropic.parse_response(parsed_body)
+      parse_tool_turn(MessageFormat::Anthropic, parsed_body, model)
     end
 
     private def send_anthropic_stream_request(body, on_chunk, on_text_delta: nil)
       stream_body = body.merge(stream: true)
-      aggregator = AnthropicStreamAggregator.new(on_chunk: on_chunk, on_text_delta: on_text_delta)
+      aggregator = AnthropicStreamAggregator.new(on_chunk: on_chunk, on_text_delta: on_text_delta, preserve_thinking: !!minimax_tool_scope(body[:model]))
       sse_buf = +""
 
       response = anthropic_connection.post(anthropic_messages_path) do |req|
@@ -376,7 +378,7 @@ module Clacky
         raise Clacky::UpstreamTruncatedError,
           "[LLM] Streaming response ended without stop_reason (upstream cut the stream). Retrying..."
       end
-      MessageFormat::Anthropic.parse_response(result)
+      parse_tool_turn(MessageFormat::Anthropic, result, body[:model])
     end
 
     def parse_simple_anthropic_response(response)
@@ -543,7 +545,7 @@ module Clacky
       check_html_response(response)
 
       parsed_body = safe_json_parse(response.body, context: "LLM response")
-      MessageFormat::OpenAIResponses.parse_response(parsed_body)
+      parse_tool_turn(MessageFormat::OpenAIResponses, parsed_body, model)
     end
 
     # Streaming variant for the OpenAI Responses API.
@@ -553,7 +555,7 @@ module Clacky
     # the aggregator reassembles into the non-streaming response shape.
     private def send_openai_responses_stream_request(body, on_chunk, on_text_delta: nil)
       stream_body = body.merge(stream: true)
-      aggregator = OpenAIResponsesStreamAggregator.new(on_chunk: on_chunk, on_text_delta: on_text_delta)
+      aggregator = OpenAIResponsesStreamAggregator.new(on_chunk: on_chunk, on_text_delta: on_text_delta, preserve_output: !!minimax_tool_scope(body[:model]))
       sse_buf = +""
 
       response = openai_connection.post("responses") do |req|
@@ -580,7 +582,7 @@ module Clacky
         raise Clacky::UpstreamTruncatedError,
           "[LLM] Streaming response ended without response.completed (upstream cut the stream). Retrying..."
       end
-      MessageFormat::OpenAIResponses.parse_response(result)
+      parse_tool_turn(MessageFormat::OpenAIResponses, result, body[:model])
     end
 
     def parse_simple_openai_responses_response(response)
@@ -962,6 +964,65 @@ module Clacky
       on_chunk.call(**kwargs)
     rescue => e
       Clacky::Logger.warn("[on_chunk] callback raised #{e.class}: #{e.message}")
+    end
+
+    # Signed Messages blocks and opaque Responses items are valid only on the
+    # originating transport. Chat Completions already uses reasoning_content.
+    private def minimax_tool_scope(model)
+      return unless model.to_s.casecmp("MiniMax-M4").zero?
+      return unless anthropic_format? || responses_format?
+
+      base = @base_url.to_s.chomp("/")
+      # A manually configured /anthropic endpoint is a sibling of the preset's
+      # /v1 route. Explicit provider identity takes precedence on custom hosts.
+      provider = @provider_id || Providers.find_by_base_url(base.sub(%r{/anthropic(?:/v1)?\z}, "/v1"))
+      return unless provider == Providers::MINIMAX_ID
+
+      Digest::SHA256.hexdigest(JSON.generate([base, anthropic_format? ? "messages" : "responses"]))
+    end
+
+    private def parse_tool_turn(formatter, data, model)
+      response = formatter.parse_response(data)
+      scope = minimax_tool_scope(model)
+      return response unless scope && response[:tool_calls]&.any?
+
+      items = data[anthropic_format? ? "content" : "output"]
+      if items.any? { |item| %w[thinking redacted_thinking reasoning].include?(item["type"]) }
+        response[:minimax_tool_turn] = {
+          scope: scope,
+          fingerprint: tool_turn_fingerprint(response),
+          items: items
+        }
+      end
+      response
+    end
+
+    # A history edit invalidates the original signed turn, even when the tool
+    # call IDs survive. Compare the same canonical fields before and after
+    # Agent formats the flat parsed calls into nested function definitions.
+    private def tool_turn_fingerprint(message)
+      calls = Array(message[:tool_calls]).map do |call|
+        function = call[:function] || call
+        [call[:id], function[:name], function[:arguments]]
+      end
+      Digest::SHA256.hexdigest(JSON.generate([message[:content].to_s, calls]))
+    end
+
+    private def prepare_minimax_tool_turns(messages, model)
+      return messages unless messages.any? { |message| message.key?(:minimax_tool_turn) }
+
+      scope = minimax_tool_scope(model)
+      messages.map do |message|
+        turn = message[:minimax_tool_turn]
+        next message unless turn
+
+        if scope && scope == turn[:scope] && message[:role] == "assistant" &&
+            tool_turn_fingerprint(message) == turn[:fingerprint]
+          message
+        else
+          message.reject { |key, _| key == :minimax_tool_turn }
+        end
+      end
     end
 
     # ── Utilities ─────────────────────────────────────────────────────────────

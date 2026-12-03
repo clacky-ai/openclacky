@@ -72,6 +72,8 @@ module Clacky
       # @param vision_supported [Boolean]
       # @return [Array<Hash>] Responses API input items
       def convert_message_to_input_items(msg, vision_supported:)
+        return msg[:minimax_tool_turn][:items] if msg[:minimax_tool_turn]
+
         role = msg[:role].to_s
 
         # Tool result message -> function_call_output item
