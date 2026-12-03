@@ -18,7 +18,7 @@ RSpec.describe Clacky::Server::ModelPrices do
     it "returns the baseline model and its prices" do
       result = described_class.build("abs-claude-sonnet-5")
 
-      expect(result[:baseline]).to eq(model: "claude-sonnet-5", in: 2.0, out: 10.0)
+      expect(result[:baseline]).to eq(model: "abs-claude-sonnet-5-5", in: 1.0, out: 5.0)
     end
 
     it "resolves every model shown in the submodel switcher panel" do
@@ -29,7 +29,7 @@ RSpec.describe Clacky::Server::ModelPrices do
 
     it "calculates ratios against the baseline default rates" do
       result = described_class.build("claude-sonnet-4-6,or-gemini-3-5-flash")
-      base_total = 2.0 + 10.0
+      base_total = 1.0 + 5.0
 
       expect(result[:prices]["claude-sonnet-4-6"][:ratio]).to be_within(0.001).of((3.0 + 15.0) / base_total)
       expect(result[:prices]["or-gemini-3-5-flash"][:ratio]).to be_within(0.001).of((0.4 + 2.4) / base_total)
@@ -39,7 +39,7 @@ RSpec.describe Clacky::Server::ModelPrices do
       result = described_class.build("or-gemini-3-5-flash")
 
       expect(result[:prices]["or-gemini-3-5-flash"]).to eq(
-        in: 0.4, out: 2.4, ratio: (0.4 + 2.4) / 12.0, discount: { rate: 0.8, reason: "promo" }
+        in: 0.4, out: 2.4, ratio: (0.4 + 2.4) / 6.0, discount: { rate: 0.8, reason: "promo" }
       )
     end
 
@@ -47,9 +47,9 @@ RSpec.describe Clacky::Server::ModelPrices do
       result = described_class.build("or-gemini-3-5-flash,claude-sonnet-4-6")
 
       expect(result[:prices]["or-gemini-3-5-flash"]).to eq(
-        in: 0.4, out: 2.4, ratio: (0.4 + 2.4) / 12.0, discount: { rate: 0.8, reason: "promo" }
+        in: 0.4, out: 2.4, ratio: (0.4 + 2.4) / 6.0, discount: { rate: 0.8, reason: "promo" }
       )
-      expect(result[:prices]["claude-sonnet-4-6"][:ratio]).to eq((3.0 + 15.0) / 12.0)
+      expect(result[:prices]["claude-sonnet-4-6"][:ratio]).to eq((3.0 + 15.0) / 6.0)
     end
 
     it "excludes unknown models instead of guessing" do
@@ -72,7 +72,7 @@ RSpec.describe Clacky::Server::ModelPrices do
     end
 
     context "with an active series promotion" do
-      let(:base_total) { 2.0 + 10.0 }
+      let(:base_total) { 1.0 + 5.0 }
 
       it "discounts the platform-served Claude aliases and reports the rate" do
         result = described_class.build("abs-claude-sonnet-5,abs-claude-fable-5")
@@ -93,17 +93,29 @@ RSpec.describe Clacky::Server::ModelPrices do
         )
       end
 
-      it "keeps the baseline at list price so the ratio stays comparable" do
-        result = described_class.build("abs-claude-sonnet-5")
+      it "prices the baseline at its current rate so it reads 1x" do
+        result = described_class.build("abs-claude-sonnet-5-5,abs-claude-sonnet-5")
 
-        expect(result[:baseline]).to eq(model: "claude-sonnet-5", in: 2.0, out: 10.0)
+        expect(result[:baseline]).to eq(model: "abs-claude-sonnet-5-5", in: 1.0, out: 5.0)
+        expect(result[:prices]["abs-claude-sonnet-5-5"][:ratio]).to eq(1.0)
+        expect(result[:prices]["abs-claude-sonnet-5"][:ratio]).to eq(1.0)
+      end
+
+      it "follows the baseline back to list price once the promotion ends" do
+        allow(Clacky::ModelPricing).to receive(:discount_info).and_return(nil)
+
+        result = described_class.build("abs-claude-sonnet-5-5,claude-opus-5")
+
+        expect(result[:baseline]).to eq(model: "abs-claude-sonnet-5-5", in: 2.0, out: 10.0)
+        expect(result[:prices]["abs-claude-sonnet-5-5"]).to eq(in: 2.0, out: 10.0, ratio: 1.0)
+        expect(result[:prices]["claude-opus-5"][:ratio]).to eq(2.5)
       end
 
       it "leaves BYOK ids sharing the same pricing entry at list price" do
         result = described_class.build("claude-sonnet-5,claude-sonnet-5-5,claude-opus-5")
 
-        expect(result[:prices]["claude-sonnet-5"]).to eq(in: 2.0, out: 10.0, ratio: 1.0)
-        expect(result[:prices]["claude-sonnet-5-5"]).to eq(in: 2.0, out: 10.0, ratio: 1.0)
+        expect(result[:prices]["claude-sonnet-5"]).to eq(in: 2.0, out: 10.0, ratio: 2.0)
+        expect(result[:prices]["claude-sonnet-5-5"]).to eq(in: 2.0, out: 10.0, ratio: 2.0)
         expect(result[:prices]["claude-opus-5"]).to eq(in: 5.0, out: 25.0, ratio: (5.0 + 25.0) / base_total)
       end
 
@@ -186,14 +198,14 @@ RSpec.describe Clacky::Server::ModelPrices do
       it "leaves the BYOK gpt id at list price" do
         result = described_class.build("gpt-6.1-sol")
 
-        expect(result[:prices]["gpt-6.1-sol"]).to eq(in: 2.0, out: 10.0, ratio: 1.0)
+        expect(result[:prices]["gpt-6.1-sol"]).to eq(in: 2.0, out: 10.0, ratio: 2.0)
       end
     end
 
     context "with DeepSeek time-of-day tiers" do
       let(:peak_time)     { Time.utc(2026, 8, 17, 2, 0, 0) }  # 02:00 UTC -> peak
       let(:off_peak_time) { Time.utc(2026, 8, 17, 5, 0, 0) }  # 05:00 UTC -> off-peak
-      let(:base_total)    { 12.0 }
+      let(:base_total)    { 6.0 }
 
       it "uses peak rates during peak hours" do
         result = described_class.build("dsk-deepseek-v4-flash", now: peak_time)
