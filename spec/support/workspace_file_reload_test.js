@@ -131,6 +131,8 @@ function stubCodeEditor() {
     fileKind: () => "text",
     detectLanguage: () => "text",
     looksBinary: () => false,
+    // view.js awaits this before mounting; the real one fetches CodeMirror.
+    ensureLoaded: () => Promise.resolve(),
     renderMarkdown: text => `<p>${text}</p>`,
     renderTable: () => ({ table: new Element("table"), truncated: false, rows: 0 }),
     createInline(container, opts) {
