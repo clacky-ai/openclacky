@@ -21,9 +21,9 @@ module Clacky
     # Matching is anchored and ordered: the first entry that matches wins, so a
     # narrow family must come before the broader one it belongs to.
     FAMILIES = [
-      # GLM-5.3 always thinks and accepts low/high/max only; the adapter maps
+      # GLM-5.3/5.4 always think and accept low/high/max only; the adapter maps
       # off/low/medium onto "low".
-      [/\Aglm-5[-.]3/i, %w[low high max]],
+      [/\Aglm-5[-.][34]/i, %w[low high max]],
       # Older GLM accepts thinking on/off plus a high/max effort; low and medium
       # both collapse onto "high".
       [/\Aglm-[45]/i, %w[off high max]],

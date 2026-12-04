@@ -1205,6 +1205,15 @@ RSpec.describe Clacky::ModelPricing do
       expect(result[:source]).to eq(:price)
     end
 
+    it "bills glm-5.4 at the Z.ai flat rate and resolves z-ai/glm-5.4 to it" do
+      usage = { prompt_tokens: 100_000, completion_tokens: 50_000 }
+      result = described_class.calculate_cost(model: "glm-5.4", usage: usage)
+      # (100_000/1M)*$1.4 + (50_000/1M)*$4.4 = 0.14 + 0.22 = $0.36
+      expect(result[:cost]).to be_within(0.0001).of(0.36)
+      expect(result[:source]).to eq(:price)
+      expect(described_class.normalize_model_name("z-ai/glm-5.4")).to eq("glm-5.4")
+    end
+
     it "bills glm-5.3 at the GLM-5.2 flat rate (same base model, no separate Z.ai row yet)" do
       usage = { prompt_tokens: 100_000, completion_tokens: 50_000 }
       result = described_class.calculate_cost(model: "glm-5.3", usage: usage)
