@@ -50,7 +50,7 @@ module Clacky
           error_code:           nil,
           top_up_url:           nil,
           raw_message:          nil,
-          updated_at:           nil,
+          updated_at:           Time.now,
           agent:                nil,
           ui:                   nil,
           thread:               nil,
