@@ -47,12 +47,16 @@ class SideChatExtension < Clacky::ApiExtension
 
     case type.delete_prefix(WS_PREFIX)
     when "attach"
-      chat = RUNTIME.find(chat_id)
+      # A panel that reloaded lost the branch id; the session still names the
+      # branch it owns, so the pane repaints instead of starting over. Only a
+      # client that knew its branch and finds it missing is told it is gone —
+      # a session that never had one is simply empty.
+      chat = RUNTIME.find(chat_id) || RUNTIME.find_by_parent(message["session_id"].to_s)
       # A restarted server has no branches; drop the client's stale pane instead
       # of leaving it waiting for events that can never arrive.
       if chat
         chat.attach(conn)
-      else
+      elsif !chat_id.empty?
         conn.send_json(type: "ext.side_chat.gone", chat_id: chat_id)
       end
     when "send"
