@@ -260,8 +260,8 @@ module Clacky
       def self.apply_reasoning_params(body, model, reasoning_effort, responses_api: false)
         effort_str = reasoning_effort.to_s
 
-        if model.to_s.match?(/\Aglm-5[-.]3/i)
-          # GLM-5.3 always thinks: thinking.type "disabled" is rejected with an
+        if model.to_s.match?(/\Aglm-5[-.][34]/i)
+          # GLM-5.3/5.4 always think: thinking.type "disabled" is rejected with an
           # error (Z.ai migration guide), so "off" maps to the lightest effort
           # "low". Effort accepts low/high/max only; server default is max.
           body[:thinking] = { type: "enabled" }

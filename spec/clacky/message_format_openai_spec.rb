@@ -317,6 +317,36 @@ RSpec.describe Clacky::MessageFormat::OpenAI do
       end
     end
 
+    context "for GLM-5.4 models" do
+      let(:model) { "glm-5.4" }
+
+      it "maps 'off' to thinking enabled + effort low (thinking cannot be disabled)" do
+        body = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "off"
+        )
+        expect(body[:thinking]).to eq({ type: "enabled" })
+        expect(body[:reasoning_effort]).to eq("low")
+      end
+
+      it "keeps 'high' and 'max' as native values" do
+        %w[high max].each do |effort|
+          body = described_class.build_request_body(
+            messages, model, tools, max_tokens, false, reasoning_effort: effort
+          )
+          expect(body[:thinking]).to eq({ type: "enabled" })
+          expect(body[:reasoning_effort]).to eq(effort)
+        end
+      end
+
+      it "sends thinking enabled without effort or clear_thinking when reasoning_effort is nil" do
+        body = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: nil
+        )
+        expect(body[:thinking]).to eq({ type: "enabled" })
+        expect(body).not_to have_key(:reasoning_effort)
+      end
+    end
+
     context "for Kimi K3.1 Pro models" do
       it "uses the K3 low/high/max reasoning_effort mapping" do
         %w[kimi-k3.1-pro kimi-k3.1-pro-highspeed].each do |m|

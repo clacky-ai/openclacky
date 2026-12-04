@@ -449,13 +449,13 @@ RSpec.describe Clacky::Providers do
     end
 
     context "GLM default model and lineup" do
-      it "resolves default model to glm-5.3" do
-        expect(described_class.default_model("glm")).to eq("glm-5.3")
+      it "resolves default model to glm-5.4" do
+        expect(described_class.default_model("glm")).to eq("glm-5.4")
       end
 
-      it "lists only the current GLM 5.2 and 5.3 lineup" do
+      it "lists only the current GLM 5.2, 5.3 and 5.4 lineup" do
         expect(described_class.models("glm")).to eq(
-          ["glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "glm-5.2"]
+          ["glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "glm-5.2"]
         )
         expect(described_class.default_ocr_model("glm")).to eq("glm-5.3-flash")
       end
@@ -512,6 +512,8 @@ RSpec.describe Clacky::Providers do
             .to be(true), "expected vision=true at #{url} for kimi-k2.7-code"
           expect(described_class.supports?(id, :vision, model_name: "glm-5.3-flash"))
             .to be(true), "expected vision=true at #{url} for glm-5.3-flash"
+          expect(described_class.supports?(id, :vision, model_name: "glm-5.4"))
+            .to be(true), "expected vision=true at #{url} for glm-5.4"
           %w[doubao-seed-2.1-lite deepseek-v4.1-flash deepseek-v4.1-flash-economy kimi-k3.1-pro].each do |m|
             expect(described_class.supports?(id, :vision, model_name: m))
               .to be(true), "expected vision=true at #{url} for #{m}"

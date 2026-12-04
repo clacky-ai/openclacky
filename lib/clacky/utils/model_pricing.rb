@@ -1157,6 +1157,13 @@ module Clacky
         cache:  { write: 0.37, read: 0.075 }
       },
 
+      # GLM-5.4 is listed on Z.ai's pricing page at the same flat rate as 5.3.
+      "glm-5.4" => {
+        input:  { default: 1.40, over_200k: 1.40 },
+        output: { default: 4.40, over_200k: 4.40 },
+        cache:  { write: 1.40, read: 0.26 }
+      },
+
       "glm-5.3" => {
         input:  { default: 1.40, over_200k: 1.40 },
         output: { default: 4.40, over_200k: 4.40 },
@@ -1646,6 +1653,8 @@ module Clacky
           "glm-5.3-flashx"
         when /^glm-5\.3-flash$/i
           "glm-5.3-flash"
+        when /^glm-5\.4$/i
+          "glm-5.4"
         when /^glm-5\.3$/i
           "glm-5.3"
         when /^glm-5\.2$/i

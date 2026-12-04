@@ -48,8 +48,9 @@ RSpec.describe Clacky::ReasoningLevels do
       expect(described_class.for_model(nil)).to eq(Clacky::ReasoningLevels::ALL)
     end
 
-    it "keeps the narrower GLM-5.3 entry ahead of the GLM-4/5 entry" do
+    it "keeps the narrower GLM-5.3/5.4 entry ahead of the GLM-4/5 entry" do
       expect(described_class.for_model("glm-5.3")).to eq(%w[low high max])
+      expect(described_class.for_model("glm-5.4")).to eq(%w[low high max])
     end
   end
 
