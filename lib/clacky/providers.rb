@@ -99,14 +99,17 @@ module Clacky
         "default_image_model" => "or-gemini-nano-banana-2-1",
         # Video generation models served by the openclacky gateway. Gemini
         # Omni Flash rides Vertex's Interactions API (token-billed, 3–15s);
-        # the Veo 3.1 family uses async predictLongRunning (per-second, 4–8s).
-        # The gateway hides the polling and returns the MP4 inline for both.
+        # the Veo 3.1 family uses async predictLongRunning (per-second, 4–8s);
+        # Seedance and Wan ride OpenRouter's async Video API (per-second,
+        # resolution-tiered, up to 30s). The gateway hides the polling and
+        # returns the MP4 inline for all of them.
         # Veo 3 / Veo 3 Fast are still routable server-side for old configs
         # but no longer offered: same price as 3.1 with older quality.
         "video_models" => [
           "or-gemini-omni-flash",
           "or-seedance-2-5",
           "or-seedance-2-5-flash",
+          "or-wan-3-0",
           "or-veo-3-1",
           "or-veo-3-1-fast",
           "or-veo-3-1-lite"
@@ -115,6 +118,7 @@ module Clacky
           "or-gemini-omni-flash"  => "Gemini Omni Flash",
           "or-seedance-2-5"       => "Seedance 2.5",
           "or-seedance-2-5-flash" => "Seedance 2.5 Flash",
+          "or-wan-3-0"            => "Wan 3.0",
           "or-veo-3-1"            => "Veo 3.1",
           "or-veo-3-1-fast"       => "Veo 3.1 Fast",
           "or-veo-3-1-lite"       => "Veo 3.1 Lite"

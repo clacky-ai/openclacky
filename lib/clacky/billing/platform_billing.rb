@@ -91,6 +91,7 @@ module Clacky
         "or-gemini-omni-flash" => "gemini-omni-1.2-flash",
         "or-seedance-2-5"       => "bytedance/seedance-2.5",
         "or-seedance-2-5-flash" => "bytedance/seedance-2.5-flash",
+        "or-wan-3-0"            => "alibaba/wan-3.0",
         # text-to-speech (or-)
         "or-tts-gemini-2-5-flash" => "gemini-2.5-flash-tts",
         "or-tts-gemini-2-5-pro"   => "gemini-2.5-pro-tts",

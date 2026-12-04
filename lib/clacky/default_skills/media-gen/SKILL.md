@@ -190,7 +190,7 @@ When the user gives a vague request like "给我配张图", ask one clarifying q
 - The user wants a **diagram / chart** with specific data — use a charting library (matplotlib, mermaid, etc.) instead; image gen is for illustrations, not data viz
 - The user asks for **screenshots** of real software — use the browser tool
 
-## Generating video (Gemini Omni / Veo)
+## Generating video (Gemini Omni / Veo / Seedance / Wan)
 
 The same `/api/media/` namespace serves video generation. The user must
 configure a `type=video` model in settings (recommended: `or-gemini-omni-flash`).
@@ -198,6 +198,9 @@ configure a `type=video` model in settings (recommended: `or-gemini-omni-flash`)
 | Model                  | Duration | Notes |
 |------------------------|----------|-------|
 | `or-gemini-omni-flash` | 3–15 s   | Default. Newest, ~$0.07/s at 720p. |
+| `or-seedance-2-5`      | 4–30 s   | ByteDance. Cinematic motion, ~$0.24/s at 720p. See the Seedance section below. |
+| `or-seedance-2-5-flash`| 4–30 s   | ByteDance. Faster and cheaper, ~$0.16/s at 720p. |
+| `or-wan-3-0`           | 2–30 s   | Alibaba. Cheapest per second, ~$0.10/s at 720p; first-frame image-to-video supported. |
 | `or-veo-3-1`           | 4–8 s    | Best cinematic quality, ~$0.40/s. |
 | `or-veo-3-1-fast`      | 4–8 s    | ~$0.10/s. |
 | `or-veo-3-1-lite`      | 4–8 s    | Cheapest, ~$0.05/s. |

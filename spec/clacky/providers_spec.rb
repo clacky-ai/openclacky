@@ -810,21 +810,23 @@ RSpec.describe Clacky::Providers do
   end
 
   describe ".video_models" do
-    it "offers the Seedance family alongside Omni and Veo" do
+    it "offers the OpenRouter families alongside Omni and Veo" do
       expect(described_class.video_models("openclacky")).to eq([
         "or-gemini-omni-flash",
         "or-seedance-2-5",
         "or-seedance-2-5-flash",
+        "or-wan-3-0",
         "or-veo-3-1",
         "or-veo-3-1-fast",
         "or-veo-3-1-lite"
       ])
     end
 
-    it "labels the Seedance aliases" do
+    it "labels the OpenRouter aliases" do
       aliases = described_class.video_model_aliases("openclacky")
       expect(aliases["or-seedance-2-5"]).to eq("Seedance 2.5")
       expect(aliases["or-seedance-2-5-flash"]).to eq("Seedance 2.5 Flash")
+      expect(aliases["or-wan-3-0"]).to eq("Wan 3.0")
     end
   end
 
