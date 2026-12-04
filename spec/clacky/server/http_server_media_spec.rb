@@ -76,6 +76,79 @@ RSpec.describe Clacky::Server::HttpServer, "media routes" do
       ]
     end
 
+    context "with a MiniMax H3 image model" do
+      let(:stubs) { Faraday::Adapter::Test::Stubs.new }
+      let(:model) { "MiniMax-H3-Image" }
+      let(:base_url) { "https://api.minimax.io/v1" }
+
+      before do
+        allow(Faraday).to receive(:new).and_wrap_original do |original, **options, &setup|
+          original.call(**options) do |conn|
+            setup.call(conn)
+            conn.adapter :test, stubs
+          end
+        end
+      end
+
+      let(:config) { build_config([{ "type" => "image", "model" => model, "base_url" => base_url, "api_key" => "example" }]) }
+
+      def generate(overrides = {})
+        body = { "prompt" => "a cat", "aspect_ratio" => "square", "output_dir" => tmpdir }.merge(overrides)
+        with_server(agent_config: config) do |server|
+          res = fake_res
+          dispatch(server, fake_req(method: "POST", path: "/api/media/image", body: body), res)
+          parsed_body(res)
+        end
+      end
+
+      it "saves a PNG from the international endpoint" do
+        expect(Clacky::Providers.image_models("minimax")).to eq(%w[MiniMax-H3-Image MiniMax-H3-Image-Highspeed])
+        stubs.post("/v1/images/generations") do |env|
+          expect(env.url.host).to eq("api.minimax.io")
+          expect(env.request.timeout).to eq(600)
+          expect(env.request_headers["Authorization"]).to eq("Bearer example")
+          expect(JSON.parse(env.body)).to eq("model" => model, "prompt" => "a cat", "n" => 1,
+                                            "size" => "1024x1024", "response_format" => "b64_json", "output_format" => "png")
+          [200, {}, { data: [{ b64_json: Base64.strict_encode64("pixels") }] }.to_json]
+        end
+        result = generate
+        expect(result).to include("success" => true, "provider" => "minimax")
+        expect(File.binread(result.fetch("image"))).to eq("pixels")
+      end
+
+      context "with the mainland chat preset and Highspeed model" do
+        let(:base_url) { "https://api.minimaxi.com/v1" }
+        let(:model) { "MiniMax-H3-Image-Highspeed" }
+
+        it "uses the mainland image endpoint and keeps the successful item in a mixed response" do
+          stubs.post("/v1/images/generations") do |env|
+            expect(env.url.host).to eq("api.minimax.cn")
+            expect(JSON.parse(env.body)).to include("model" => model, "n" => 2)
+            [200, {}, { data: [{ error: { code: "1000", message: "generation failed" } },
+                               { url: "https://example.test/image.png" }] }.to_json]
+          end
+          result = Clacky::Media::Generator.new(config).generate_image(prompt: "two cats", n: 2)
+          expect(result).to include("success" => true, "image" => "https://example.test/image.png")
+        end
+      end
+
+      it "reports a generation failure without a second submission" do
+        calls = 0
+        stubs.post("/v1/images/generations") do
+          calls += 1
+          [422, {}, { error: { type: "unprocessable_entity_error", message: "no image generated" },
+                      data: [{ error: { code: "1027", message: "output image failed content safety check" } }] }.to_json]
+        end
+        expect(generate).to include("success" => false, "error_type" => "api_error", "error" => include("no image generated"))
+        expect(calls).to eq(1)
+      end
+
+      it "declines image edits before submission" do
+        result = generate("image" => Base64.strict_encode64("input"))
+        expect(result).to include("success" => false, "error_type" => "invalid_argument", "error" => include("text-to-image"))
+      end
+    end
+
     it "rejects an empty prompt with 422" do
       cfg = build_config(image_models)
       with_server(agent_config: cfg) do |server|

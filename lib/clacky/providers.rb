@@ -4,6 +4,8 @@ module Clacky
   # Built-in model provider presets
   # Provides default configurations for supported AI model providers
   module Providers
+    MINIMAX_H3_MODELS = %w[MiniMax-H3-Image MiniMax-H3-Image-Highspeed].freeze
+
     # Provider preset definitions
     # Each preset includes:
     # - name: Human-readable provider name
@@ -396,6 +398,7 @@ module Clacky
           "MiniMax-M3"         => { "vision" => true }.freeze
         }.freeze,
         "default_ocr_model" => "MiniMax-M3.1-Flash",
+        "image_models" => MINIMAX_H3_MODELS,
         "website_url" => "https://platform.minimax.io/"
       }.freeze,
 
