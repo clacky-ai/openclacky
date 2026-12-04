@@ -316,8 +316,9 @@ function load() {
   h.respond(1, { chat_id: "chat-2" });
   await h.tick();
   assert.equal(h.rt.chatId, "chat-2", "the panel switched to the new branch");
-  assert.equal(h.rt.entries.length, 0, "the old conversation is gone once the new branch is live");
-  assert.equal(h.rt.notes.length, 1, "and the panel says this chat restarted");
+  assert.equal(h.rt.entries.length, 1, "the old conversation is gone once the new branch is live");
+  assert.equal(h.rt.entries[0].kind, "note", "and the line opens the new one");
+  assert.match(h.rt.entries[0].text, /reset/);
   assert.equal(h.sends().length, 3, "both queued messages are delivered");
   assert.deepEqual(h.sends().slice(1).map((f) => [f.chat_id, f.text]), [
     ["chat-2", "second question"],
@@ -331,7 +332,8 @@ function load() {
     h.context.Clacky.SideChat.ask({ role: "user", index: 9, text: "another passage" });
     setTimeout(resolve, 20);
   });
-  assert.equal(h.rt.entries.length, 2, "the question is still on screen after the quote click");
+  assert.equal(h.rt.entries.length, 3, "the question is still on screen after the quote click");
+  assert.equal(h.rt.entries[1].kind, "user", "and it sits below the line, not above it");
   h.type("fourth question");
   assert.equal(h.opens.length, 3, "the next send replaces the branch again");
   assert.equal(h.opens[2].body.fresh, true);
@@ -428,6 +430,52 @@ function load() {
   h.context.Clacky.SideChat.ask({ role: "assistant", index: 11, text: "one last passage" });
   assert.equal(h.rafs.length, 0, "opening the panel for a quote schedules no animation frame");
   assert.equal(h.rt.pendingQuotes.length, 0, "and the chip is staged in the same turn");
+
+  // ── An identical status line back to back is printed once ─────────────────
+  // A tool that fails the same way twice, or a frame the socket delivers twice,
+  // must not stack two copies of the same sentence.
+  toolEvent("chat-3", { type: "tool_error", error: "boom" });
+  toolEvent("chat-3", { type: "tool_error", error: "boom" });
+  assert.equal(h.rt.notes.filter((n) => n.text === "⚠ Tool error: boom").length, 1,
+    "the second copy is dropped");
+
+  // ── A branch the server no longer has closes off what is on screen ────────
+  // Restarting Clacky ends every branch, and the panel hears `gone` when it
+  // reattaches. The transcript stays — the server never writes it to disk, so
+  // this is the only copy — and the line sits at its end, where the new
+  // conversation begins. It only states where things stand, so it must not read
+  // as "send the same message again", and a second copy of it would read as a
+  // second failure.
+  const resetText = "Earlier messages were reset.";
+  const entriesBeforeGone = h.rt.entries.length;
+  h.emit({ type: "ext.side_chat.gone", chat_id: "chat-3" });
+  h.emit({ type: "ext.side_chat.gone", chat_id: "chat-3" });
+  assert.equal(h.rt.chatId, null, "the dropped branch is forgotten");
+  assert.equal(h.rt.entries.length, entriesBeforeGone, "what was said stays readable, with the line at its end");
+  const lastAfterGone = h.rt.entries[h.rt.entries.length - 1];
+  assert.equal(lastAfterGone.kind, "note", "and the line closes it off");
+  assert.equal(lastAfterGone.text, resetText);
+  assert.equal(h.rt.notes.length, 0, "notes from the old conversation do not land under the line");
+
+  // ── The line is the only one, wherever the panel restarts ─────────────────
+  h.rt.entries.unshift({ kind: "user", text: "older question", references: [], files: [] });
+  h.context.Clacky.SideChat.ask(null);
+  assert.equal(h.rt.entries.filter((entry) => entry.kind === "note").length, 1, "a later reset takes over the earlier line");
+  const lastAfterAsk = h.rt.entries[h.rt.entries.length - 1];
+  assert.equal(lastAfterAsk.kind, "note", "and keeps it at the end");
+  assert.equal(lastAfterAsk.text, resetText);
+
+  // ── Sending after the reset keeps the transcript and opens one new branch ──
+  h.type("after the restart");
+  assert.equal(h.opens.length, 4, "the next send opens a branch of its own");
+  assert.equal(h.opens[3].body.fresh, false, "there is nothing to replace after a restart");
+  assert.equal(h.rt.entries[h.rt.entries.length - 1].kind, "note", "the line is still the end until the branch answers");
+  h.respond(3, { chat_id: "chat-4" });
+  await h.tick();
+  h.emit({ type: "ext.side_chat.user", chat_id: "chat-4", text: "after the restart" });
+  const noteIndex = h.rt.entries.map((entry) => entry.kind).indexOf("note");
+  assert.ok(noteIndex >= 0 && noteIndex < h.rt.entries.length - 1, "the new turn lands below the line");
+  assert.equal(h.rt.entries[h.rt.entries.length - 1].text, "after the restart");
 
   // ── The panel binds one socket handler, however often it is reopened ───────
   assert.equal(h.listeners.length, 1, "one handler for the whole extension");
