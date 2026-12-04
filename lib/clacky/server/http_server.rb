@@ -680,7 +680,7 @@ module Clacky
         elsif path == "/api/media/image"
           # Image generation routes through OpenRouter (chat completions
           # with modalities:["image"]); end-to-end latency is commonly
-          # 20-60s and can exceed 2 minutes for or-gpt-image-2 under load.
+          # 20-60s and can exceed 2 minutes for or-gpt-image-2-6 under load.
           300
         elsif path == "/api/media/video/status"
           # Single upstream task lookup; returns in well under a second.
@@ -2006,7 +2006,8 @@ module Clacky
           aspect_ratio: aspect_ratio,
           output_dir: output_dir,
           image: body["image"],
-          images: body["images"]
+          images: body["images"],
+          resolution: body["resolution"]
         )
         if result["success"]
           log_media_usage(result, prompt: prompt, session_id: session_id)

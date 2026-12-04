@@ -809,6 +809,50 @@ RSpec.describe Clacky::Providers do
     end
   end
 
+  describe ".video_models" do
+    it "offers the Seedance family alongside Omni and Veo" do
+      expect(described_class.video_models("openclacky")).to eq([
+        "or-gemini-omni-flash",
+        "or-seedance-2-5",
+        "or-seedance-2-5-flash",
+        "or-veo-3-1",
+        "or-veo-3-1-fast",
+        "or-veo-3-1-lite"
+      ])
+    end
+
+    it "labels the Seedance aliases" do
+      aliases = described_class.video_model_aliases("openclacky")
+      expect(aliases["or-seedance-2-5"]).to eq("Seedance 2.5")
+      expect(aliases["or-seedance-2-5-flash"]).to eq("Seedance 2.5 Flash")
+    end
+  end
+
+  describe ".image_models" do
+    it "offers one model per quality and price tier" do
+      expect(described_class.image_models("openclacky")).to eq([
+        "or-gemini-nano-banana-2-1",
+        "or-gemini-3-pro-image",
+        "or-gemini-3-1-flash-lite-image",
+        "or-gpt-image-2-6",
+        "or-gpt-image-2-6-flare",
+        "or-seedream-5-5",
+        "or-seedream-5-0-flash"
+      ])
+    end
+
+    it "drops retired models from both the list and the display names" do
+      retired = %w[
+        or-gemini-3-1-flash-image
+        or-gpt-image-2-5
+        or-gpt-image-2-5-flare
+        or-gpt-image-2
+      ]
+      expect(described_class.image_models("openclacky") & retired).to be_empty
+      expect(described_class.image_model_aliases("openclacky").keys & retired).to be_empty
+    end
+  end
+
   describe ".anthropic_format_for_model?" do
     it "is true for OpenRouter Claude models" do
       expect(described_class.anthropic_format_for_model?("openrouter", "anthropic/claude-opus-4-7"))

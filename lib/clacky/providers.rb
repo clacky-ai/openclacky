@@ -72,23 +72,29 @@ module Clacky
         # provider class handles them. `or-` prefix is a routing alias
         # only — the platform may dispatch to OpenRouter or Vertex AI
         # (Gemini Nano Banana family) depending on the model.
+        #
+        # Retired from the picker once cheaper or faster replacements
+        # shipped: Nano Banana 2 (same as 2.1 at twice the price), GPT
+        # Image 2.5 sunburst/flare (2.6 is the same price, ~50% faster)
+        # and GPT Image 2 (previous gen). The gateway still routes all
+        # of them so old configs and old bills keep working.
         "image_models" => [
           "or-gemini-nano-banana-2-1",
           "or-gemini-3-pro-image",
-          "or-gemini-3-1-flash-image",
           "or-gemini-3-1-flash-lite-image",
-          "or-gpt-image-2-5",
-          "or-gpt-image-2-5-flare",
-          "or-gpt-image-2"
+          "or-gpt-image-2-6",
+          "or-gpt-image-2-6-flare",
+          "or-seedream-5-5",
+          "or-seedream-5-0-flash"
         ],
         "image_model_aliases" => {
           "or-gemini-nano-banana-2-1" => "Nano Banana 2.1",
           "or-gemini-3-pro-image"     => "Nano Banana Pro",
-          "or-gemini-3-1-flash-image" => "Nano Banana 2",
           "or-gemini-3-1-flash-lite-image" => "Nano Banana 2 Lite",
-          "or-gpt-image-2-5"          => "GPT Image 2.5",
-          "or-gpt-image-2-5-flare"    => "GPT Image 2.5 Flare",
-          "or-gpt-image-2"            => "GPT Image 2"
+          "or-gpt-image-2-6"          => "GPT Image 2.6",
+          "or-gpt-image-2-6-flare"    => "GPT Image 2.6 Flare",
+          "or-seedream-5-5"           => "Seedream 5.5",
+          "or-seedream-5-0-flash"     => "Seedream 5.0 Flash"
         },
         "default_image_model" => "or-gemini-nano-banana-2-1",
         # Video generation models served by the openclacky gateway. Gemini
@@ -99,15 +105,19 @@ module Clacky
         # but no longer offered: same price as 3.1 with older quality.
         "video_models" => [
           "or-gemini-omni-flash",
+          "or-seedance-2-5",
+          "or-seedance-2-5-flash",
           "or-veo-3-1",
           "or-veo-3-1-fast",
           "or-veo-3-1-lite"
         ],
         "video_model_aliases" => {
-          "or-gemini-omni-flash" => "Gemini Omni Flash",
-          "or-veo-3-1"           => "Veo 3.1",
-          "or-veo-3-1-fast"      => "Veo 3.1 Fast",
-          "or-veo-3-1-lite"      => "Veo 3.1 Lite"
+          "or-gemini-omni-flash"  => "Gemini Omni Flash",
+          "or-seedance-2-5"       => "Seedance 2.5",
+          "or-seedance-2-5-flash" => "Seedance 2.5 Flash",
+          "or-veo-3-1"            => "Veo 3.1",
+          "or-veo-3-1-fast"       => "Veo 3.1 Fast",
+          "or-veo-3-1-lite"       => "Veo 3.1 Lite"
         },
         "default_video_model" => "or-gemini-omni-flash",
         # Text-to-speech models served by the openclacky gateway. or-tts-
