@@ -51,6 +51,15 @@ module Clacky
           info warning error
         ].freeze
 
+        # Frames worth painting again after a reload. Streaming deltas and
+        # progress lines are skipped: they are transient by design, and the
+        # final message they lead to is in the transcript already.
+        REPLAY_EVENTS = %w[
+          assistant_message tool_call tool_result tool_error error
+        ].freeze
+        TRANSCRIPT_FRAMES = 300
+        TRANSCRIPT_BYTES = 256 * 1024
+
         BRIEF = <<~TEXT.strip
           [SIDE CHAT — READ-ONLY BRANCH]
 
@@ -80,12 +89,13 @@ module Clacky
         class Chat
           attr_reader :id, :parent_id, :model
 
-          def initialize(parent:, agent:, model:)
+          def initialize(parent:, agent:, model:, fresh: false)
             @id = SecureRandom.hex(6)
             @parent = parent
             @agent = agent
             @model = model
             @parent_id = parent.session_id
+            @fresh = fresh
             @mutex = Mutex.new
             @conn = nil
             @thread = nil
@@ -94,6 +104,12 @@ module Clacky
             @cost = 0.0
             @iterations = 0
             @last_seen = Runtime.now
+            # What the panel has been shown, kept so a reload can repaint it
+            # instead of coming back empty. Sequence numbers survive trimming:
+            # an attach replays everything above the mark it took.
+            @transcript = []
+            @transcript_bytes = 0
+            @seq = 0
 
             @agent.instance_variable_set(:@ui, PanelUI.new(@id, ->(_sid, event) { deliver(event) }, billing: method(:record_spend)))
           end
@@ -106,18 +122,48 @@ module Clacky
             @mutex.synchronize { @cost }
           end
 
+          # Repaints the panel from the transcript. The connection is parked
+          # while the snapshot is on the wire, so frames the branch produces in
+          # the meantime queue up behind the replay instead of landing in front
+          # of it — a delta arriving before the message it belongs to would be
+          # lost, and a turn frame would leave the panel stuck on "running".
           def attach(conn)
+            snapshot = nil
+            from = 0
             @mutex.synchronize do
-              @conn = conn
+              @conn = nil
               @last_seen = Runtime.now
+              from = @seq
+              snapshot = @transcript.dup
             end
+
             conn.send_json(
               type: "ext.side_chat.attached",
               chat_id: @id,
+              # The panel that asked by session has no id to match on yet; the
+              # session is what tells it this reply is its own.
+              session_id: @parent_id,
               model: @model,
               running: running?,
-              cost: cost.round(6)
+              cost: cost.round(6),
+              frames: snapshot.size,
+              # The panel draws the "earlier messages were reset" line itself;
+              # a reload has to be told the branch started that way or the line
+              # is lost with the screen that held it.
+              fresh: @fresh
             )
+            snapshot.each { |entry| conn.send_json(frame(entry[:payload])) }
+
+            tail = @mutex.synchronize do
+              # A branch closed while the snapshot was on the wire stays closed:
+              # re-binding would leave a dead chat pushing frames at a panel
+              # that has already moved on.
+              @conn = conn unless @closed
+              @transcript.select { |entry| entry[:seq] > from }.map { |entry| entry[:payload] }
+            end
+            tail.each { |payload| conn.send_json(frame(payload)) }
+          rescue StandardError => e
+            Clacky::Logger.warn("side_chat.attach_error", chat_id: @id, error: e.message)
           end
 
           def detach(conn)
@@ -259,12 +305,58 @@ module Clacky
           end
 
           def broadcast(payload)
+            remember(payload)
             conn = @mutex.synchronize { @conn }
             return unless conn
 
-            conn.send_json(payload.merge(type: "ext.side_chat.#{payload[:type]}", chat_id: @id))
+            conn.send_json(frame(payload))
           rescue StandardError => e
             Clacky::Logger.warn("side_chat.send_error", chat_id: @id, error: e.message)
+          end
+
+          private def frame(payload)
+            payload.merge(type: "ext.side_chat.#{payload[:type]}", chat_id: @id)
+          end
+
+          # Recorded before the connection is consulted: a branch whose panel is
+          # closed, or reloading, still has to account for what it said.
+          private def remember(payload)
+            return unless replayable?(payload)
+
+            size = frame_bytes(payload)
+            @mutex.synchronize do
+              @seq += 1
+              @transcript << { seq: @seq, payload: payload, bytes: size }
+              @transcript_bytes += size
+              while @transcript.size > TRANSCRIPT_FRAMES ||
+                    (@transcript_bytes > TRANSCRIPT_BYTES && @transcript.size > 1)
+                @transcript_bytes -= @transcript.shift[:bytes]
+              end
+            end
+          end
+
+          # `turn` rides along so a replay ends on the state the branch is really
+          # in; without it a reload during a turn would keep the stop button up.
+          private def replayable?(payload)
+            case payload[:type]
+            when "user", "turn" then true
+            when "event"
+              event = payload[:event]
+              event.is_a?(Hash) && REPLAY_EVENTS.include?(event[:type].to_s)
+            else
+              false
+            end
+          end
+
+          # Only the bulky fields are measured: sizing every frame with a JSON
+          # pass would serialise each one twice for no real gain.
+          private def frame_bytes(payload)
+            event = payload[:event]
+            if event.is_a?(Hash)
+              event[:result].to_s.bytesize + event[:content].to_s.bytesize + 256
+            else
+              payload[:text].to_s.bytesize + 512
+            end
           end
 
           private def normalize_references(references)
@@ -295,7 +387,7 @@ module Clacky
             # A fresh open takes over the slot its own parent's branch holds, so
             # the cap only applies when there is nothing of its own to replace.
             check_capacity! unless existing
-            register(build(parent: parent, model: model), replace_parent: fresh ? parent_id : nil)
+            register(build(parent: parent, model: model, fresh: fresh), replace_parent: fresh ? parent_id : nil)
           end
 
           def find(chat_id)
@@ -336,7 +428,7 @@ module Clacky
             Process.clock_gettime(Process::CLOCK_MONOTONIC)
           end
 
-          private def build(parent:, model:)
+          private def build(parent:, model:, fresh:)
             # Forking outside the lock: it deep-copies the whole conversation and
             # must not block the WebSocket reader thread from finding a chat.
             agent = parent.fork_subagent(model: model, forbidden_tools: FORBIDDEN_TOOLS)
@@ -347,7 +439,8 @@ module Clacky
             Chat.new(
               parent: parent,
               agent: agent,
-              model: model || parent.config.effective_model_name
+              model: model || parent.config.effective_model_name,
+              fresh: fresh
             )
           end
 

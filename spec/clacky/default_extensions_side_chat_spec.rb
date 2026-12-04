@@ -268,6 +268,81 @@ RSpec.describe "Side chat panel extension" do
       expect(events).to eq(["assistant_message"])
     end
 
+    it "repaints the conversation for a panel that comes back" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      chat = runtime.open(parent_id: "session-1", parent: build_parent(fork: fork))
+      chat.attach(SideChatFrameSink.new)
+
+      expect(chat.ask(text: "what changed?")).to eq(:started)
+      expect(wait_until { !chat.running? }).to be true
+      fork.instance_variable_get(:@ui).show_assistant_message("the parser moved", files: [])
+
+      reopened = SideChatFrameSink.new
+      chat.attach(reopened)
+
+      attached = reopened.frames("ext.side_chat.attached").first
+      expect(attached[:session_id]).to eq("session-1")
+      expect(attached[:frames]).to be > 0
+      expect(reopened.frames.map { |f| f[:type] }).to eq([
+        "ext.side_chat.attached",
+        "ext.side_chat.user",
+        "ext.side_chat.turn",
+        "ext.side_chat.event"
+      ])
+      expect(reopened.frames("ext.side_chat.user").first[:text]).to eq("what changed?")
+      expect(reopened.frames("ext.side_chat.event").first[:event][:content]).to eq("the parser moved")
+    end
+
+    it "keeps recording while no panel is attached" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      chat = runtime.open(parent_id: "session-1", parent: build_parent(fork: fork))
+
+      fork.instance_variable_get(:@ui).show_assistant_message("said into the void", files: [])
+
+      sink = SideChatFrameSink.new
+      chat.attach(sink)
+      expect(sink.frames("ext.side_chat.event").first[:event][:content]).to eq("said into the void")
+    end
+
+    it "leaves the streaming preview out of the replay" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      chat = runtime.open(parent_id: "session-1", parent: build_parent(fork: fork))
+      chat.attach(SideChatFrameSink.new)
+
+      ui = fork.instance_variable_get(:@ui)
+      ui.show_assistant_delta(message_id: "m1", seq: 1, delta: "the parser ")
+      ui.show_assistant_delta(message_id: "m1", seq: 2, delta: "moved")
+      ui.end_assistant_stream(message_id: "m1")
+      ui.show_assistant_message("the parser moved", files: [])
+
+      sink = SideChatFrameSink.new
+      chat.attach(sink)
+      expect(sink.frames("ext.side_chat.event").map { |f| f[:event][:type] }).to eq(["assistant_message"])
+    end
+
+    # The live stream already pairs each call with its own result; a replay that
+    # batched them would make the panel guess at the pairing, the way the main
+    # window had to before fix/web-history-batched-tool-results.
+    it "replays tool traffic in the order the panel saw it" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      chat = runtime.open(parent_id: "session-1", parent: build_parent(fork: fork))
+
+      ui = fork.instance_variable_get(:@ui)
+      ui.show_tool_call("grep", pattern: "parser")
+      ui.show_tool_result("lib/parser.rb:12", ui: nil)
+      ui.show_tool_call("file_reader", path: "lib/parser.rb")
+      ui.show_tool_result("class Parser", ui: nil)
+
+      sink = SideChatFrameSink.new
+      chat.attach(sink)
+      expect(sink.frames("ext.side_chat.event").map { |f| f[:event][:type] }).to eq(
+        %w[tool_call tool_result tool_call tool_result]
+      )
+      expect(sink.frames("ext.side_chat.event").map { |f| f[:event][:name] }.compact).to eq(
+        %w[grep file_reader]
+      )
+    end
+
     it "caps the number of live branches and refuses instead of dropping one in use" do
       stub_const("Clacky::Extensions::SideChat::Runtime::MAX_CHATS", 2)
       parent = build_parent
@@ -288,6 +363,21 @@ RSpec.describe "Side chat panel extension" do
 
       expect(runtime.find(second.id)).to be(second)
       expect(runtime.find(first.id)).to be_nil
+    end
+
+    # The reset line is drawn by the panel and never stored on the server, so a
+    # reload has to learn from the branch that it started fresh or the line goes
+    # missing along with the screen that held it.
+    it "tells a returning panel whether its branch started fresh" do
+      parent = build_parent
+      plain_sink = SideChatFrameSink.new
+      runtime.open(parent_id: "session-1", parent: parent).attach(plain_sink)
+
+      fresh_sink = SideChatFrameSink.new
+      runtime.open(parent_id: "session-1", parent: parent, fresh: true).attach(fresh_sink)
+
+      expect(plain_sink.frames("ext.side_chat.attached").first[:fresh]).to be(false)
+      expect(fresh_sink.frames("ext.side_chat.attached").first[:fresh]).to be(true)
     end
 
     it "leaves one branch when two fresh opens race, and shuts the loser down" do
@@ -530,6 +620,24 @@ RSpec.describe "Side chat panel extension" do
       send_frame("ext.side_chat.attach", "chat_id" => "nope")
 
       expect(sink.frames("ext.side_chat.gone").first[:chat_id]).to eq("nope")
+    end
+
+    # A reload loses the branch id but keeps the session, so the pane can come
+    # back instead of starting over.
+    it "finds the branch by session when the panel lost its id" do
+      expect(send_frame("ext.side_chat.attach", "chat_id" => "", "session_id" => chat.parent_id)).to be true
+
+      attached = sink.frames("ext.side_chat.attached").first
+      expect(attached[:chat_id]).to eq(chat.id)
+      expect(attached[:session_id]).to eq("session-1")
+    end
+
+    it "answers a session that never opened a branch with silence" do
+      send_frame("ext.side_chat.attach", "chat_id" => "", "session_id" => "session-never-used")
+
+      # No branch to repaint and nothing stale to clear: the panel stays as it
+      # is instead of reporting a failure the user did not cause.
+      expect(sink.frames).to be_empty
     end
 
     it "leaves frames of other owners to the dispatcher" do
