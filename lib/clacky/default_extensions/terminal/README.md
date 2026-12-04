@@ -10,7 +10,9 @@
 
 - One shell per session, started in that session's working directory — the folder the AI works in. Falls back to your home directory when the session has none.
 - Switching to another tab or another session leaves the shell running. Come back and everything it printed meanwhile is replayed.
+- Reloading the page re-attaches to that same shell, scrollback included.
 - Closing the tab with × does not kill the shell. Add **Terminal** again and you are back in the same one.
+- Right-click the tab and pick **Restart terminal** to throw that shell away and start a clean one in the same folder — the way out when something is still running in it and `exit` cannot get through.
 - Typing `exit` (or `Ctrl+D`) ends the shell, and the tab closes itself. Adding **Terminal** again gives you a fresh shell.
 
 ### Everyday commands

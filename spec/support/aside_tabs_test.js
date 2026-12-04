@@ -595,4 +595,47 @@ const clickMenuItem = (menu, action, opts = {}) => {
     "re-rendering the strip dismisses its menu");
 }
 
+// 20. A panel can put its own entries in the tab menu: they are rendered above
+//     a hairline, ahead of the strip's close entries, and clicking one runs the
+//     panel's handler without touching the strip. Panels that offer none are
+//     unaffected — their menu is the four close entries as before.
+{
+  const env = boot();
+  const runs = [];
+  const runtime = { id: "rt" };
+  env.ext._extBegin("ext/shell/shell", null, null, "builtin");
+  env.ext.ui.mount("session.aside", {
+    create: () => runtime,
+    render: () => null,
+  }, {
+    order: 30,
+    tab: {
+      id: "shell",
+      label: () => "终端",
+      menu: (rt) => (rt ? [{ id: "restart", label: "重启终端", icon: "<svg></svg>", run: () => runs.push(rt) }] : []),
+    },
+  });
+  env.ext._extEnd();
+
+  env.ext.setContext({ agentProfile: "general", sessionId: "m20" });
+  env.ext.activateTab("session.aside", "shell");
+
+  const menu = openTabMenu(env, "shell");
+  assert.deepEqual(menuActions(menu), ["restart", "close", "closeOthers", "closeRight", "closeAll"],
+    "the panel's entry comes first, the close entries follow");
+  assert.ok(menu.innerHTML.indexOf('data-action="restart"') < menu.innerHTML.indexOf("session-actions-menu-divider"),
+    "a divider separates the two groups");
+
+  clickMenuItem(menu, "restart");
+  assert.deepEqual(runs, [runtime], "clicking it runs the panel's handler");
+  assert.equal(env.document.body.children.includes(menu), false, "and dismisses the menu");
+  assert.deepEqual(tabIds(env), ["shell"], "nothing on the strip was closed");
+
+  const plain = setup();
+  plain.ext.setContext({ agentProfile: "general", sessionId: "m20b" });
+  plain.ext.activateTab("session.aside", "tm");
+  assert.deepEqual(menuActions(openTabMenu(plain, "tm")), ["close", "closeOthers", "closeRight", "closeAll"],
+    "a panel without menu() keeps the plain four entries");
+}
+
 console.log("aside tabs tests passed");
