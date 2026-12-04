@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "base64"
+require "open3"
 require "webrick"
 require File.expand_path("../../lib/clacky/default_extensions/terminal/api/handler.rb", __dir__)
 
@@ -308,6 +309,14 @@ RSpec.describe "Terminal panel extension" do
       gone = sink.frames("ext.terminal.gone").first
       expect(gone).not_to be_nil
       expect(gone[:term_id]).to eq("nope")
+    end
+  end
+
+  describe "panel view" do
+    it "re-attaches to the same shell after a reload instead of orphaning it" do
+      script = File.expand_path("../support/terminal_reattach_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
     end
   end
 end
