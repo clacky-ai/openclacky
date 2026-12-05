@@ -1,7 +1,6 @@
 # frozen_string_literal: true
 
 require "socket"
-require_relative "browser_listener_discovery"
 
 module Clacky
   module Utils
@@ -15,8 +14,7 @@ module Clacky
     #
     #   2. Verify the port is actually reachable via TCP probe.
     #
-    #   3. If file access is denied, inspect browser-owned loopback listeners.
-    #      Ambiguous candidates require user guidance rather than guessing.
+    #   3. Fall back to common local debugging ports if file detection fails.
     #
     # Supported environments: WSL, Linux, macOS.
     module BrowserDetector
@@ -29,30 +27,14 @@ module Clacky
         os = EnvironmentDetector.os_type
         Clacky::Logger.debug("[BrowserDetector] Starting browser detection (OS: #{os})...")
         
-        access_errors = []
-        detected = detect_via_active_port_file(access_errors)
-        if !detected && !access_errors.empty?
-          candidates = BrowserListenerDiscovery.candidates
-          if candidates.size > 1
-            details = candidates.map { |item| "#{item[:name]} (PID #{item[:pid]}): #{item[:value]}" }.join("; ")
-            raise Clacky::AgentError, "Multiple browser debugging candidates found: #{details}. " \
-              "Run /browser-setup to identify the intended browser; no candidate was selected. " \
-              "#{access_errors.join('; ')}"
-          end
-          detected = candidates.first
-        end
-
-        if !detected && !access_errors.empty?
-          raise Clacky::AgentError, "Browser data access denied: #{access_errors.join('; ')}. " \
-            "No fallback endpoint was found. Run /browser-setup for guidance for your operating system and Clacky launch environment."
-        end
+        detected = detect_via_active_port_file || detect_via_default_ports
         
         unless detected
           Clacky::Logger.warn("[BrowserDetector] ✗ No reachable browser found")
           return { status: :not_found }
         end
         
-        Clacky::Logger.info("[BrowserDetector] Browser endpoint selected (CDP connection pending): #{detected[:mode]} → #{detected[:value]}")
+        Clacky::Logger.info("[BrowserDetector] ✓ Browser detected and reachable: #{detected[:mode]} → #{detected[:value]}")
         detected.merge(status: :ok)
       end
 
@@ -61,7 +43,7 @@ module Clacky
       # -----------------------------------------------------------------------
 
       # @return [Hash, nil]
-      def self.detect_via_active_port_file(access_errors = [])
+      def self.detect_via_active_port_file
         Clacky::Logger.debug("[BrowserDetector] Scanning UserData directories for DevToolsActivePort...")
         
         dirs = user_data_dirs
@@ -69,7 +51,7 @@ module Clacky
         
         dirs.each do |dir|
           port_file = File.join(dir, "DevToolsActivePort")
-          # Read directly: File.exist? can hide permission errors as a missing file.
+          # Read directly so permission errors are not hidden by File.exist?.
           
           ws = parse_active_port_file(port_file)
           unless ws
@@ -87,13 +69,20 @@ module Clacky
           else
             Clacky::Logger.debug("[BrowserDetector] ✗ Port not reachable, trying next directory...")
           end
-        rescue Errno::EACCES, Errno::EPERM => e
-          detail = "#{e.class}: #{e.message} (#{port_file})"
-          Clacky::Logger.warn("[BrowserDetector] #{detail}")
-          access_errors << detail
         end
 
         Clacky::Logger.debug("[BrowserDetector] No reachable browser found")
+        nil
+      end
+
+      # Approval-mode Chrome/Edge accept this path without a browser UUID.
+      # These are fallback candidates; MCP still performs the actual connection.
+      def self.detect_via_default_ports
+        [9222, 9223, 9224].each do |port|
+          next unless tcp_open?("127.0.0.1", port)
+
+          return { mode: :ws_endpoint, value: "ws://127.0.0.1:#{port}/devtools/browser" }
+        end
         nil
       end
 
@@ -197,8 +186,6 @@ module Clacky
         return nil if port <= 0 || port > 65_535 || ws_path.empty?
 
         "ws://127.0.0.1:#{port}#{ws_path}"
-      rescue Errno::EACCES, Errno::EPERM
-        raise
       rescue Errno::ENOENT, Errno::ENOTDIR
         nil
       rescue StandardError => e

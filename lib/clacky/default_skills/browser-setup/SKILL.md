@@ -133,29 +133,6 @@ browser(action="status")
 
 **If this fails** → The error message will indicate the specific issue. Parse it carefully:
 
-#### Permission errors and listener fallback
-
-If reading DevToolsActivePort is denied, the detector first finishes trying the
-other profile files, then checks Chrome/Edge-owned loopback listeners. A single
-candidate is passed to MCP at its actual port using `/devtools/browser`, which
-supports Chrome/Edge's user-approval mode. Guide the user to approve the browser
-prompt if shown. A listener is only a candidate; a successful browser tool call
-confirms the connection. This fallback does not support legacy UUID-only endpoints.
-
-For **"Multiple browser debugging candidates found"**, show the names and ports;
-ask which browser is intended. Do not guess or kill browsers. Ask the user to
-restore access to the intended profile or temporarily disable debugging on other
-instances, then retry. Do not write unsupported endpoint keys to browser.yml.
-
-For **"Browser data access denied"**, preserve the exception and path. Identify
-the OS, server user and launching host; do not assume the setup shell shares its
-permissions. On macOS, confirmed TCC denials should be addressed through Files &
-Folders access to the browser for that host, where available. On Linux/WSL, check
-ownership, directory permissions, mounts and service restrictions. For remote
-servers, guide on the server machine. Do not automatically change permissions,
-open settings or restart processes. Retry once after access is fixed; do not
-misreport access denial as a stopped browser or disabled remote debugging.
-
 #### Case A: "Chrome/Edge is not running or remote debugging is not enabled"
 
 This is the most common case. The system can't find Chrome's DevToolsActivePort file or the port is not reachable.
@@ -340,9 +317,6 @@ browser(action="status")
 
 - **Success** → ✅ Connected. Also get the tab count from the result.
 - **Failed** → ❌ Not connected. Parse the error message to determine cause.
-  Follow Step 3’s fallback/ambiguity or permission guidance as applicable. Include
-  the discovered browser names/ports and exact exceptions/paths in the report;
-  a listening port or initialized MCP daemon alone does not confirm CDP access.
 
 #### 6. Check Chrome Version
 
