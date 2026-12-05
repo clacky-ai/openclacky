@@ -22,6 +22,11 @@ RSpec.describe Clacky::Utils::BrowserDetector do
     it "falls back to the next open default port after #{error}" do
       allow(File).to receive(:read).with(path, encoding: "utf-8").and_raise(error, path)
       allow(described_class).to receive(:tcp_open?).with("127.0.0.1", 9223).and_return(true)
+      if error == Errno::ENOENT
+        expect(Clacky::Logger).not_to receive(:warn)
+      else
+        expect(Clacky::Logger).to receive(:warn).with(a_string_including(error.name, path, "/browser-setup"))
+      end
       expect(described_class.detect).to eq(mode: :ws_endpoint,
                                           value: "ws://127.0.0.1:9223/devtools/browser", status: :ok)
     end
@@ -34,8 +39,15 @@ RSpec.describe Clacky::Utils::BrowserDetector do
     expect(described_class.detect_via_default_ports).to include(value: "ws://127.0.0.1:9224/devtools/browser")
   end
 
-  it "returns not_found when neither file detection nor default ports work" do
-    allow(File).to receive(:read).with(path, encoding: "utf-8").and_raise(Errno::EPERM, path)
+  it "returns not_found when files are missing and default ports are closed" do
+    allow(File).to receive(:read).with(path, encoding: "utf-8").and_raise(Errno::ENOENT, path)
     expect(described_class.detect).to eq(status: :not_found)
+  end
+
+  it "returns the permission error when default ports are also closed" do
+    allow(File).to receive(:read).with(path, encoding: "utf-8").and_raise(Errno::EPERM, path)
+    expect { described_class.detect }.to raise_error(Clacky::AgentError) { |error|
+      expect(error.message).to include("Errno::EPERM", path, "/browser-setup")
+    }
   end
 end

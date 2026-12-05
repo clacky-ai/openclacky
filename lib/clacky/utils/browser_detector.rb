@@ -27,9 +27,14 @@ module Clacky
         os = EnvironmentDetector.os_type
         Clacky::Logger.debug("[BrowserDetector] Starting browser detection (OS: #{os})...")
         
-        detected = detect_via_active_port_file || detect_via_default_ports
+        access_errors = []
+        detected = detect_via_active_port_file(access_errors) || detect_via_default_ports
         
         unless detected
+          unless access_errors.empty?
+            raise Clacky::AgentError, "Browser data access denied: #{access_errors.join('; ')}. " \
+              "Default ports are also unreachable. Run /browser-setup to fix browser profile access."
+          end
           Clacky::Logger.warn("[BrowserDetector] ✗ No reachable browser found")
           return { status: :not_found }
         end
@@ -43,7 +48,7 @@ module Clacky
       # -----------------------------------------------------------------------
 
       # @return [Hash, nil]
-      def self.detect_via_active_port_file
+      def self.detect_via_active_port_file(access_errors = [])
         Clacky::Logger.debug("[BrowserDetector] Scanning UserData directories for DevToolsActivePort...")
         
         dirs = user_data_dirs
@@ -69,6 +74,10 @@ module Clacky
           else
             Clacky::Logger.debug("[BrowserDetector] ✗ Port not reachable, trying next directory...")
           end
+        rescue Errno::EACCES, Errno::EPERM => e
+          detail = "#{e.class}: #{e.message} (#{port_file})"
+          access_errors << detail
+          Clacky::Logger.warn("[BrowserDetector] #{detail}. Run /browser-setup to fix browser profile access; detection will continue.")
         end
 
         Clacky::Logger.debug("[BrowserDetector] No reachable browser found")
@@ -186,6 +195,8 @@ module Clacky
         return nil if port <= 0 || port > 65_535 || ws_path.empty?
 
         "ws://127.0.0.1:#{port}#{ws_path}"
+      rescue Errno::EACCES, Errno::EPERM
+        raise
       rescue Errno::ENOENT, Errno::ENOTDIR
         nil
       rescue StandardError => e
