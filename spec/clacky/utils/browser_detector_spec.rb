@@ -54,7 +54,7 @@ RSpec.describe Clacky::Utils::BrowserDetector do
   it "falls back to Edge on its discovered non-default port after a permission error" do
     allow(File).to receive(:read).with(first_path, encoding: "utf-8").and_raise(Errno::EPERM, first_path)
     candidate = { name: "Microsoft Edge", pid: 42, port: 62883, mode: :ws_endpoint,
-                  value: "ws://127.0.0.1:62883/devtools/browser", approval_candidate: true }
+                  value: "ws://127.0.0.1:62883/devtools/browser" }
     allow(Clacky::Utils::BrowserListenerDiscovery).to receive(:candidates).and_return([candidate])
 
     result = described_class.detect
@@ -76,11 +76,9 @@ RSpec.describe Clacky::Utils::BrowserDetector do
     }
   end
 
-  it "also tries listeners when the port files are missing" do
+  it "does not add fallback discovery when the port files are simply missing" do
     allow(File).to receive(:read).with(first_path, encoding: "utf-8").and_raise(Errno::ENOENT, first_path)
-    candidate = { mode: :ws_endpoint, value: "ws://127.0.0.1:54444/devtools/browser/test" }
-    allow(Clacky::Utils::BrowserListenerDiscovery).to receive(:candidates).and_return([candidate])
-    expect(described_class.detect).to eq(candidate.merge(status: :ok))
+    expect(Clacky::Utils::BrowserListenerDiscovery).not_to receive(:candidates)
+    expect(described_class.detect).to eq(status: :not_found)
   end
-
 end

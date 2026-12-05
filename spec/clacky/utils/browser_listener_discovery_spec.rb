@@ -53,11 +53,10 @@ RSpec.describe Clacky::Utils::BrowserListenerDiscovery do
 
     it "deduplicates browser ports and checks only discovered listeners" do
       allow(described_class).to receive(:command_output).and_return("p10\ncMicrosoft Edge\nn127.0.0.1:54321\nn127.0.0.1:54321\np20\ncnode\nn127.0.0.1:9222\n")
-      expect(described_class).to receive(:endpoint_for_port).with(54321).once.and_return(
-        mode: :ws_endpoint, value: "ws://127.0.0.1:54321/devtools/browser", approval_candidate: true
-      )
-      expect(described_class).not_to receive(:endpoint_for_port).with(9222)
-      expect(described_class.candidates.first).to include(name: "Microsoft Edge", port: 54321, approval_candidate: true)
+      expect(described_class.candidates).to eq([
+        { name: "Microsoft Edge", pid: 10, port: 54321,
+          mode: :ws_endpoint, value: "ws://127.0.0.1:54321/devtools/browser" }
+      ])
     end
 
     it "degrades gracefully when the OS utility is unavailable" do
@@ -69,9 +68,6 @@ RSpec.describe Clacky::Utils::BrowserListenerDiscovery do
       allow(Clacky::Utils::EnvironmentDetector).to receive(:os_type).and_return(:wsl)
       expect(described_class).to receive(:command_output).with("powershell.exe", "-NoProfile", "-NonInteractive", "-Command", anything)
         .and_return('[{"name":"msedge","pid":20,"port":54321}]')
-      expect(described_class).to receive(:endpoint_for_port).with(54321).and_return(
-        mode: :ws_endpoint, value: "ws://127.0.0.1:54321/devtools/browser/id"
-      )
       expect(described_class.candidates.first).to include(name: "msedge", port: 54321)
     end
 
@@ -82,58 +78,4 @@ RSpec.describe Clacky::Utils::BrowserListenerDiscovery do
     end
   end
 
-  describe ".endpoint_for_port" do
-    # Exercise real HTTP parsing on an ephemeral loopback port, without Chrome
-    # or a WebSocket connection (which would trigger a real consent dialog).
-    def with_response(code, body)
-      server = TCPServer.new("127.0.0.1", 0)
-      port = server.addr[1]
-      thread = Thread.new do
-        socket = server.accept
-        while (line = socket.gets) && line != "\r\n"; end
-        payload = body.respond_to?(:call) ? body.call(port) : body
-        socket.write("HTTP/1.1 #{code}\r\nContent-Length: #{payload.bytesize}\r\nConnection: close\r\n\r\n#{payload}")
-      ensure
-        socket&.close
-      end
-      yield port
-    ensure
-      server&.close
-      thread&.kill
-      thread&.join
-    end
-
-    it "uses the full endpoint from legacy HTTP discovery" do
-      body = ->(port) { JSON.generate("webSocketDebuggerUrl" => "ws://localhost:#{port}/devtools/browser/id") }
-      with_response("200 OK", body) do |port|
-        expect(described_class.endpoint_for_port(port)).to eq(
-          mode: :ws_endpoint, value: "ws://127.0.0.1:#{port}/devtools/browser/id"
-        )
-      end
-    end
-
-    it "treats HTTP 404 as an approval-mode candidate, not a confirmed connection" do
-      with_response("404 Not Found", "") do |port|
-        expect(described_class.endpoint_for_port(port)).to eq(
-          mode: :ws_endpoint, value: "ws://127.0.0.1:#{port}/devtools/browser", approval_candidate: true
-        )
-      end
-    end
-
-    ["ws://example.com:9222/devtools/browser/id", "ws://127.0.0.1:1/devtools/browser/id"].each do |endpoint|
-      it "rejects an endpoint outside the discovered listener: #{endpoint}" do
-        with_response("200 OK", JSON.generate("webSocketDebuggerUrl" => endpoint)) do |port|
-          expect(described_class.endpoint_for_port(port)).to be_nil
-        end
-      end
-    end
-
-    [["200 OK", "not json"], ["200 OK", "[]"], ["200 OK", "{}"],
-     ["302 Found", ""], ["403 Forbidden", ""], ["500 Error", ""],
-     ["200 OK", "x" * 16_385]].each do |code, body|
-      it "rejects unsupported or malformed discovery responses (#{code}, #{body.bytesize} bytes)" do
-        with_response(code, body) { |port| expect(described_class.endpoint_for_port(port)).to be_nil }
-      end
-    end
-  end
 end

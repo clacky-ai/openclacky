@@ -133,57 +133,28 @@ browser(action="status")
 
 **If this fails** → The error message will indicate the specific issue. Parse it carefully:
 
-#### Fallback discovery and ambiguous browsers
+#### Permission errors and listener fallback
 
-The normal detector still prefers DevToolsActivePort files in the existing order.
-Only when no file supplies a reachable endpoint does it inspect browser-owned
-IPv4 loopback listeners (macOS: `lsof`; Linux: `ss`; WSL: Windows PowerShell).
-It uses each browser's actual port, not a fixed Chrome or Edge port. Missing OS
-utilities or inaccessible process information leave the original diagnostics in
-place; do not install tools or request elevated privileges automatically.
+If reading DevToolsActivePort is denied, the detector first finishes trying the
+other profile files, then checks Chrome/Edge-owned loopback listeners. A single
+candidate is passed to MCP at its actual port using `/devtools/browser`, which
+supports Chrome/Edge's user-approval mode. Guide the user to approve the browser
+prompt if shown. A listener is only a candidate; a successful browser tool call
+confirms the connection. This fallback does not support legacy UUID-only endpoints.
 
-For a legacy debugging listener, `/json/version` supplies the full WebSocket
-endpoint. In approval mode (`chrome://inspect/#remote-debugging` or the Edge
-equivalent), HTTP 404 is expected: a single browser-owned candidate is passed to
-MCP using `ws://127.0.0.1:<actual-port>/devtools/browser`. A candidate is not proof
-of a working debugging session; only a successful browser tool call confirms it.
-If Chrome/Edge asks to allow debugging, guide the user to approve that request.
-Do not classify HTTP 404 alone as a disabled browser or a reason to reinstall.
+For **"Multiple browser debugging candidates found"**, show the names and ports;
+ask which browser is intended. Do not guess or kill browsers. Ask the user to
+restore access to the intended profile or temporarily disable debugging on other
+instances, then retry. Do not write unsupported endpoint keys to browser.yml.
 
-If the error says **"Multiple browser debugging candidates found"**, show the
-reported browser names, PIDs, and ports and ask which browser the user intends
-to use. Do not guess, rewrite browser.yml with an unsupported endpoint key, or
-kill browsers. Guide the user to temporarily disable remote debugging on the
-unintended instances, or restore access to the intended browser's port file,
-then retry once. Preserve any file permission details in the report.
-
-#### Permission errors: "Browser data access denied", `Errno::EACCES`, or `Errno::EPERM`
-
-Handle these before the generic cases below. Preserve the exception and file
-path. The detector has already tried listener discovery; a file access failure
-does not mean the browser is closed or remote debugging is disabled.
-
-Determine the OS and the **Clacky server's** user and launching host (terminal,
-desktop app, service, container, or remote session). The setup command may run
-under a different identity. Use available process information; ask if unclear.
-
-- **macOS**: Check file permissions and available TCC denial logs; `EPERM` alone
-  is not proof of TCC. For confirmed app-data protection, prefer Privacy &
-  Security > Files & Folders > the actual launching host > Google Chrome or
-  Microsoft Edge, if that setting is available. Do not default to Full Disk
-  Access or hard-code iTerm as the host. Retry after authorization; restart the
-  host/service only if still necessary.
-- **Linux**: Check the server user's ownership/access, parent directory traversal,
-  and service/container restrictions. Recommend a targeted fix, not blanket
-  `chmod -R 777` or running Clacky as root.
-- **Windows / WSL**: Check the Windows browser profile owner and ACLs, plus the
-  mapped path and mount access from the server's WSL user where applicable.
-- **Remote / headless / managed devices**: Guide on the server machine and
-  account, without assuming a local desktop; involve an administrator if needed.
-
-Do not automatically open settings, reset permissions, or kill the host/service.
-After the user reports fixing access, retry once. If unresolved, report the
-specific restriction instead of falling through to generic Chrome guidance.
+For **"Browser data access denied"**, preserve the exception and path. Identify
+the OS, server user and launching host; do not assume the setup shell shares its
+permissions. On macOS, confirmed TCC denials should be addressed through Files &
+Folders access to the browser for that host, where available. On Linux/WSL, check
+ownership, directory permissions, mounts and service restrictions. For remote
+servers, guide on the server machine. Do not automatically change permissions,
+open settings or restart processes. Retry once after access is fixed; do not
+misreport access denial as a stopped browser or disabled remote debugging.
 
 #### Case A: "Chrome/Edge is not running or remote debugging is not enabled"
 

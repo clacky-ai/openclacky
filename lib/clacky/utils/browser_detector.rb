@@ -15,7 +15,7 @@ module Clacky
     #
     #   2. Verify the port is actually reachable via TCP probe.
     #
-    #   3. If no file yields an endpoint, inspect browser-owned loopback listeners.
+    #   3. If file access is denied, inspect browser-owned loopback listeners.
     #      Ambiguous candidates require user guidance rather than guessing.
     #
     # Supported environments: WSL, Linux, macOS.
@@ -31,7 +31,7 @@ module Clacky
         
         access_errors = []
         detected = detect_via_active_port_file(access_errors)
-        unless detected
+        if !detected && !access_errors.empty?
           candidates = BrowserListenerDiscovery.candidates
           if candidates.size > 1
             details = candidates.map { |item| "#{item[:name]} (PID #{item[:pid]}): #{item[:value]}" }.join("; ")
