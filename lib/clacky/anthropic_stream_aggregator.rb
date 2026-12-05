@@ -12,7 +12,8 @@ module Clacky
   #
   # Wire reference: https://docs.anthropic.com/en/api/messages-streaming
   class AnthropicStreamAggregator
-    def initialize(on_chunk: nil, on_text_delta: nil)
+    def initialize(on_chunk: nil, on_text_delta: nil, preserve_thinking: false)
+      @preserve_thinking = preserve_thinking
       @on_chunk = on_chunk
       @on_text_delta = on_text_delta
       @blocks = {}
@@ -43,6 +44,10 @@ module Clacky
       when "content_block_start"
         idx = data["index"] || @blocks.size
         cb = data["content_block"] || {}
+        if @preserve_thinking && %w[thinking redacted_thinking].include?(cb["type"])
+          @blocks[idx] = { kind: :native, native: cb }
+          return
+        end
         case cb["type"]
         when "tool_use"
           @blocks[idx] = { kind: :tool_use, id: cb["id"], name: cb["name"], input_str: +"" }
@@ -53,6 +58,15 @@ module Clacky
         idx = data["index"] || 0
         delta = data["delta"] || {}
         block = (@blocks[idx] ||= { kind: :text, text: +"" })
+        if block[:native]
+          field = { "thinking_delta" => "thinking", "signature_delta" => "signature" }[delta["type"]]
+          if field
+            block[:native][field] ||= +""
+            block[:native][field] << delta[field].to_s
+            emit_estimate_progress if field == "thinking"
+          end
+          return
+        end
         case delta["type"]
         when "text_delta"
           block[:kind] ||= :text
@@ -90,6 +104,8 @@ module Clacky
       content_blocks = @blocks.keys.sort.map do |idx|
         b = @blocks[idx]
         case b[:kind]
+        when :native
+          b[:native]
         when :tool_use
           input_value =
             if b[:input_str].to_s.empty?
@@ -158,7 +174,7 @@ module Clacky
 
     private def approximate_output_tokens
       total_chars = @blocks.values.sum do |b|
-        b[:text].to_s.bytesize + b[:input_str].to_s.bytesize + b[:thinking].to_s.bytesize
+        b[:text].to_s.bytesize + b[:input_str].to_s.bytesize + (b[:thinking] || b.dig(:native, "thinking")).to_s.bytesize
       end
       (total_chars / 4.0).ceil
     end
