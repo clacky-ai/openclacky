@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "socket"
+require_relative "browser_listener_discovery"
 
 module Clacky
   module Utils
@@ -14,7 +15,8 @@ module Clacky
     #
     #   2. Verify the port is actually reachable via TCP probe.
     #
-    #   3. Nothing found or port unreachable → returns nil (browser not running).
+    #   3. If no file yields an endpoint, inspect browser-owned loopback listeners.
+    #      Ambiguous candidates require user guidance rather than guessing.
     #
     # Supported environments: WSL, Linux, macOS.
     module BrowserDetector
@@ -27,14 +29,30 @@ module Clacky
         os = EnvironmentDetector.os_type
         Clacky::Logger.debug("[BrowserDetector] Starting browser detection (OS: #{os})...")
         
-        detected = detect_via_active_port_file
+        access_errors = []
+        detected = detect_via_active_port_file(access_errors)
+        unless detected
+          candidates = BrowserListenerDiscovery.candidates
+          if candidates.size > 1
+            details = candidates.map { |item| "#{item[:name]} (PID #{item[:pid]}): #{item[:value]}" }.join("; ")
+            raise Clacky::AgentError, "Multiple browser debugging candidates found: #{details}. " \
+              "Run /browser-setup to identify the intended browser; no candidate was selected. " \
+              "#{access_errors.join('; ')}"
+          end
+          detected = candidates.first
+        end
+
+        if !detected && !access_errors.empty?
+          raise Clacky::AgentError, "Browser data access denied: #{access_errors.join('; ')}. " \
+            "No fallback endpoint was found. Run /browser-setup for guidance for your operating system and Clacky launch environment."
+        end
         
         unless detected
           Clacky::Logger.warn("[BrowserDetector] ✗ No reachable browser found")
           return { status: :not_found }
         end
         
-        Clacky::Logger.info("[BrowserDetector] ✓ Browser detected and reachable: #{detected[:mode]} → #{detected[:value]}")
+        Clacky::Logger.info("[BrowserDetector] Browser endpoint selected (CDP connection pending): #{detected[:mode]} → #{detected[:value]}")
         detected.merge(status: :ok)
       end
 
@@ -43,13 +61,12 @@ module Clacky
       # -----------------------------------------------------------------------
 
       # @return [Hash, nil]
-      def self.detect_via_active_port_file
+      def self.detect_via_active_port_file(access_errors = [])
         Clacky::Logger.debug("[BrowserDetector] Scanning UserData directories for DevToolsActivePort...")
         
         dirs = user_data_dirs
         Clacky::Logger.debug("[BrowserDetector] Candidate directories: #{dirs.size} found")
         
-        access_errors = []
         dirs.each do |dir|
           port_file = File.join(dir, "DevToolsActivePort")
           # Read directly: File.exist? can hide permission errors as a missing file.
@@ -76,12 +93,6 @@ module Clacky
           access_errors << detail
         end
 
-        # An inaccessible profile must not prevent trying another usable browser.
-        unless access_errors.empty?
-          raise Clacky::AgentError, "Browser data access denied: #{access_errors.join("; ")}. " \
-            "Run /browser-setup for guidance for your operating system and Clacky launch environment."
-        end
-        
         Clacky::Logger.debug("[BrowserDetector] No reachable browser found")
         nil
       end

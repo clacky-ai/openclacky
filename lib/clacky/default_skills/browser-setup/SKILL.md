@@ -133,41 +133,57 @@ browser(action="status")
 
 **If this fails** → The error message will indicate the specific issue. Parse it carefully:
 
+#### Fallback discovery and ambiguous browsers
+
+The normal detector still prefers DevToolsActivePort files in the existing order.
+Only when no file supplies a reachable endpoint does it inspect browser-owned
+IPv4 loopback listeners (macOS: `lsof`; Linux: `ss`; WSL: Windows PowerShell).
+It uses each browser's actual port, not a fixed Chrome or Edge port. Missing OS
+utilities or inaccessible process information leave the original diagnostics in
+place; do not install tools or request elevated privileges automatically.
+
+For a legacy debugging listener, `/json/version` supplies the full WebSocket
+endpoint. In approval mode (`chrome://inspect/#remote-debugging` or the Edge
+equivalent), HTTP 404 is expected: a single browser-owned candidate is passed to
+MCP using `ws://127.0.0.1:<actual-port>/devtools/browser`. A candidate is not proof
+of a working debugging session; only a successful browser tool call confirms it.
+If Chrome/Edge asks to allow debugging, guide the user to approve that request.
+Do not classify HTTP 404 alone as a disabled browser or a reason to reinstall.
+
+If the error says **"Multiple browser debugging candidates found"**, show the
+reported browser names, PIDs, and ports and ask which browser the user intends
+to use. Do not guess, rewrite browser.yml with an unsupported endpoint key, or
+kill browsers. Guide the user to temporarily disable remote debugging on the
+unintended instances, or restore access to the intended browser's port file,
+then retry once. Preserve any file permission details in the report.
+
 #### Permission errors: "Browser data access denied", `Errno::EACCES`, or `Errno::EPERM`
 
-Handle these before the cases below. Preserve the exact exception and file path in
-any diagnosis. The browser data file could not be read; this does **not** mean
-Chrome is closed or remote debugging is disabled. Do not repeatedly ask the user
-to enable remote debugging or reinstall Chrome/Node/MCP.
+Handle these before the generic cases below. Preserve the exception and file
+path. The detector has already tried listener discovery; a file access failure
+does not mean the browser is closed or remote debugging is disabled.
 
-Determine the OS and how the **Clacky server** was launched (terminal app,
-desktop app, service, container, or remote session). The setup command's own
-process may have a different user or permissions from the server. Use available
-process/user information; ask if the launch environment cannot be determined.
+Determine the OS and the **Clacky server's** user and launching host (terminal,
+desktop app, service, container, or remote session). The setup command may run
+under a different identity. Use available process information; ask if unclear.
 
-- **macOS**: Check the server's launching app/process ancestry and file permissions.
-  `EPERM` alone does not prove TCC; use available system denial logs to confirm
-  app-data protection. When confirmed, guide the user to Privacy & Security and
-  the applicable app-data access setting, or Full Disk Access if needed, for the
-  actual launching host. Do not hard-code iTerm, Terminal, or Chrome as the app
-  receiving permission. Explain that macOS requires the user to grant access.
-- **Linux**: Check the server user, file ownership, parent-directory traversal
-  permissions, and any service/container confinement. Recommend a targeted fix
-  for the identified restriction; do not suggest blanket `chmod -R 777` or
-  running Clacky as root.
-- **Windows / WSL**: Check the Windows browser profile owner and ACLs; for WSL,
-  also check the mapped path and mount access from the server's WSL user. Guide
-  according to the actual Windows/WSL restriction, not macOS privacy settings.
-- **Remote / headless / managed devices**: Give instructions for the machine and
-  account running the server. Do not open settings on the local client or assume
-  a desktop is available; involve the device administrator when required.
+- **macOS**: Check file permissions and available TCC denial logs; `EPERM` alone
+  is not proof of TCC. For confirmed app-data protection, prefer Privacy &
+  Security > Files & Folders > the actual launching host > Google Chrome or
+  Microsoft Edge, if that setting is available. Do not default to Full Disk
+  Access or hard-code iTerm as the host. Retry after authorization; restart the
+  host/service only if still necessary.
+- **Linux**: Check the server user's ownership/access, parent directory traversal,
+  and service/container restrictions. Recommend a targeted fix, not blanket
+  `chmod -R 777` or running Clacky as root.
+- **Windows / WSL**: Check the Windows browser profile owner and ACLs, plus the
+  mapped path and mount access from the server's WSL user where applicable.
+- **Remote / headless / managed devices**: Guide on the server machine and
+  account, without assuming a local desktop; involve an administrator if needed.
 
-Do not automatically open settings during background startup or reset privacy
-permissions. After the user reports fixing access, retry `browser(action="status")`
-once. If access is still denied, preserve the new error and, where applicable,
-guide restarting the actual launching host/service and Clacky. Do not kill the
-user's terminal or service automatically. If unresolved, stop and report the
-specific restriction instead of falling through to the generic Chrome guidance.
+Do not automatically open settings, reset permissions, or kill the host/service.
+After the user reports fixing access, retry once. If unresolved, report the
+specific restriction instead of falling through to generic Chrome guidance.
 
 #### Case A: "Chrome/Edge is not running or remote debugging is not enabled"
 
@@ -353,8 +369,9 @@ browser(action="status")
 
 - **Success** → ✅ Connected. Also get the tab count from the result.
 - **Failed** → ❌ Not connected. Parse the error message to determine cause.
-  For file access errors, follow Step 3’s permission-error guidance and include
-  the exact exception/path in the diagnostic report.
+  Follow Step 3’s fallback/ambiguity or permission guidance as applicable. Include
+  the discovered browser names/ports and exact exceptions/paths in the report;
+  a listening port or initialized MCP daemon alone does not confirm CDP access.
 
 #### 6. Check Chrome Version
 
