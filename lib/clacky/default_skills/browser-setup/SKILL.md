@@ -133,6 +133,42 @@ browser(action="status")
 
 **If this fails** → The error message will indicate the specific issue. Parse it carefully:
 
+#### Permission errors: "Browser data access denied", `Errno::EACCES`, or `Errno::EPERM`
+
+Handle these before the cases below. Preserve the exact exception and file path in
+any diagnosis. The browser data file could not be read; this does **not** mean
+Chrome is closed or remote debugging is disabled. Do not repeatedly ask the user
+to enable remote debugging or reinstall Chrome/Node/MCP.
+
+Determine the OS and how the **Clacky server** was launched (terminal app,
+desktop app, service, container, or remote session). The setup command's own
+process may have a different user or permissions from the server. Use available
+process/user information; ask if the launch environment cannot be determined.
+
+- **macOS**: Check the server's launching app/process ancestry and file permissions.
+  `EPERM` alone does not prove TCC; use available system denial logs to confirm
+  app-data protection. When confirmed, guide the user to Privacy & Security and
+  the applicable app-data access setting, or Full Disk Access if needed, for the
+  actual launching host. Do not hard-code iTerm, Terminal, or Chrome as the app
+  receiving permission. Explain that macOS requires the user to grant access.
+- **Linux**: Check the server user, file ownership, parent-directory traversal
+  permissions, and any service/container confinement. Recommend a targeted fix
+  for the identified restriction; do not suggest blanket `chmod -R 777` or
+  running Clacky as root.
+- **Windows / WSL**: Check the Windows browser profile owner and ACLs; for WSL,
+  also check the mapped path and mount access from the server's WSL user. Guide
+  according to the actual Windows/WSL restriction, not macOS privacy settings.
+- **Remote / headless / managed devices**: Give instructions for the machine and
+  account running the server. Do not open settings on the local client or assume
+  a desktop is available; involve the device administrator when required.
+
+Do not automatically open settings during background startup or reset privacy
+permissions. After the user reports fixing access, retry `browser(action="status")`
+once. If access is still denied, preserve the new error and, where applicable,
+guide restarting the actual launching host/service and Clacky. Do not kill the
+user's terminal or service automatically. If unresolved, stop and report the
+specific restriction instead of falling through to the generic Chrome guidance.
+
 #### Case A: "Chrome/Edge is not running or remote debugging is not enabled"
 
 This is the most common case. The system can't find Chrome's DevToolsActivePort file or the port is not reachable.
@@ -317,6 +353,8 @@ browser(action="status")
 
 - **Success** → ✅ Connected. Also get the tab count from the result.
 - **Failed** → ❌ Not connected. Parse the error message to determine cause.
+  For file access errors, follow Step 3’s permission-error guidance and include
+  the exact exception/path in the diagnostic report.
 
 #### 6. Check Chrome Version
 

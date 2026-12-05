@@ -49,11 +49,10 @@ module Clacky
         dirs = user_data_dirs
         Clacky::Logger.debug("[BrowserDetector] Candidate directories: #{dirs.size} found")
         
+        access_errors = []
         dirs.each do |dir|
           port_file = File.join(dir, "DevToolsActivePort")
-          next unless File.exist?(port_file)
-
-          Clacky::Logger.debug("[BrowserDetector] Found DevToolsActivePort: #{port_file}")
+          # Read directly: File.exist? can hide permission errors as a missing file.
           
           ws = parse_active_port_file(port_file)
           unless ws
@@ -71,6 +70,16 @@ module Clacky
           else
             Clacky::Logger.debug("[BrowserDetector] ✗ Port not reachable, trying next directory...")
           end
+        rescue Errno::EACCES, Errno::EPERM => e
+          detail = "#{e.class}: #{e.message} (#{port_file})"
+          Clacky::Logger.warn("[BrowserDetector] #{detail}")
+          access_errors << detail
+        end
+
+        # An inaccessible profile must not prevent trying another usable browser.
+        unless access_errors.empty?
+          raise Clacky::AgentError, "Browser data access denied: #{access_errors.join("; ")}. " \
+            "Run /browser-setup for guidance for your operating system and Clacky launch environment."
         end
         
         Clacky::Logger.debug("[BrowserDetector] No reachable browser found")
@@ -177,7 +186,12 @@ module Clacky
         return nil if port <= 0 || port > 65_535 || ws_path.empty?
 
         "ws://127.0.0.1:#{port}#{ws_path}"
-      rescue StandardError
+      rescue Errno::EACCES, Errno::EPERM
+        raise
+      rescue Errno::ENOENT, Errno::ENOTDIR
+        nil
+      rescue StandardError => e
+        Clacky::Logger.debug("[BrowserDetector] #{e.class}: #{e.message} (#{path})")
         nil
       end
 
