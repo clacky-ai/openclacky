@@ -30,4 +30,28 @@ RSpec.describe "Web model picker parity" do
     expect(view).to match(/levels\[ModelPicker\.reasoningIndex\(levels, eff\)\]/)
     expect(File.read(File.join(root, "components/model-picker.js"))).to match(/^\s{4}reasoningIndex,$/)
   end
+
+  it "keeps the auto intent out of the nearest-stop snap" do
+    expect(view).to match(/eff !== "off" && levels\.length && levels\.indexOf\(eff\) < 0/)
+  end
+
+  # "off" is not one behaviour: some families switch thinking off, the rest send
+  # nothing and leave the provider's default. The card has to say which one.
+  it "passes the off meaning from the row into the picker" do
+    expect(view).to match(/offMode: \(row && row\.reasoning_off\) \|\| "omit"/)
+  end
+
+  it "labels the off stop from that meaning instead of one fixed string" do
+    picker = File.read(File.join(root, "components/model-picker.js"))
+    expect(picker).to match(/offMode === "disable" \? _t\("sib\.reasoning\.offDisable"\)/)
+    expect(picker).to match(/b\.textContent = _levelLabel\(lv, offMode, _t\)/)
+  end
+
+  it "spells out both readings in the copy" do
+    i18n = File.read(File.join(root, "i18n.js"))
+    expect(i18n).to include('"sib.reasoning.offDisable":     "Off"')
+    expect(i18n).to include('"sib.reasoning.offDisable":     "关闭"')
+    expect(i18n).to include('"sib.reasoning.off":       "Default"')
+    expect(i18n).to include('"sib.reasoning.off":       "默认"')
+  end
 end
