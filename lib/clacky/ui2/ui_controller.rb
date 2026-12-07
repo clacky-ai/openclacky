@@ -2152,12 +2152,21 @@ module Clacky
 
       # Show a reasoning-effort picker for the `/think` command.
       # @param current_effort [String, nil] the agent's current effort level
+      # @param model [String, nil] the active model, used to word the "off" stop
       # @return [String, nil] the chosen level ("off"/"low"/.../"max") or nil if cancelled
-      public def show_reasoning_effort_menu(current_effort)
+      public def show_reasoning_effort_menu(current_effort, model = nil)
         modal = Components::ModalComponent.new
 
+        # "off" means two things: families that can disable thinking switch it
+        # off, the rest send no effort at all and keep the provider's default.
+        off_desc = if Clacky::ReasoningLevels.off_mode(model) == :disable
+                     "Off - thinking disabled for this model"
+                   else
+                     "Default - no effort sent, provider default applies"
+                   end
+
         descriptions = {
-          "off"    => "Provider default (no effort override)",
+          "off"    => off_desc,
           "low"    => "Light reasoning - fastest",
           "medium" => "Balanced reasoning",
           "high"   => "Deep reasoning",

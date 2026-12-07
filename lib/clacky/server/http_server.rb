@@ -7080,7 +7080,8 @@ module Clacky
             sub_models:        provider_id ? Clacky::Providers.models(provider_id) : [],
             # Stops this model can actually distinguish. The picker hides its
             # reasoning control when the list is empty.
-            reasoning_levels:   Clacky::ReasoningLevels.for_model(m["model"])
+            reasoning_levels:   Clacky::ReasoningLevels.for_model(m["model"]),
+            reasoning_off:      Clacky::ReasoningLevels.off_mode(m["model"])
           }
         end
         # Sidecar capability configs (media/ocr) and auto-injected entries are

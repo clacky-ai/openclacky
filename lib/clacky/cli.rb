@@ -350,8 +350,8 @@ module Clacky
       # for the current session. "off" is kept as an explicit choice so model
       # adapters can resolve it per family (MiniMax Flash and GLM-5.3 turn it
       # into their lightest effort instead of the provider's deepest default).
-      private def handle_think_command(ui_controller, agent, session_manager = nil)
-        choice = ui_controller.show_reasoning_effort_menu(agent.reasoning_effort)
+      private def handle_think_command(ui_controller, agent_config, agent, session_manager = nil)
+        choice = ui_controller.show_reasoning_effort_menu(agent.reasoning_effort, agent_config.model_name)
         return if choice.nil?
 
         agent.reasoning_effort = choice
@@ -1044,7 +1044,7 @@ module Clacky
             handle_model_command(ui_controller, agent_config, agent, session_manager)
             next
           when "/think"
-            handle_think_command(ui_controller, agent, session_manager)
+            handle_think_command(ui_controller, agent_config, agent, session_manager)
             next
           when "/undo"
             handle_time_machine_command(ui_controller, agent, session_manager)

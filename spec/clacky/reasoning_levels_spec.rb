@@ -83,6 +83,25 @@ RSpec.describe Clacky::ReasoningLevels do
     end
   end
 
+  describe ".off_mode" do
+    it "reports how each family realises the off stop" do
+      expect(described_class.off_mode("glm-5.2")).to eq(:disable)
+      expect(described_class.off_mode("MiniMax-M3")).to eq(:disable)
+      expect(described_class.off_mode("mimo-v2.5")).to eq(:disable)
+      expect(described_class.off_mode("deepseek-v4.1-flash")).to eq(:omit)
+      expect(described_class.off_mode("abs-claude-opus-5-5")).to eq(:omit)
+      expect(described_class.off_mode("GLM-5.3")).to eq(:lightest)
+      expect(described_class.off_mode("or-gemini-4-argon")).to eq(:lightest)
+    end
+
+    it "never claims to disable thinking on a family that cannot express off" do
+      %w[GLM-5.3 kimi-k3 minimax-m3.1-flash or-gemini-4-argon or-gemini-4-hydrogen].each do |model|
+        expect(described_class.for_model(model)).not_to include("off")
+        expect(described_class.off_mode(model)).to eq(:lightest)
+      end
+    end
+  end
+
   describe ".clamp" do
     it "keeps a supported level untouched" do
       expect(described_class.clamp("GLM-5.3", "max")).to eq("max")
@@ -105,14 +124,27 @@ RSpec.describe Clacky::ReasoningLevels do
 
     it "drops the stops Gemini 4 cannot express" do
       expect(described_class.clamp("or-gemini-4-argon", "max")).to eq("high")
-      expect(described_class.clamp("or-gemini-4-argon", "off")).to eq("low")
       expect(described_class.clamp("or-gemini-4-hydrogen", "max")).to eq("xhigh")
       expect(described_class.clamp("or-gemini-4-hydrogen", "xhigh")).to eq("xhigh")
+    end
+
+    it "keeps the default intent even when the model cannot express it" do
+      expect(described_class.clamp("or-gemini-4-argon", "off")).to eq("off")
+      expect(described_class.clamp("or-gemini-4-hydrogen", "off")).to eq("off")
+      expect(described_class.clamp("GLM-5.3", "off")).to eq("off")
+      expect(described_class.clamp("kimi-k3", "off")).to eq("off")
+      expect(described_class.clamp("minimax-m3.1-flash", "off")).to eq("off")
+    end
+
+    it "lets a session return to the default after visiting a model without one" do
+      level = described_class.clamp("or-gemini-4-argon", "off")
+      expect(described_class.clamp("deepseek-v4.1-flash", level)).to eq("off")
     end
 
     it "returns nil when the model has no reasoning control" do
       allow(described_class).to receive(:for_model).and_return([])
       expect(described_class.clamp("whatever", "high")).to be_nil
+      expect(described_class.clamp("whatever", "off")).to be_nil
     end
   end
 end
