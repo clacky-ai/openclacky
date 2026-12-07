@@ -216,23 +216,12 @@ module Clacky
           return if finalize_progress(progress_text("waiting_response"), state: :waiting)
         end
 
-        # Only show cost when pricing source is known (model matched pricing table).
-        # Unknown models return nil — skip to avoid misleading numbers.
-        show_cost = cost && cost > 0 && cost_source
-        summary = Clacky::I18n.localized do |code|
-          step_key = iterations == 1 ? "channel.progress.step" : "channel.progress.steps"
-          parts = [
-            Clacky::I18n.translate(code, "channel.progress.status.success"),
-            Clacky::I18n.translate(code, step_key, count: iterations)
-          ]
-          parts << "$#{cost.round(4)}" if show_cost
-          parts << "#{duration.round(1)}s" if duration
-          parts.join(" · ")
-        end
+        # The reply itself is the completion signal. Only settle a card that is
+        # still running — tasks whose last step produced no answer — without
+        # overwriting whatever it already shows.
         return if progress_finished?
-        return if finalize_progress(summary, state: :success)
 
-        send_text(plain_text(summary))
+        update_active_progress(progress_text("status.success"), state: :success, include_history: true)
         flush_adapter_pending
       end
 
@@ -419,10 +408,10 @@ module Clacky
         Clacky::I18n.translations("channel.progress.#{key}")
       end
 
-      # Standalone messages keep the default locale; only native progress
-      # cards render every translation for the viewer's client language.
+      # Native progress cards render every translation at once; standalone
+      # messages have no card to carry them, so they follow the server locale.
       private def plain_text(text)
-        text.fetch(Clacky::I18n::DEFAULT_LOCALE)
+        text.fetch(Clacky::I18n.locale) { text.fetch(Clacky::I18n::DEFAULT_LOCALE) }
       end
 
       private def finalize_progress(text, state:)

@@ -83,8 +83,6 @@ module Clacky
       "channel.progress.working"               => "Working...",
       "channel.progress.task_interrupted"      => "Task interrupted.",
       "channel.progress.waiting_response"      => "Waiting for your response.",
-      "channel.progress.step"                  => "%<count>d step",
-      "channel.progress.steps"                 => "%<count>d steps",
       "channel.progress.error"                 => "Error: %<message>s",
       "channel.progress.view_process"          => "View process",
       "channel.progress.generating"            => "[Generating...]",
