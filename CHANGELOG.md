@@ -4,6 +4,25 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.29] - 2026-12-07
+
+### Added
+- Serve the oc-gpt-6.2 series (Astra and Sol) plus GPT-6 Luna on the openclacky provider, all vision-capable, and retire the legacy Claude/GPT ids the gateway no longer resolves
+- Show the platform account balance beside the usage heading, with the top-up button next to it
+
+### Improved
+- Read a low balance from the platform's own availability flag instead of a hardcoded dollar threshold, so an account holding between $0.10 and $1.00 is no longer shown as blocked
+- Follow the interface language in IM channel status messages and drop the "Done · N steps" summary that repeated the reply; the setting is now called "Progress messages"
+
+### Fixed
+- Repaint a side-chat panel after a page reload instead of leaving it empty
+- Resolve a side-chat action through the session that owns the branch, so a stale id can no longer repaint, write into, interrupt or close another conversation
+- Stop the TUI progress line from doubling its own ellipsis
+- Check speech-to-text availability before a meeting takes the microphone
+- Keep the reasoning toggle off when switching models, and label it per model family
+- Parse a terminal replay at the pty width so a restored tab keeps its line breaks
+- Fall back to the default browser debugging ports when the profile endpoint files are unavailable
+
 ## [1.5.28] - 2026-12-04
 
 ### Added
