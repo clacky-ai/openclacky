@@ -323,10 +323,11 @@ module Clacky
           private def remember(payload)
             return unless replayable?(payload)
 
-            size = frame_bytes(payload)
+            entry = replayable_payload(payload)
+            size = frame_bytes(entry)
             @mutex.synchronize do
               @seq += 1
-              @transcript << { seq: @seq, payload: payload, bytes: size }
+              @transcript << { seq: @seq, payload: entry, bytes: size }
               @transcript_bytes += size
               while @transcript.size > TRANSCRIPT_FRAMES ||
                     (@transcript_bytes > TRANSCRIPT_BYTES && @transcript.size > 1)
@@ -348,14 +349,37 @@ module Clacky
             end
           end
 
-          # Only the bulky fields are measured: sizing every frame with a JSON
-          # pass would serialise each one twice for no real gain.
-          private def frame_bytes(payload)
-            event = payload[:event]
-            if event.is_a?(Hash)
-              event[:result].to_s.bytesize + event[:content].to_s.bytesize + 256
-            else
-              payload[:text].to_s.bytesize + 512
+          # The panel paints an attachment as a name badge and never reads the
+          # base64 it came with, so keeping it here would let one screenshot
+          # spend the whole transcript budget. The frame on the wire is
+          # untouched: only the copy kept for a replay is relieved of it.
+          private def replayable_payload(payload)
+            return payload unless payload[:type] == "user"
+
+            files = payload[:files]
+            return payload unless files.is_a?(Array)
+            return payload unless files.any? { |file| file.is_a?(Hash) && attachment_body?(file) }
+
+            slim = files.map do |file|
+              file.is_a?(Hash) ? file.reject { |key, _| key.to_s == "dataUrl" } : file
+            end
+            payload.merge(files: slim)
+          end
+
+          private def attachment_body?(file)
+            file.key?(:dataUrl) || file.key?("dataUrl")
+          end
+
+          # Measured by walking the frame: a hand-written list of "the big
+          # fields" missed base64 attachments and tool arguments, which are
+          # exactly what makes a frame huge. Bytesize on a String is O(1), so
+          # nothing gets serialised twice.
+          private def frame_bytes(value)
+            case value
+            when Hash then value.sum(0) { |pair| pair[0].to_s.bytesize + frame_bytes(pair[1]) }
+            when Array then value.sum(0) { |item| frame_bytes(item) }
+            when String then value.bytesize
+            else 8
             end
           end
 
@@ -402,6 +426,32 @@ module Clacky
             return nil if id.empty?
 
             mutex.synchronize { @chats.values.find { |chat| chat.parent_id == id } }
+          end
+
+          # A branch belongs to the session that forked it. An id only counts
+          # when it names a branch of that session, so holding on to someone
+          # else's id cannot repaint their conversation. A client that sends no
+          # session at all is the one from before the panel named it, and keeps
+          # working on the id alone.
+          def owned_chat(session_id:, chat_id:)
+            chat = find(chat_id)
+            return nil unless chat
+
+            owner = session_id.to_s
+            return chat if owner.empty? || chat.parent_id == owner
+
+            nil
+          end
+
+          # The panel that reloaded lost the id but kept the session, so an
+          # empty id resolves by session. An id that is not this session's is
+          # not silently swapped for another branch: the caller is told it is
+          # gone instead of being handed a different conversation.
+          def find_for(session_id:, chat_id:)
+            id = chat_id.to_s
+            return find_by_parent(session_id) if id.empty?
+
+            owned_chat(session_id: session_id, chat_id: id)
           end
 
           # Called from the WebSocket reader thread — no locking beyond a swap.

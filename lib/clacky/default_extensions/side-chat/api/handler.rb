@@ -44,6 +44,7 @@ class SideChatExtension < Clacky::ApiExtension
     return false unless type.start_with?(WS_PREFIX)
 
     chat_id = message["chat_id"].to_s
+    session_id = message["session_id"].to_s
 
     case type.delete_prefix(WS_PREFIX)
     when "attach"
@@ -51,7 +52,7 @@ class SideChatExtension < Clacky::ApiExtension
       # branch it owns, so the pane repaints instead of starting over. Only a
       # client that knew its branch and finds it missing is told it is gone —
       # a session that never had one is simply empty.
-      chat = RUNTIME.find(chat_id) || RUNTIME.find_by_parent(message["session_id"].to_s)
+      chat = RUNTIME.find_for(session_id: session_id, chat_id: chat_id)
       # A restarted server has no branches; drop the client's stale pane instead
       # of leaving it waiting for events that can never arrive.
       if chat
@@ -60,18 +61,19 @@ class SideChatExtension < Clacky::ApiExtension
         conn.send_json(type: "ext.side_chat.gone", chat_id: chat_id)
       end
     when "send"
-      chat = RUNTIME.find(chat_id)
+      chat = RUNTIME.owned_chat(session_id: session_id, chat_id: chat_id)
       if chat.nil?
         conn.send_json(type: "ext.side_chat.gone", chat_id: chat_id)
       elsif chat.ask(text: message["text"], files: message["files"], references: message["references"]) == :busy
         conn.send_json(type: "ext.side_chat.busy", chat_id: chat_id)
       end
     when "interrupt"
-      RUNTIME.find(chat_id)&.interrupt
+      RUNTIME.owned_chat(session_id: session_id, chat_id: chat_id)&.interrupt
     when "detach"
-      RUNTIME.find(chat_id)&.detach(conn)
+      RUNTIME.owned_chat(session_id: session_id, chat_id: chat_id)&.detach(conn)
     when "close"
-      RUNTIME.close(chat_id)
+      chat = RUNTIME.owned_chat(session_id: session_id, chat_id: chat_id)
+      RUNTIME.close(chat.id) if chat
     else
       return false
     end

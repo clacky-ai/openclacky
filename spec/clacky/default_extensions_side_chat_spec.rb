@@ -320,6 +320,48 @@ RSpec.describe "Side chat panel extension" do
       expect(sink.frames("ext.side_chat.event").map { |f| f[:event][:type] }).to eq(["assistant_message"])
     end
 
+    # A screenshot is base64 in the frame that carries it, but the replay only
+    # ever paints its file name. Keeping the payload out of the transcript is
+    # what stops one image from spending the whole budget.
+    it "keeps an attachment's body out of the replay without touching the live frame" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      chat = runtime.open(parent_id: "session-1", parent: build_parent(fork: fork))
+      live = SideChatFrameSink.new
+      chat.attach(live)
+
+      files = [{ "name" => "shot.png", "dataUrl" => "data:image/png;base64,#{'A' * 400_000}" }]
+      expect(chat.ask(text: "what is this?", files: files)).to eq(:started)
+      expect(wait_until { !chat.running? }).to be true
+
+      expect(live.frames("ext.side_chat.user").first[:files].first["dataUrl"]).to start_with("data:image/png")
+
+      replay = SideChatFrameSink.new
+      chat.attach(replay)
+      expect(replay.frames("ext.side_chat.user").first[:files]).to eq([{ "name" => "shot.png" }])
+      # The frame is small again, so the rest of the conversation survives it.
+      expect(replay.frames("ext.side_chat.turn")).not_to be_empty
+    end
+
+    # Tool arguments were never counted either, so one big write could sit in
+    # the transcript beside a budget that claimed to be a quarter of a megabyte.
+    it "counts tool arguments against the transcript budget" do
+      fork = double("fork", history: Clacky::MessageHistory.new([]), run: { iterations: 1 })
+      chat = runtime.open(parent_id: "session-1", parent: build_parent(fork: fork))
+
+      chat.attach(SideChatFrameSink.new)
+      chat.ask(text: "start")
+      expect(wait_until { !chat.running? }).to be true
+
+      ui = fork.instance_variable_get(:@ui)
+      ui.show_assistant_message("first", files: [])
+      ui.show_tool_call("grep", pattern: "x" * 400_000)
+
+      replay = SideChatFrameSink.new
+      chat.attach(replay)
+      expect(replay.frames("ext.side_chat.user")).to be_empty
+      expect(replay.frames("ext.side_chat.event").map { |f| f[:event][:type] }).to eq(["tool_call"])
+    end
+
     # The live stream already pairs each call with its own result; a replay that
     # batched them would make the panel guess at the pairing, the way the main
     # window had to before fix/web-history-batched-tool-results.
@@ -638,6 +680,42 @@ RSpec.describe "Side chat panel extension" do
       # No branch to repaint and nothing stale to clear: the panel stays as it
       # is instead of reporting a failure the user did not cause.
       expect(sink.frames).to be_empty
+    end
+
+    # The id alone cannot be a credential: a branch's transcript belongs to the
+    # session that forked it, and a panel holding someone else's id must not be
+    # handed their conversation.
+    it "will not repaint a branch that belongs to another session" do
+      expect(send_frame("ext.side_chat.attach", "chat_id" => chat.id, "session_id" => "session-other")).to be true
+
+      expect(sink.frames("ext.side_chat.attached")).to be_empty
+      expect(sink.frames("ext.side_chat.gone").first[:chat_id]).to eq(chat.id)
+      expect(chat.attached?).to be false
+    end
+
+    it "attaches a branch to the session that owns it" do
+      send_frame("ext.side_chat.attach", "chat_id" => chat.id, "session_id" => "session-1")
+
+      expect(sink.frames("ext.side_chat.attached").first[:chat_id]).to eq(chat.id)
+      expect(chat.attached?).to be true
+    end
+
+    it "refuses to send into a branch another session names" do
+      chat.attach(sink)
+      send_frame("ext.side_chat.send", "chat_id" => chat.id, "session_id" => "session-other", "text" => "hello")
+
+      expect(sink.frames("ext.side_chat.gone")).not_to be_empty
+      expect(sink.frames("ext.side_chat.user")).to be_empty
+      expect(chat.running?).to be false
+    end
+
+    it "leaves another session's branch attached and open" do
+      chat.attach(sink)
+      send_frame("ext.side_chat.detach", "chat_id" => chat.id, "session_id" => "session-other")
+      send_frame("ext.side_chat.close", "chat_id" => chat.id, "session_id" => "session-other")
+
+      expect(chat.attached?).to be true
+      expect(runtime.find(chat.id)).to eq(chat)
     end
 
     it "leaves frames of other owners to the dispatcher" do
