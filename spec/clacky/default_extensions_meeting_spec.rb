@@ -165,4 +165,58 @@ RSpec.describe "Meeting extension API" do
       expect(data["error"]).to eq("upstream 503")
     end
   end
+
+  # A meeting recorded without a model transcribes nothing: chunks go to the
+  # provider and are never kept, so every word is lost. The panel asks first,
+  # and /start refuses on its own.
+  describe "speech-to-text readiness" do
+    let(:config) { double("agent_config") }
+
+    def stt_status
+      call(:get, "/stt-status")
+    end
+
+    def start_meeting
+      call(:post, "/start", body: { session_id: sid })
+    end
+
+    before { allow_any_instance_of(MeetingExt).to receive(:agent_config).and_return(config) }
+
+    context "without a model" do
+      before { allow(config).to receive(:effective_media_entry).with("stt").and_return(nil) }
+
+      it "says the meeting cannot be transcribed" do
+        status, data = stt_status
+        expect(status).to eq(200)
+        expect(data["configured"]).to be(false)
+      end
+
+      it "refuses to create a meeting it could not transcribe" do
+        before_dirs = Dir.children(File.join(root, sid))
+
+        status, data = start_meeting
+        expect(status).to eq(422)
+        expect(data["error_type"]).to eq("stt_not_configured")
+        expect(Dir.children(File.join(root, sid))).to eq(before_dirs)
+      end
+    end
+
+    context "with a model" do
+      before do
+        allow(config).to receive(:effective_media_entry).with("stt")
+          .and_return({ "type" => "stt", "model" => "whisper-1" })
+      end
+
+      it "says the meeting can be transcribed" do
+        _status, data = stt_status
+        expect(data["configured"]).to be(true)
+      end
+
+      it "starts the meeting" do
+        status, data = start_meeting
+        expect(status).to eq(200)
+        expect(data["meeting_id"]).to be_a(String)
+      end
+    end
+  end
 end
