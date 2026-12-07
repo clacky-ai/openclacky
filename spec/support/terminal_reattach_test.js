@@ -43,16 +43,28 @@ class FakeTerminal {
     this.rows = 24;
     this.element = null;
     this.written = [];
+    this.writeCols = null;
     this.resets = 0;
     this.disposed = false;
   }
   loadAddon() {}
   onData(fn) { this._onData = fn; }
+  onResize(fn) { this._onResize = fn; }
+  // Mirrors xterm: resize always fires onResize, even when nothing moved.
+  resize(cols, rows) {
+    this.cols = cols;
+    this.rows = rows;
+    if (this._onResize) this._onResize({ cols, rows });
+  }
   open(host) {
     this.element = new Element("div");
     host.appendChild(this.element);
   }
-  write(data) { this.written.push(data); }
+  write(data, callback) {
+    this.written.push(data);
+    this.writeCols = this.cols;
+    if (typeof callback === "function") callback();
+  }
   reset() { this.resets += 1; }
   dispose() { this.disposed = true; }
   focus() {}
@@ -237,6 +249,52 @@ const attachFrames = (frames) => frames.filter((f) => f.type === "ext.terminal.a
     assert.equal(state.openCalls.length, 1);
     assert.equal(rt.termId, "new-term");
     assert.equal(state.storage.get("clacky.terminal.term.S1"), "new-term");
+  }
+
+  // 7. The grid is the only authority on its own width. A fit that moves cols
+  //    (a drag, a scrollbar appearing, a replay that re-wrapped) must reach the
+  //    PTY, otherwise the shell keeps drawing prompts for a width the view no
+  //    longer has and strands a PROMPT_EOL_MARK on every line.
+  {
+    const state = boot();
+    const rt = await openPanel(state);
+    assert.equal(state.frames.filter((f) => f.type === "ext.terminal.resize").length, 0,
+      "a freshly opened shell is already at the grid's size");
+
+    rt.term.resize(40, 20);
+    const resizes = state.frames.filter((f) => f.type === "ext.terminal.resize");
+    assert.equal(resizes.length, 1, "a width change is reported once");
+    assert.equal(resizes[0].cols, 40);
+    assert.equal(resizes[0].rows, 20);
+    assert.equal(resizes[0].term_id, "new-term");
+  }
+
+  // 8. Re-asserting the size the PTY already has must not produce a resize
+  //    frame: every SIGWINCH makes the shell redraw its prompt into the replay
+  //    ring, so a redundant frame turns every reload into more scrollback.
+  {
+    const state = boot({ stored: "old-term" });
+    const rt = await openPanel(state);
+    state.frames.length = 0;
+    state.emit({ type: "ext.terminal.ready", term_id: "old-term", status: "running", cols: 32, rows: 10, replay: "AAAA" });
+    await settle();
+    rt.term.resize(32, 10);
+    await settle();
+    assert.equal(state.frames.filter((f) => f.type === "ext.terminal.resize").length, 0,
+      "the PTY's own size is not echoed back to it");
+  }
+
+  // 9. A replay is parsed at the width it was recorded at, then handed back to
+  //    the container. Parsing it at any other width re-wraps lines the shell
+  //    had already committed to, and its line-erase sequence then clears the
+  //    wrong row — the PROMPT_EOL_MARK stays visible.
+  {
+    const state = boot({ stored: "old-term" });
+    const rt = await openPanel(state);
+    state.emit({ type: "ext.terminal.ready", term_id: "old-term", status: "running", cols: 32, rows: 10, replay: "AAAA" });
+    await settle();
+    assert.equal(rt.term.writeCols, 32, "the replay is parsed at the PTY's width, not the container's");
+    assert.equal(rt.term.written.some((chunk) => chunk.length === 3), true, "the replay bytes are written");
   }
 
   console.log("terminal reattach tests passed");
