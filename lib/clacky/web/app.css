@@ -10293,7 +10293,7 @@ a.msg-mention-badge:hover { text-decoration: underline; }
   align-items: center;
   gap: 0;
   flex: 1;
-  height: 28px;
+  height: 32px;
   min-width: 0;
   padding: 1px 4px;
   overflow-x: auto;
