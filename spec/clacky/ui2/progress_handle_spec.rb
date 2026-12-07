@@ -403,4 +403,61 @@ RSpec.describe Clacky::UI2::ProgressHandle do
       h.finish
     end
   end
+
+  # Every i18n progress phrase ends in its own ellipsis ("正在执行命令..."),
+  # and the frame adds one too. Composing them verbatim printed
+  # "正在执行命令...… (4s)" — the doubled dots reported in C-5916.
+  describe "ellipsis ownership" do
+    it "renders a single ellipsis for a label that ships with dots" do
+      clock_value = 0.0
+      clock = -> { clock_value }
+      h = described_class.new(owner: owner, message: "正在执行命令...", tick_interval: 999, clock: clock)
+      h.start
+      clock_value = 4.0
+
+      frame = h.current_frame
+      expect(frame).to eq("正在执行命令… (4s)")
+      expect(frame.scan("…").size).to eq(1)
+      expect(frame).not_to include("...")
+      h.finish
+    end
+
+    it "renders a single ellipsis on the first frame, when there is no suffix yet" do
+      h = described_class.new(owner: owner, message: "正在执行命令...", tick_interval: 999)
+      h.start
+
+      expect(h.current_frame).to eq("正在执行命令…")
+      h.finish
+    end
+
+    it "renders a single ellipsis on the final frame" do
+      clock_value = 0.0
+      clock = -> { clock_value }
+      h = described_class.new(owner: owner, message: "正在执行命令...", tick_interval: 999, clock: clock)
+      h.start
+      clock_value = 8.0
+      h.finish
+
+      unreg = owner.events.find { |e| e.first == :unregister }
+      expect(unreg[2]).to eq("正在执行命令… (8s)")
+    end
+
+    it "normalizes a replacement message passed to #update" do
+      h = described_class.new(owner: owner, message: "Thinking", tick_interval: 999)
+      h.start
+      h.update(message: "正在写入文件…")
+
+      expect(h.message).to eq("正在写入文件")
+      expect(h.current_frame).to eq("正在写入文件…")
+      h.finish
+    end
+
+    it "leaves an ellipsis inside the label alone" do
+      h = described_class.new(owner: owner, message: "服务暂时不可用（503），正在重试... (1/3)", tick_interval: 999)
+      h.start
+
+      expect(h.message).to eq("服务暂时不可用（503），正在重试... (1/3)")
+      h.finish
+    end
+  end
 end
