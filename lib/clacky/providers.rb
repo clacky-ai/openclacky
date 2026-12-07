@@ -38,33 +38,27 @@ module Clacky
           "auto",
           "dsk-deepseek-v4.1-flash",
           "dsk-deepseek-v4-pro",
-          "or-gemini-4-hydrogen",
-          "or-gemini-4-argon",
-          "or-gemini-3-1-pro",
-          "or-gemini-3-8-flash",
-          "abs-gpt-6.2-astra",
-          "abs-gpt-6.2-sol",
-          "abs-gpt-6.1-sol",
-          "abs-gpt-6-astra",
-          "abs-gpt-6-sol",
-          "abs-gpt-6-luna",
-          "abs-gpt-5.6-sol",
-          "abs-gpt-5.6-terra",
-          "abs-gpt-5.6-luna",
           "abs-claude-fable-5-2",
           "abs-claude-fable-5-1",
           "abs-claude-fable-5",
           "abs-claude-opus-5-5",
           "abs-claude-opus-5",
           "abs-claude-opus-4-8",
-          "abs-claude-opus-4-7",
           "abs-claude-sonnet-5-5",
           "abs-claude-sonnet-5",
-          "abs-claude-sonnet-4-6",
           "abs-claude-haiku-5-5",
-          "abs-claude-haiku-4-5",
+          "oc-gpt-6.2-astra",
+          "oc-gpt-6.2-sol",
+          "oc-gpt-6-luna",
           "oc-glm-5.3",
-          "oc-kimi-k3"
+          "oc-kimi-k3",
+          "abs-gpt-6.2-astra",
+          "abs-gpt-6.2-sol",
+          "abs-gpt-6-luna",
+          "or-gemini-4-hydrogen",
+          "or-gemini-4-argon",
+          "or-gemini-3-1-pro",
+          "or-gemini-3-8-flash"
         ],
         # Image generation models served by the openclacky platform
         # gateway. The gateway exposes a standard OpenAI-compatible
@@ -186,8 +180,7 @@ module Clacky
         # oc-glm-5.3 is likewise text-only: its upstream rejects any content
         # block other than `type: "text"`, so images must never be sent
         # inline. oc-kimi-k3 and oc-grok-4.7 are natively multimodal and keep
-        # vision=true; oc-gpt-6.1-sol, oc-gpt-6-astra, oc-gpt-6-sol and
-        # oc-gpt-6-luna do too.
+        # vision=true; oc-gpt-6.2-astra, oc-gpt-6.2-sol and oc-gpt-6-luna do too.
         "model_capabilities" => {
           "dsk-deepseek-v4.1-flash" => { "vision" => true }.freeze,
           # Legacy alias still sent by sessions created before the rename.
@@ -216,16 +209,12 @@ module Clacky
           "abs-claude-opus-5-5"   => "abs-claude-haiku-5-5",
           "abs-claude-opus-5"     => "abs-claude-haiku-5-5",
           "abs-claude-opus-4-8"   => "abs-claude-haiku-5-5",
-          "abs-claude-opus-4-7"   => "abs-claude-haiku-5-5",
           "abs-claude-sonnet-5-5" => "abs-claude-haiku-5-5",
           "abs-claude-sonnet-5"   => "abs-claude-haiku-5-5",
-          "abs-claude-sonnet-4-6" => "abs-claude-haiku-5-5",
           "abs-gpt-6.2-astra"     => "abs-gpt-6-luna",
           "abs-gpt-6.2-sol"       => "abs-gpt-6-luna",
-          "abs-gpt-6-astra"       => "abs-gpt-6-luna",
-          "abs-gpt-6-sol"         => "abs-gpt-6-luna",
-          "abs-gpt-5.6-sol"       => "abs-gpt-5.6-luna",
-          "abs-gpt-5.6-terra"     => "abs-gpt-5.6-luna",
+          "oc-gpt-6.2-astra"      => "oc-gpt-6-luna",
+          "oc-gpt-6.2-sol"        => "oc-gpt-6-luna",
           "dsk-deepseek-v4-pro"   => "dsk-deepseek-v4.1-flash",
           "or-gemini-3-1-pro"     => "or-gemini-3-8-flash"
         },
@@ -237,8 +226,7 @@ module Clacky
           "abs-claude-fable-5"    => "abs-claude-opus-5",
           "abs-claude-opus-5-5"   => "abs-claude-opus-5",
           "abs-claude-opus-5"     => "abs-claude-opus-4-8",
-          "abs-claude-sonnet-5-5" => "abs-claude-sonnet-5",
-          "abs-claude-sonnet-5"   => "abs-claude-sonnet-4-6"
+          "abs-claude-sonnet-5-5" => "abs-claude-sonnet-5"
         },
         # Selectable endpoints exposed in the Base URL dropdown. The gateway
         # currently has a single global endpoint, but the array shape is kept

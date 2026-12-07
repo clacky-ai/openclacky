@@ -249,7 +249,7 @@ module Clacky
     # Returns true for Claude models that support prompt caching (gen 3.5+ or gen 4+).
     #
     # Handles both direct model names (e.g. "claude-haiku-4-5") and
-    # Clacky AI Bedrock proxy names with "abs-" prefix (e.g. "abs-claude-haiku-4-5").
+    # Clacky AI Bedrock proxy names with "abs-" prefix (e.g. "abs-claude-haiku-5-5").
     #
     # Why only Claude models:
     #   - MiniMax uses automatic server-side caching (no cache_control needed from client)

@@ -124,30 +124,21 @@ RSpec.describe Clacky::Server::ModelPrices do
         )
       end
 
-      it "applies the gpt promotion to oc-gpt-6.1-sol" do
-        result = described_class.build("oc-gpt-6.1-sol")
+      it "applies the gpt promotion to oc-gpt-6.2-sol" do
+        result = described_class.build("oc-gpt-6.2-sol")
 
-        expect(result[:prices]["oc-gpt-6.1-sol"]).to eq(
+        expect(result[:prices]["oc-gpt-6.2-sol"]).to eq(
           in: 0.6, out: 3.0,
           ratio: (0.6 + 3.0) / base_total, discount: { rate: 0.3, reason: "channel" }
         )
       end
 
-      it "applies the gpt promotion to oc-gpt-6-astra" do
-        result = described_class.build("oc-gpt-6-astra")
+      it "applies the gpt promotion to oc-gpt-6.2-astra" do
+        result = described_class.build("oc-gpt-6.2-astra")
 
-        expect(result[:prices]["oc-gpt-6-astra"]).to eq(
-          in: 3.0, out: 15.0,
-          ratio: (3.0 + 15.0) / base_total, discount: { rate: 0.3, reason: "channel" }
-        )
-      end
-
-      it "applies the gpt promotion to oc-gpt-6-sol" do
-        result = described_class.build("oc-gpt-6-sol")
-
-        expect(result[:prices]["oc-gpt-6-sol"]).to eq(
-          in: 0.6, out: 3.0,
-          ratio: (0.6 + 3.0) / base_total, discount: { rate: 0.3, reason: "channel" }
+        expect(result[:prices]["oc-gpt-6.2-astra"]).to eq(
+          in: 2.4, out: 12.0,
+          ratio: (2.4 + 12.0) / base_total, discount: { rate: 0.3, reason: "channel" }
         )
       end
 
