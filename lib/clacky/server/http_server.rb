@@ -838,6 +838,7 @@ module Clacky
         when ["POST",   "/api/version/upgrade"]   then api_upgrade_version(req, res)
         when ["POST",   "/api/restart"]           then api_restart(req, res)
         when ["GET",    "/api/billing/summary"]   then api_billing_summary(req, res)
+        when ["GET",    "/api/billing/balance"]   then api_billing_balance(res)
         when ["GET",    "/api/billing/daily"]     then api_billing_daily(req, res)
         when ["GET",    "/api/billing/records"]   then api_billing_records(req, res)
         when ["GET",    "/api/billing/sessions"]  then api_billing_sessions(req, res)
@@ -3764,6 +3765,25 @@ module Clacky
         summary = merged_billing_summary(store, period: period, model: model)
 
         json_response(res, 200, summary)
+      end
+
+      # GET /api/billing/balance
+      # Returns the OpenClacky account credit balance behind the first
+      # configured openclacky key. Users on their own provider keys have no
+      # platform account, so `available` stays false and the UI hides the card.
+      def api_billing_balance(res)
+        require_relative "../billing/platform_billing"
+
+        key = platform_api_keys.first
+        balance = key && Clacky::Billing::PlatformBilling.fetch_balance(key)
+        return json_response(res, 200, { available: false }) unless balance
+
+        json_response(res, 200, {
+          available: true,
+          balance: balance[:balance],
+          currency: balance[:currency],
+          sufficient: balance[:sufficient]
+        })
       end
 
       # GET /api/billing/daily

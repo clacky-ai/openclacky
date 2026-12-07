@@ -179,6 +179,31 @@ module Clacky
           { days: days_data }
         end
 
+        # Fetch the account credit balance behind an openclacky key. The
+        # platform reports one balance per account regardless of which key
+        # asks, so the caller only needs a single key.
+        # Returns { balance:, currency:, sufficient: } or nil on failure.
+        # `sufficient` mirrors the platform's own is_available flag so the UI
+        # never has to hard-code the minimum-credit threshold; it is nil when an
+        # older platform build omits the field.
+        def fetch_balance(api_key)
+          data = request(api_key, "/api/v1/balance")
+          return nil unless data.is_a?(Hash)
+
+          info = Array(data["balance_infos"] || data[:balance_infos]).first
+          return nil unless info.is_a?(Hash)
+
+          total = info["total_balance"] || info[:total_balance]
+          return nil if total.nil?
+
+          sufficient = data.key?("is_available") ? data["is_available"] : data[:is_available]
+          {
+            balance: total.to_f,
+            currency: (info["currency"] || info[:currency] || "USD").to_s,
+            sufficient: sufficient
+          }
+        end
+
         private def request(api_key, path)
           client = Clacky::PlatformHttpClient.new
           result = client.get(path, headers: { "Authorization" => "Bearer #{api_key}" })

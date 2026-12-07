@@ -16036,11 +16036,45 @@ body.setup-mode {
   min-width: 0;
 }
 .billing-title-row h2 { flex-shrink: 0; }
-.billing-subtitle {
-  font-size: 0.875rem;
-  color: var(--color-text-secondary);
+.billing-balance {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
   min-width: 0;
-  overflow-wrap: anywhere;
+  padding: 0.1875rem 0.1875rem 0.1875rem 0.625rem;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--color-accent-primary) 8%, transparent);
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+}
+.billing-balance-label { cursor: default; }
+.billing-balance strong {
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--color-text-primary);
+}
+.billing-balance-topup {
+  display: inline-flex;
+  align-items: center;
+  height: 1.5rem;
+  padding: 0 0.625rem;
+  border-radius: 999px;
+  background: var(--color-button-primary);
+  color: var(--color-button-primary-text);
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-decoration: none;
+  white-space: nowrap;
+}
+.billing-balance-topup:hover { background: var(--color-button-primary-hover); }
+.billing-balance.is-low {
+  background: color-mix(in srgb, var(--color-error) 8%, transparent);
+}
+.billing-balance.is-low strong { color: var(--color-error); }
+.billing-balance.is-low .billing-balance-topup { background: var(--color-error); }
+.billing-balance.is-low .billing-balance-topup:hover {
+  background: color-mix(in srgb, var(--color-error) 85%, #000);
 }
 .billing-controls {
   display: flex;
