@@ -31,7 +31,7 @@ module Clacky
       return unless @start_time
 
       elapsed = (Time.now - @start_time).to_i
-      print_thinking_status("#{@thinking_verb}… (ctrl+c to interrupt · #{elapsed}s)")
+      print_thinking_status("#{@thinking_verb}… (ctrl+c to interrupt · #{Clacky::Utils::Duration.format(elapsed, decimals: 0)})")
     end
 
     def finish

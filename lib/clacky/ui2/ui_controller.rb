@@ -889,7 +889,7 @@ module Clacky
 
         suffix = []
         elapsed = chore.start_time ? (Time.now - chore.start_time).to_i : 0
-        suffix << "#{elapsed}s" if elapsed > 0
+        suffix << Clacky::Utils::Duration.format(elapsed, decimals: 0) if elapsed > 0
         suffix << "step #{@chore_steps}" if @chore_steps.to_i > 0
 
         line = parts.join(" · ")
@@ -1127,7 +1127,8 @@ module Clacky
           return if !has_summary && digest.empty?
 
           elapsed = (Time.now - info[:started_at]).round
-          head = has_summary ? "#{label} — #{summary.to_s.strip} (#{elapsed}s)" : "#{label} (#{elapsed}s)"
+          span = Clacky::Utils::Duration.format(elapsed, decimals: 0)
+          head = has_summary ? "#{label} — #{summary.to_s.strip} (#{span})" : "#{label} (#{span})"
           append_output(@renderer.render_system_message(head, prefix_newline: false))
           theme = ThemeManager.current_theme
           digest.each { |line| append_output(theme.format_text("    #{line}", :thinking)) }
@@ -1200,7 +1201,7 @@ module Clacky
           end
           handle&.discard
           elapsed = (Time.now - started).round
-          head = "#{labels.size} parallel task#{"s" if labels.size > 1} done (#{elapsed}s)"
+          head = "#{labels.size} parallel task#{"s" if labels.size > 1} done (#{Clacky::Utils::Duration.format(elapsed, decimals: 0)})"
           append_output(@renderer.render_system_message(head, prefix_newline: true))
         else
           refresh_concurrent_phase_line

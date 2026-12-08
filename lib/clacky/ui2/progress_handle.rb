@@ -356,7 +356,7 @@ module Clacky
         token_part = metadata && format_token_progress(metadata)
 
         suffix_parts = []
-        suffix_parts << "#{elapsed}s" if elapsed > 0
+        suffix_parts << Clacky::Utils::Duration.format(elapsed, decimals: 0) if elapsed > 0
         suffix_parts << token_part if token_part
         if token_part && idle >= IDLE_HINT_THRESHOLD_SECONDS
           suffix_parts << "reasoning #{spinner_frame} "
@@ -398,7 +398,7 @@ module Clacky
       # Final frame (used by +finish+). Same as +compose_frame+ but we
       # always include elapsed time so the last line carries a duration.
       private def compose_final_frame(message, elapsed)
-        "#{message}… (#{elapsed}s)"
+        "#{message}… (#{Clacky::Utils::Duration.format(elapsed, decimals: 0)})"
       end
     end
   end
