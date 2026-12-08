@@ -259,8 +259,12 @@ module Clacky
       #   rejects it with "Unknown parameter: 'reasoning_effort'".
       def self.apply_reasoning_params(body, model, reasoning_effort, responses_api: false)
         effort_str = reasoning_effort.to_s
+        # Platform gateways (oc-/dsk-/abs-/or-) prefix the upstream id with the
+        # route that serves it. The prefix says nothing about the family, so
+        # strip it once here and let every branch below match the real id.
+        name = Providers.upstream_model_name(model)
 
-        if model.to_s.match?(/\Aglm-5[-.][34]/i)
+        if name.match?(/\Aglm-5[-.][34]/i)
           # GLM-5.3/5.4 always think: thinking.type "disabled" is rejected with an
           # error (Z.ai migration guide), so "off" maps to the lightest effort
           # "low". Effort accepts low/high/max only; server default is max.
@@ -276,7 +280,7 @@ module Clacky
               else                      "max"
               end
           end
-        elsif model.to_s.match?(/^glm-[45]/i)
+        elsif name.match?(/^glm-[45]/i)
           # GLM (Zhipu / Z.ai) supports a native top-level "thinking" field
           # ({type: "enabled"|"disabled"}) plus a restricted reasoning_effort
           # that only accepts "max" or "high". Other effort levels collapse
@@ -294,7 +298,7 @@ module Clacky
             body[:thinking] = { type: "enabled" }
             body[:reasoning_effort] = glm_effort
           end
-        elsif model.to_s.match?(/^kimi-k3/i)
+        elsif name.match?(/^kimi-k3/i)
           # Kimi K3 reasoning_effort only accepts low/high/max (default max).
           # Thinking is always enabled and cannot be turned off; "off" maps
           # to the lowest intensity "low". Unsupported effort levels (medium,
@@ -310,7 +314,7 @@ module Clacky
               else                      "max"
               end
           end
-        elsif model.to_s.match?(/^mimo-v2/i)
+        elsif name.match?(/^mimo-v2/i)
           # MiMo-V2.5 (Xiaomi) controls reasoning via a top-level
           # thinking:{type:...} field rather than reasoning_effort. Map the
           # internal reasoning_effort value to thinking on/off so MiMo does
@@ -320,7 +324,7 @@ module Clacky
           elsif !effort_str.empty?
             body[:thinking] = { type: "enabled" }
           end
-        elsif model.to_s.match?(/^minimax-m3[.]1-flash$/i)
+        elsif name.match?(/^minimax-m3[.]1-flash$/i)
           # M3.1-Flash always thinks and rejects thinking disabled / effort none,
           # so "off" maps to the lightest effort "low".
           if OFF_EFFORT_VALUES.include?(effort_str)
@@ -328,7 +332,7 @@ module Clacky
           elsif %w[low medium high xhigh max].include?(effort_str)
             body[:reasoning_effort] = effort_str
           end
-        elsif model.to_s.match?(/^minimax-m3$/i)
+        elsif name.match?(/^minimax-m3$/i)
           # MiniMax-M3 controls thinking via a top-level "thinking" field with
           # { type: "adaptive" | "disabled" } — the same envelope shape MiMo
           # uses, but with MiniMax-specific values. Adaptive thinking is the
@@ -345,13 +349,13 @@ module Clacky
           elsif !effort_str.empty?
             body[:thinking] = { type: "adaptive" }
           end
-        elsif model.to_s.match?(/gemini-4-/i)
-          # Gemini 4 always thinks — there is no off switch — and Google's
+        elsif name.match?(/gemini-(?:3|4)-/i)
+          # Gemini always thinks — there is no off switch — and Google's
           # OpenAI shim maps reasoning_effort onto thinkingLevel verbatim
-          # (minimal/low→low, medium, high, xhigh on Hydrogen only). Argon
-          # caps at high, so anything above is clamped there rather than sent
-          # upstream and rejected.
-          ceiling = model.to_s.match?(/gemini-4-hydrogen/i) ? "xhigh" : "high"
+          # (minimal/low→low, medium, high, xhigh on Hydrogen only). Gemini 4
+          # Argon and every Gemini 3 id cap at high, so anything above is
+          # clamped there rather than sent upstream and rejected.
+          ceiling = name.match?(/gemini-4-hydrogen/i) ? "xhigh" : "high"
           effort =
             if OFF_EFFORT_VALUES.include?(effort_str)
               "low"
@@ -362,14 +366,41 @@ module Clacky
               end
             end
           assign_effort(body, effort, responses_api) if %w[low medium high xhigh].include?(effort)
-        elsif model.to_s.match?(/deepseek/i)
-          # DeepSeek V4 reasoning_effort only accepts low/high/max.
-          # xhigh is not recognized — map it to max. Off-like values are not
-          # valid either, so they keep the provider default untouched.
-          unless OFF_EFFORT_VALUES.include?(effort_str)
+        elsif name.match?(/doubao-seed/i)
+          # Doubao (Volcengine Ark) documents its own mapping: off-like values
+          # have to travel as the literal "minimal", which the platform treats
+          # as thinking disabled. Anything above high collapses to high.
+          if OFF_EFFORT_VALUES.include?(effort_str)
+            assign_effort(body, "minimal", responses_api)
+          elsif !effort_str.empty?
             effort = case effort_str
-                     when "xhigh" then "max"
-                     else effort_str
+                     when "max", "xhigh" then "high"
+                     else                     effort_str
+                     end
+            assign_effort(body, effort, responses_api)
+          end
+        elsif name.match?(/\Aqwen/i)
+          # qwen has no usable off flag on most ids — only qwen4-max accepts the
+          # literal "off" — and an omitted parameter means "use the default",
+          # which is thinking on. Off has to be spelled "none" to take effect.
+          if OFF_EFFORT_VALUES.include?(effort_str)
+            assign_effort(body, "none", responses_api)
+          elsif !effort_str.empty?
+            assign_effort(body, effort_str, responses_api)
+          end
+        elsif name.match?(/deepseek/i)
+          # DeepSeek V4 takes reasoning_effort low/high/max and switches
+          # thinking through a native top-level block. Off-like values are not
+          # valid efforts, so they become thinking:{type:"disabled"} instead of
+          # being dropped — dropping them left thinking on at the provider
+          # default, which made "off" a silent no-op.
+          if OFF_EFFORT_VALUES.include?(effort_str)
+            body[:thinking] = { type: "disabled" }
+          else
+            effort = case effort_str
+                     when "minimal", "low"  then "low"
+                     when "medium", "xhigh" then "high"
+                     else                        effort_str
                      end
             assign_effort(body, effort, responses_api)
           end

@@ -116,7 +116,11 @@ module Clacky
         # nil/empty we leave the body untouched (provider default), and we
         # never emit output_config for "on" so the backend can pick its own
         # default — both behaviours match the official kimi CLI.
-        if model.to_s.match?(/\A(kimi-)?k3/i)
+        #
+        # Platform gateways prefix the upstream id (oc-/dsk-/abs-/or-); strip
+        # the route tag so family rules see the real model name.
+        name = Providers.upstream_model_name(model)
+        if name.match?(/\A(kimi-)?k3/i)
           effort_str = reasoning_effort.to_s
           k3_effort =
             case effort_str
@@ -126,7 +130,7 @@ module Clacky
             end
           body[:thinking] = { type: "enabled" }
           body[:output_config] = { effort: k3_effort } if k3_effort
-        elsif model.to_s.match?(/\Aminimax-m3[.]1-flash\z/i)
+        elsif name.match?(/\Aminimax-m3[.]1-flash\z/i)
           # Flash always thinks; use its lightest supported effort for "off".
           effort = if OFF_EFFORT_VALUES.include?(reasoning_effort.to_s)
                      "low"
@@ -134,7 +138,7 @@ module Clacky
                      normalized_effort(reasoning_effort)
                    end
           body[:output_config] = { effort: effort } if effort
-        elsif model.to_s.match?(/\Aminimax-m3\z/i)
+        elsif name.match?(/\Aminimax-m3\z/i)
           # M3 defaults to disabled on this transport and ignores effort.
           effort_str = reasoning_effort.to_s
           if OFF_EFFORT_VALUES.include?(effort_str)
