@@ -1454,13 +1454,40 @@ RSpec.describe Clacky::ModelPricing do
       expect(result[:source]).to eq(:price)
     end
 
-    it "bills qwen3.8-max at the same flat list rate as qwen3.7-max" do
+    it "bills qwen4-max at its flat list rate, not tiered" do
+      result = described_class.calculate_cost(
+        model: "qwen4-max",
+        usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }
+      )
+      # input 1M * $1.5 + output 1M * $4.5 = $6.00 (flat, no tier bump)
+      expect(result[:cost]).to be_within(0.0001).of(6.00)
+      expect(result[:source]).to eq(:price)
+    end
+
+    it "bills qwen3.8-max at its own flat list rate, not qwen3.7-max's" do
       result = described_class.calculate_cost(
         model: "qwen3.8-max",
         usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }
       )
-      # input 1M * $2.5 + output 1M * $7.5 = $10.00 (flat, no tier bump)
-      expect(result[:cost]).to be_within(0.0001).of(10.00)
+      # input 1M * $2.0 + output 1M * $6.0 = $8.00 (flat, no tier bump)
+      expect(result[:cost]).to be_within(0.0001).of(8.00)
+      expect(result[:source]).to eq(:price)
+    end
+
+    it "bills qwen3.8-flash explicit cache create/hit at list rates" do
+      usage = {
+        prompt_tokens: 1_000_000,
+        completion_tokens: 1_000_000,
+        cache_creation_input_tokens: 200_000,
+        cache_read_input_tokens: 300_000
+      }
+      result = described_class.calculate_cost(model: "qwen3.8-flash", usage: usage)
+      # Regular input: (1_000_000 - 300_000)/1M * $0.15 = $0.105
+      # Cache write:    200_000 / 1M * $0.2             = $0.040
+      # Cache read:     300_000 / 1M * $0.016           = $0.0048
+      # Output:       1_000_000 / 1M * $0.47            = $0.47
+      # Total: $0.6198
+      expect(result[:cost]).to be_within(0.0001).of(0.6198)
       expect(result[:source]).to eq(:price)
     end
 

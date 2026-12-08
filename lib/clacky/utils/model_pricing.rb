@@ -1257,13 +1257,34 @@ module Clacky
       #   - cache.read  = official explicit-cache-hit price.
       #   - When a model has NO published explicit-cache price (e.g. qwen3.6-27b,
       #     qwen-plus-latest), cache.write/read fall back to the input rate.
-      # qwen3.8-max: NOT tiered (single flat tier). Reuses qwen3.7-max's
-      #   international list rates (2.5 / 7.5 / 3.125 / 0.25) — the billing
-      #   page hasn't listed qwen3.8-max yet, so this is a safe upper bound.
+      #
+      # Retired from the picker but still served upstream, so their rows stay —
+      # a session pinned to one of these ids must keep estimating its cost:
+      #   qwen3.6-plus, qwen3.6-max, qwen3.6-27b, qwen-plus-latest.
+      # qwen4-max: NOT tiered (single 0<Token<=1M band; thinking and
+      #   non-thinking are priced alike). List price: input 1.5, output 4.5.
+      #   The model page leaves the cache column empty, so cache.write/read
+      #   follow Alibaba's documented defaults of 125% / 10% of input.
+      "qwen4-max" => {
+        input:  { default: 1.5, over_200k: 1.5 },
+        output: { default: 4.5, over_200k: 4.5 },
+        cache:  { write: 1.875, read: 0.15 }
+      },
+
+      # qwen3.8-max: NOT tiered (single flat tier). List price:
+      #   input 2, output 6, explicit write 2.5, explicit read 0.17.
       "qwen3.8-max" => {
-        input:  { default: 2.5, over_200k: 2.5 },
-        output: { default: 7.5, over_200k: 7.5 },
-        cache:  { write: 3.125, read: 0.25 }
+        input:  { default: 2.0, over_200k: 2.0 },
+        output: { default: 6.0, over_200k: 6.0 },
+        cache:  { write: 2.5, read: 0.17 }
+      },
+
+      # qwen3.8-flash: NOT tiered (single 0<Token<=1M band). List price:
+      #   input 0.15, output 0.47, explicit write 0.2, explicit read 0.016.
+      "qwen3.8-flash" => {
+        input:  { default: 0.15, over_200k: 0.15 },
+        output: { default: 0.47, over_200k: 0.47 },
+        cache:  { write: 0.2, read: 0.016 }
       },
 
       # qwen3.7-max: NOT tiered (single flat tier per Alibaba's definition).
@@ -1660,12 +1681,18 @@ module Clacky
           "minimax-m2.5"
 
         # Qwen (Alibaba DashScope) — strict anchored match per registered
-        # model id in providers.rb. qwen3.8-max is the latest flagship;
-        # qwen3.7-* / qwen3.6-* are previous generations; qwen-plus-latest
-        # is the rolling alias for the latest Qwen-Plus release; qwen3-vl-plus
-        # is the multimodal SKU (replaces the retired qwen-vl-plus/max).
+        # model id in providers.rb. qwen4-max is the latest flagship;
+        # qwen3.8-* / qwen3.7-* / qwen3.6-* are previous generations;
+        # qwen-plus-latest is the rolling alias for the latest Qwen-Plus
+        # release; qwen3-vl-plus is the multimodal SKU (replaces the retired
+        # qwen-vl-plus/max). Delisted ids keep their branch so a session still
+        # pinned to one of them maps onto its price row.
+        when /^qwen4-max$/i
+          "qwen4-max"
         when /^qwen3\.8-max$/i
           "qwen3.8-max"
+        when /^qwen3\.8-flash$/i
+          "qwen3.8-flash"
         when /^qwen3\.7-max$/i
           "qwen3.7-max"
         when /^qwen3\.7-plus$/i
