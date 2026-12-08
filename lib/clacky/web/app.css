@@ -369,6 +369,7 @@ input[type="checkbox"] { accent-color: var(--color-accent-primary); }
   border-radius: 6px;
   white-space: pre-wrap;
   max-width: 18rem;
+  overflow-wrap: anywhere;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
   opacity: 0;
   transition: opacity 0.12s ease;
@@ -6726,6 +6727,17 @@ body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* Same 0.875rem box as the vendor badge next to the model picker. */
+#sib-dir .sib-dir-ico {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+#sib-dir .sib-dir-ico svg {
+  width: 0.875rem;
+  height: 0.875rem;
+  display: block;
 }
 /* display:inline-flex above would beat the UA [hidden] rule. */
 #sib-dir[hidden] {
