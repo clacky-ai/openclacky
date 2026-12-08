@@ -750,6 +750,11 @@ module Clacky
     # Sidecar `type` values: capability configs that are not chat models.
     SIDECAR_KINDS = (MEDIA_KINDS + ["ocr"]).freeze
 
+    # Platform routing aliases tag an upstream model id with the gateway route
+    # that serves it. The tag says nothing about the model's family, so callers
+    # strip it before matching on the upstream id.
+    ALIAS_PREFIX = /\A(?:abs|dsk|oc|or)-/i.freeze
+
     # Per-model maximum output token limits.
     #
     # The Agent global default (@max_tokens = 16_384) is tuned for the lowest
@@ -770,6 +775,13 @@ module Clacky
     ].freeze
 
     class << self
+      # The upstream model id behind a platform alias.
+      # @param model [String, nil] The model name as the host sees it
+      # @return [String] The name with any routing alias removed
+      def upstream_model_name(model)
+        model.to_s.sub(ALIAS_PREFIX, "")
+      end
+
       # Check if a provider preset exists
       # @param provider_id [String] The provider identifier (e.g., "anthropic", "openrouter")
       # @return [Boolean] True if the preset exists

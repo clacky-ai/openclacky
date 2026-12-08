@@ -58,7 +58,7 @@ RSpec.describe Clacky::UI2::UIController, "#show_reasoning_effort_menu" do
   end
 
   it "labels off as the provider default on families that send nothing" do
-    choices = capture_menu_kwargs(nil, "deepseek-v4.1-flash")[:choices]
+    choices = capture_menu_kwargs(nil, "gpt-5.4-mini")[:choices]
     expect(choices[0][:name]).to include("Default - no effort sent")
   end
 

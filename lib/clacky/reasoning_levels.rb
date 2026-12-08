@@ -46,15 +46,25 @@ module Clacky
       [/\Aminimax-m3\z/i, %w[off medium], :disable],
       # MiMo-V2 is also binary ({type: enabled|disabled}).
       [/\Amimo-v2/i, %w[off medium], :disable],
-      # DeepSeek merges xhigh into max and rejects off-like values, so the
-      # parameter is simply left out.
-      [/deepseek/i, %w[off low medium high max], :omit],
-      # Gemini 4 always thinks, so there is no "off": Argon offers
-      # low/medium/high (default medium), Hydrogen adds xhigh (default high).
-      # Neither documents minimal, and Argon errors out on it. Matched without
-      # an anchor because platform aliases carry an "or-" prefix.
+      # DeepSeek V4 switches thinking through a native
+      # thinking:{type:"disabled"} block and takes low/high/max as efforts;
+      # medium and xhigh collapse into their neighbours.
+      [/deepseek/i, %w[off low high max], :disable],
+      # Gemini always thinks, so there is no "off": Argon and the Gemini 3 ids
+      # offer low/medium/high (default medium), Hydrogen adds xhigh (default
+      # high). None document minimal, and Argon errors out on it.
       [/gemini-4-argon/i,     %w[low medium high], :lightest],
-      [/gemini-4-hydrogen/i,  %w[low medium high xhigh], :lightest]
+      [/gemini-4-hydrogen/i,  %w[low medium high xhigh], :lightest],
+      [/gemini-3[.-]/i,       %w[low medium high], :lightest],
+      # Doubao (Volcengine Ark) accepts low/medium/high with off spelled
+      # "minimal"; anything above high folds back onto high.
+      [/doubao-seed/i, %w[off low medium high], :disable],
+      # qwen families differ in whether they expose "max" at all, and the
+      # qwen4 / qwen3.8 ladders fold several of our stops onto one provider
+      # value (high/xhigh/max all become xhigh). Offer only the distinct ones.
+      [/\Aqwen4-max\z/i,   %w[off low high xhigh],        :disable],
+      [/\Aqwen3[.]8-/i,     %w[off low medium xhigh],      :disable],
+      [/\Aqwen3[.][67]/i,   %w[off low medium high xhigh], :disable]
     ].freeze
 
     # Levels for a model, ascending. An empty array means the model has no
@@ -72,9 +82,10 @@ module Clacky
     end
 
     # The FAMILIES row for a model, or nil when it falls through to the generic
-    # family.
+    # family. Platform aliases carry a routing tag that says nothing about the
+    # family, so it is stripped before matching.
     def self.family_entry(model)
-      name = model.to_s
+      name = Providers.upstream_model_name(model)
       FAMILIES.find { |pattern, _levels, _mode| name.match?(pattern) }
     end
 

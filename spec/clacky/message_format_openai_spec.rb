@@ -525,8 +525,136 @@ RSpec.describe Clacky::MessageFormat::OpenAI do
       end
     end
 
+    context "for DeepSeek models" do
+      let(:model) { "deepseek-v4.1-flash" }
+
+      it "maps 'off' to thinking disabled instead of dropping the parameter" do
+        body = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "off"
+        )
+        expect(body[:thinking]).to eq({ type: "disabled" })
+        expect(body).not_to have_key(:reasoning_effort)
+      end
+
+      it "passes the documented efforts through unchanged" do
+        %w[low high max].each do |level|
+          body = described_class.build_request_body(
+            messages, model, tools, max_tokens, false, reasoning_effort: level
+          )
+          expect(body[:reasoning_effort]).to eq(level)
+          expect(body).not_to have_key(:thinking)
+        end
+      end
+
+      it "collapses 'medium' and 'xhigh' onto the documented neighbours" do
+        medium = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "medium"
+        )
+        xhigh = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "xhigh"
+        )
+        expect(medium[:reasoning_effort]).to eq("high")
+        expect(xhigh[:reasoning_effort]).to eq("high")
+      end
+    end
+
+    context "for Doubao models" do
+      let(:model) { "doubao-seed-2-1-pro" }
+
+      it "spells 'off' as the 'minimal' effort that disables thinking" do
+        body = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "off"
+        )
+        expect(body[:reasoning_effort]).to eq("minimal")
+        expect(body).not_to have_key(:thinking)
+      end
+
+      it "passes low/medium/high through and folds 'max' onto high" do
+        %w[low medium high].each do |level|
+          body = described_class.build_request_body(
+            messages, model, tools, max_tokens, false, reasoning_effort: level
+          )
+          expect(body[:reasoning_effort]).to eq(level)
+        end
+        folded = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "max"
+        )
+        expect(folded[:reasoning_effort]).to eq("high")
+      end
+    end
+
+    context "for qwen models" do
+      it "spells 'off' as 'none' (plain 'off' is rejected by most ids)" do
+        %w[qwen4-max qwen3.8-max qwen3.7-plus qwen3.6-flash].each do |m|
+          body = described_class.build_request_body(
+            messages, m, tools, max_tokens, false, reasoning_effort: "off"
+          )
+          expect(body[:reasoning_effort]).to eq("none")
+          expect(body).not_to have_key(:thinking)
+        end
+      end
+
+      it "passes the family's real stops through unchanged" do
+        %w[low medium high xhigh].each do |level|
+          body = described_class.build_request_body(
+            messages, "qwen3.8-max", tools, max_tokens, false, reasoning_effort: level
+          )
+          expect(body[:reasoning_effort]).to eq(level)
+        end
+      end
+
+      it "adds no reasoning params when reasoning_effort is nil" do
+        body = described_class.build_request_body(
+          messages, "qwen3.8-max", tools, max_tokens, false, reasoning_effort: nil
+        )
+        expect(body).not_to have_key(:reasoning_effort)
+        expect(body).not_to have_key(:thinking)
+      end
+    end
+
+    context "for Gemini 3 models" do
+      let(:model) { "gemini-3-8-flash" }
+
+      it "maps 'off' to the lightest effort instead of disabling thinking" do
+        body = described_class.build_request_body(
+          messages, model, tools, max_tokens, false, reasoning_effort: "off"
+        )
+        expect(body[:reasoning_effort]).to eq("low")
+        expect(body).not_to have_key(:thinking)
+      end
+
+      it "caps 'max' and 'xhigh' at high" do
+        %w[max xhigh].each do |level|
+          body = described_class.build_request_body(
+            messages, model, tools, max_tokens, false, reasoning_effort: level
+          )
+          expect(body[:reasoning_effort]).to eq("high")
+        end
+      end
+    end
+
+    context "for platform-aliased ids" do
+      it "matches the family of the upstream model, not the route tag" do
+        aliased = described_class.build_request_body(
+          messages, "oc-glm-5.3", tools, max_tokens, false, reasoning_effort: "off"
+        )
+        plain = described_class.build_request_body(
+          messages, "glm-5.3", tools, max_tokens, false, reasoning_effort: "off"
+        )
+        expect(aliased.slice(:thinking, :reasoning_effort)).to eq(plain.slice(:thinking, :reasoning_effort))
+        expect(aliased[:reasoning_effort]).to eq("low")
+      end
+
+      it "routes dsk-deepseek ids to the DeepSeek branch" do
+        body = described_class.build_request_body(
+          messages, "dsk-deepseek-v4.1-flash", tools, max_tokens, false, reasoning_effort: "off"
+        )
+        expect(body[:thinking]).to eq({ type: "disabled" })
+      end
+    end
+
     context "for generic OpenAI-compatible models" do
-      let(:model) { "deepseek-v4-pro" }
+      let(:model) { "gpt-5.4-mini" }
 
       it "uses max_tokens (not max_completion_tokens)" do
         body = described_class.build_request_body(
