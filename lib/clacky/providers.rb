@@ -534,33 +534,41 @@ module Clacky
         "name" => "Qwen (Alibaba)",
         "base_url" => "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "api" => "openai-completions",
-        "default_model" => "qwen3.8-max",
+        "default_model" => "qwen4-max",
         "models" => [
+          "qwen4-max",
           "qwen3.8-max",
+          "qwen3.8-flash",
+          "qwen3.7-plus",
           "qwen3.7-max",
-          "qwen3.6-plus",
-          "qwen3.6-max",
-          "qwen3.6-27b",
           "qwen3.6-flash",
-          "qwen-plus-latest",
         ],
+        # Alibaba serves the same chat lineup from two billing endpoints: the
+        # pay-as-you-go API (dashscope*.aliyuncs.com, split across regions) and
+        # the Token Plan subscription endpoint. All of them take identical
+        # model ids and share one capability profile, so a single preset with
+        # endpoint_variants recognises every one. Without this, users on the
+        # Token Plan endpoint fell through to "unknown provider" and the
+        # conservative vision=true default applied to every model — sending
+        # images to the text-only qwen3.7-max, which rejects image input.
         "endpoint_variants" => [
-          { "label" => "Mainland China",  "label_key" => "settings.models.baseurl.variant.mainland_cn",   "base_url" => "https://dashscope.aliyuncs.com/compatible-mode/v1",     "region" => "cn"   }.freeze,
-          { "label" => "Singapore",       "label_key" => "settings.models.baseurl.variant.international", "base_url" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "region" => "intl" }.freeze,
-          { "label" => "US (Virginia)",   "label_key" => "settings.models.baseurl.variant.us",            "base_url" => "https://dashscope-us.aliyuncs.com/compatible-mode/v1",   "region" => "us"   }.freeze
+          { "label" => "Mainland China",  "label_key" => "settings.models.baseurl.variant.mainland_cn",     "base_url" => "https://dashscope.aliyuncs.com/compatible-mode/v1",         "region" => "cn"   }.freeze,
+          { "label" => "Singapore",       "label_key" => "settings.models.baseurl.variant.international",   "base_url" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",    "region" => "intl" }.freeze,
+          { "label" => "US (Virginia)",   "label_key" => "settings.models.baseurl.variant.us",              "base_url" => "https://dashscope-us.aliyuncs.com/compatible-mode/v1",      "region" => "us"   }.freeze,
+          { "label" => "Token Plan",      "label_key" => "settings.models.baseurl.variant.qwen_token_plan", "base_url" => "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "region" => "cn"   }.freeze
         ].freeze,
         "capabilities" => { "vision" => true }.freeze,
         "model_capabilities" => {
           "qwen3.7-max" => { "vision" => false }.freeze
         }.freeze,
-        "default_ocr_model" => "qwen3.6-flash",
+        "default_ocr_model" => "qwen3.8-flash",
+        # Flash ids are the lite tier themselves, so they are not listed as
+        # keys — no injection happens when the primary is already lite-class.
         "lite_models" => {
-          "qwen3.8-max"      => "qwen3.6-flash",
-          "qwen3.7-max"      => "qwen3.6-flash",
-          "qwen3.6-plus"     => "qwen3.6-flash",
-          "qwen3.6-max"      => "qwen3.6-flash",
-          "qwen3.6-27b"      => "qwen3.6-flash",
-          "qwen-plus-latest" => "qwen3.6-flash"
+          "qwen4-max"    => "qwen3.8-flash",
+          "qwen3.8-max"  => "qwen3.8-flash",
+          "qwen3.7-plus" => "qwen3.8-flash",
+          "qwen3.7-max"  => "qwen3.8-flash"
         },
         "website_url" => "https://bailian.console.aliyun.com/?apiKey=1"
       }.freeze,

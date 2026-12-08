@@ -6,7 +6,7 @@ require "clacky/client"
 # Regression guard (C-5636): vision support must be resolved against the
 # request's actual model, not the model the Client was constructed with.
 #
-# A Client built on a vision-capable model (qwen3.6-plus) used to cache
+# A Client built on a vision-capable model (qwen3.8-max) used to cache
 # @vision_supported = true at construction time. When the request was then
 # sent with a non-vision model (qwen3.7-max) — via a runtime model switch or a
 # fallback override — image_url blocks were NOT stripped, and the upstream
@@ -17,7 +17,7 @@ RSpec.describe Clacky::Client, "vision strip follows request model" do
   let(:base_url) { "https://dashscope.aliyuncs.com/compatible-mode/v1" }
 
   let(:client) do
-    described_class.new(api_key, base_url: base_url, model: "qwen3.6-plus")
+    described_class.new(api_key, base_url: base_url, model: "qwen3.8-max")
   end
 
   let(:messages_with_image) do
@@ -57,8 +57,8 @@ RSpec.describe Clacky::Client, "vision strip follows request model" do
     expect(flat).to include("Image content removed")
   end
 
-  it "keeps image_url when the request model is vision-capable (qwen3.6-plus)" do
-    body = capture_request_body("qwen3.6-plus")
+  it "keeps image_url when the request model is vision-capable (qwen3.8-max)" do
+    body = capture_request_body("qwen3.8-max")
     content = body["messages"].last["content"]
     types = content.map { |b| b["type"] }
 
