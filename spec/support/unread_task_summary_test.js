@@ -18,6 +18,7 @@ function method(text, name) {
 }
 
 const sessions = source("sessions.js");
+const utils = source("utils.js");
 const dispatcher = source("ws-dispatcher.js");
 const infos = [];
 const ctx = vm.createContext({
@@ -26,6 +27,10 @@ const ctx = vm.createContext({
   I18n: { t: (key, vars) => `${key}:${JSON.stringify(vars || {})}` },
   Sessions: { appendMsg: (...a) => { throw new Error("history failed: " + a.join()); }, renderList() {}, appendInfo: (text, sub) => infos.push([text, sub]) },
 });
+// The real formatter: the done line must carry "2s", not a bare "2.0".
+const durationStart = utils.indexOf("const Duration = (() => {");
+assert.ok(durationStart >= 0, "missing Duration");
+vm.runInContext(utils.slice(durationStart, utils.indexOf("\n})();", durationStart) + "\n})();".length), ctx);
 for (const name of ["markDone", "markDoneSummary", "clearDone", "appendCompleteSummary"]) {
   ctx.Sessions[name] = vm.runInContext(`({${method(sessions, name)}}).${name}`, ctx);
 }
@@ -36,7 +41,10 @@ const ev = { iterations: 3, cost: 0.25, cost_source: "api", duration: 2,
 assert.match(dispatcher, /case "complete":[\s\S]*?Sessions\.appendCompleteSummary\(ev\);/);
 assert.match(dispatcher, /case "task_finished":[\s\S]*?Sessions\.markDoneSummary\(ev\.session_id, ev\.complete\)/);
 ctx.Sessions.appendCompleteSummary(ev);
-assert.match(infos[0][0], /^✓ chat\.done:\{"n":3,"cost":"\$0\.2500"\}chat\.done\.duration:\{"duration":"2\.0"\}$/);
+const donePayload = JSON.parse(infos[0][0].slice(infos[0][0].indexOf("chat.done.duration:") + 19)).duration;
+assert.match(infos[0][0], /^✓ chat\.done:\{"n":3,"cost":"\$0\.2500"\}chat\.done\.duration:/);
+assert.ok(donePayload.startsWith("time.duration.seconds:"), "the done line formats through the shared Duration helper");
+assert.ok(donePayload.includes('"value":"2"'), "2 seconds stays in seconds");
 assert.match(infos[0][1], /chat\.done\.cache:.*"rate":"50\.0".*"tokens":"1\.5k"/);
 infos.length = 0;
 
