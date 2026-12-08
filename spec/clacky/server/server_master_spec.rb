@@ -75,12 +75,40 @@ RSpec.describe Clacky::Server::Master do
     Dir.mktmpdir do |dir|
       allow(Clacky::Server::PidFiles).to receive(:directory).and_return(dir)
       File.write(File.join(dir, "clacky-master-7070.pid"), "12345")
+      allow(master).to receive(:port_accepting?).with(7070).and_return(false)
       allow(Process).to receive(:kill).with("TERM", 12_345)
       expect(Process).not_to receive(:kill).with("KILL", 12_345)
       allow(master).to receive(:process_dead?).with(12_345).and_return(false, false, true, true)
       allow(Time).to receive(:now).and_return(Time.at(0), Time.at(6), Time.at(11))
       allow(master).to receive(:sleep)
       master.kill_existing_master
+    end
+  end
+
+  it "stands down when the existing master is still serving its port" do
+    Dir.mktmpdir do |dir|
+      allow(Clacky::Server::PidFiles).to receive(:directory).and_return(dir)
+      File.write(File.join(dir, "clacky-master-7070.pid"), "12345")
+      allow(master).to receive(:port_accepting?).with(7070).and_return(true)
+      allow(master).to receive(:process_dead?).with(12_345).and_return(false)
+      expect(Process).not_to receive(:kill)
+
+      expect { master.kill_existing_master }
+        .to raise_error(SystemExit) { |e| expect(e.status).to eq(0) }
+    end
+  end
+
+  it "reclaims the port when the recorded master is gone but its pid file lingers" do
+    Dir.mktmpdir do |dir|
+      allow(Clacky::Server::PidFiles).to receive(:directory).and_return(dir)
+      path = File.join(dir, "clacky-master-7070.pid")
+      File.write(path, "12345")
+      allow(master).to receive(:port_accepting?).with(7070).and_return(true)
+      allow(master).to receive(:process_dead?).with(12_345).and_return(true)
+      expect(Process).not_to receive(:kill)
+
+      master.kill_existing_master
+      expect(File).not_to exist(path)
     end
   end
 

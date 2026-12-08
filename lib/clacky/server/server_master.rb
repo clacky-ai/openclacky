@@ -333,6 +333,25 @@ module Clacky
           return
         end
 
+        # The recorded master is gone — the pid file is stale. Delete it without
+        # signalling: that pid may already belong to an unrelated process.
+        if process_dead?(pid)
+          File.delete(path) rescue nil
+          return
+        end
+
+        # A live master still holding the listening socket means the service is
+        # up, so this start is a duplicate (installer retry, double launch,
+        # auto-start racing a manual click). Stand down instead of killing a
+        # healthy service — the pid file is written right after bind succeeds.
+        if port_accepting?(port)
+          Clacky::Logger.info(
+            "[Master] Existing master PID=#{pid} (port=#{port}) is running — " \
+            "this start is a duplicate, exiting instead of killing it."
+          )
+          exit(0)
+        end
+
         begin
           Process.kill("TERM", pid)
           Clacky::Logger.info("[Master] Sent TERM to existing master (PID=#{pid}, port=#{port}), waiting...")
@@ -357,6 +376,15 @@ module Clacky
           Clacky::Logger.warn("[Master] Could not stop existing master (PID=#{pid}) — permission denied.")
         ensure
           File.delete(path) if File.exist?(path) && File.read(path).strip == pid.to_s
+        end
+      end
+
+      private def port_accepting?(port, timeout: 1)
+        ["127.0.0.1", @host].uniq.any? do |host|
+          Socket.tcp(host, port, connect_timeout: timeout).close
+          true
+        rescue StandardError
+          false
         end
       end
 
