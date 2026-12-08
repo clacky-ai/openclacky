@@ -219,4 +219,31 @@ RSpec.describe "Meeting extension API" do
       end
     end
   end
+
+  # /end reads transcript.jsonl synchronously, so the panel has to hand the
+  # unfinished segment over before it calls teardown. Discard keeps dropping it.
+  describe "summarize teardown" do
+    let(:view) { File.read(File.join(MEETING_EXT_DIR, "panels/meeting/view.js")) }
+
+    def function_body(view, name)
+      body = view.lines.map(&:chomp)
+      start = body.index { |l| l.start_with?("  async function #{name}(") }
+      expect(start).not_to be_nil
+      finish = (start + 1...body.size).find { |i| body[i] == "  }" }
+      body[start..finish]
+    end
+
+    it "flushes the tail segment before tearing the recording down" do
+      body = function_body(view, "stopMeeting")
+      flush = body.index { |l| l.include?("await flushTail()") }
+      teardown = body.index { |l| l.include?("await teardownRecording()") }
+      expect(flush).not_to be_nil
+      expect(teardown).not_to be_nil
+      expect(flush).to be < teardown
+    end
+
+    it "leaves the discard path dropping the tail" do
+      expect(function_body(view, "cancelMeeting").join(" ")).not_to include("flushTail")
+    end
+  end
 end
