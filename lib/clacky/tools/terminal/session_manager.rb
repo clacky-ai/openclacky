@@ -30,6 +30,7 @@ module Clacky
           :command,         # String, original command launched
           :cwd,             # String, working directory at launch
           :started_at,      # Time
+          :last_touch,      # Time, refreshed on every read/write/refresh
           :log_file,        # String path, raw PTY output append-only
           :log_io,          # File, write handle owned by reader thread
           :reader,          # IO, PTY read end
@@ -49,6 +50,12 @@ module Clacky
           keyword_init: true
         )
 
+        # Idle sessions are reclaimed once they have been untouched for this
+        # long, but only when the process is near its fd limit — see
+        # Terminal#sweep_stale_sessions.
+        IDLE_SESSION_TTL  = 600
+        FD_PRESSURE_RATIO = 0.7
+
         @sessions = {}
         @next_id  = 0
         @mutex    = Mutex.new
@@ -66,6 +73,7 @@ module Clacky
                 command: command,
                 cwd: cwd,
                 started_at: Time.now,
+                last_touch: Time.now,
                 log_file: log_file,
                 log_io: log_io,
                 reader: reader,
@@ -159,7 +167,10 @@ module Clacky
           def refresh(id)
             @mutex.synchronize do
               session = @sessions[id]
-              refresh_locked(session) if session
+              if session
+                refresh_locked(session)
+                session.last_touch = Time.now
+              end
               session
             end
           end
@@ -168,15 +179,79 @@ module Clacky
           def mark_running(id)
             @mutex.synchronize do
               session = @sessions[id]
-              session.status = "running" if session && session.status == "starting"
+              if session && session.status == "starting"
+                session.status = "running"
+                session.last_touch = Time.now
+              end
             end
           end
 
           def advance_offset(id, new_offset)
             @mutex.synchronize do
               s = @sessions[id]
-              s.read_offset = new_offset if s
+              if s
+                s.read_offset = new_offset
+                s.last_touch = Time.now
+              end
             end
+          end
+
+          # Running sessions untouched for longer than ttl. Returned outside
+          # the lock so the caller can perform slow teardown.
+          def stale_sessions(ttl: IDLE_SESSION_TTL)
+            cutoff = Time.now - ttl
+            @mutex.synchronize do
+              @sessions.values.select do |s|
+                s.status == "running" && s.last_touch && s.last_touch < cutoff
+              end
+            end
+          end
+
+          # Take ownership of a stale session, or nil if someone else got there
+          # first or it has been used since the caller's snapshot. Teardown is
+          # slow (signals, sleeps, fd closes), so candidates must be re-checked
+          # under the lock and marked before releasing it — otherwise a session
+          # that a `continue` just touched gets killed mid-command, and two
+          # concurrent sweeps tear down the same shell twice.
+          def claim_stale(id, ttl: IDLE_SESSION_TTL)
+            cutoff = Time.now - ttl
+            @mutex.synchronize do
+              session = @sessions[id]
+              return nil unless session
+              return nil unless session.status == "running"
+              return nil if session.last_touch.nil? || session.last_touch >= cutoff
+
+              session.status = "killed"
+              session
+            end
+          end
+
+          # Fds held by this process, or nil when the platform exposes no
+          # per-process fd table.
+          def open_fd_count
+            dir = File.directory?("/proc/self/fd") ? "/proc/self/fd" : "/dev/fd"
+            Dir.children(dir).size
+          rescue StandardError
+            nil
+          end
+
+          # True when the process is close enough to its fd limit that idle
+          # sessions must be reclaimed. When the fd count or the limit cannot be
+          # read this returns true on every call, so reclamation runs before
+          # every new command rather than once. Candidates are still bounded by
+          # IDLE_SESSION_TTL, so only sessions idle past the TTL are ever
+          # touched — losing the guard must not silently disable reclamation
+          # and bring back the fd exhaustion it exists to prevent.
+          def fd_pressure?(ratio: FD_PRESSURE_RATIO)
+            used = open_fd_count
+            return true if used.nil?
+
+            soft_limit = Process.getrlimit(:NOFILE).first
+            return true unless soft_limit.is_a?(Integer) && soft_limit > 0
+
+            used >= (soft_limit * ratio).to_i
+          rescue StandardError
+            true
           end
 
           def log_dir

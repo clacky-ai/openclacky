@@ -150,9 +150,12 @@ RSpec.describe "Web asset syntax" do
 
     it "all .js files pass node --check" do
       # One `node --check` process per file; 49 serial spawns is ~1.7s, so
-      # fan them out.
-      results = js_files.map { |f| [f, Thread.new { SyntaxChecker.check_js(f) }] }
-                        .map { |f, t| [f, t.value] }
+      # fan them out — but cap the batch, because 60+ concurrent spawns at
+      # once exhausts the 256 fd default limit and fails with EMFILE.
+      results = js_files.each_slice(8).flat_map do |slice|
+        slice.map { |f| [f, Thread.new { SyntaxChecker.check_js(f) }] }
+             .map { |f, t| [f, t.value] }
+      end
 
       aggregate_failures "javascript syntax errors" do
         results.each do |file, result|

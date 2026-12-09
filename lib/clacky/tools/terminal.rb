@@ -335,6 +335,8 @@ module Clacky
           return { error: "cwd does not exist: #{cwd}" }
         end
 
+        sweep_stale_sessions
+
         # Security pre-flight: reject / rewrite dangerous commands before
         # they ever reach the shell. Raises SecurityError on block.
         safe_command = Clacky::Tools::Security.make_safe(
@@ -773,6 +775,28 @@ module Clacky
         session.log_io.close rescue nil
         session.resource_group&.cleanup
         SessionManager.forget(session.id)
+      end
+
+      # Reclaim idle shell sessions before spawning another one, but only when
+      # the process is actually near its fd limit. A forgotten `npm run dev` or
+      # `tail -f` otherwise pins three fds forever, and a long-running server
+      # eventually fails to open any file at all.
+      private def sweep_stale_sessions
+        return unless SessionManager.fd_pressure?
+
+        # Snapshot first, claim each candidate atomically: a session used by
+        # a concurrent `continue` since the snapshot is skipped instead of
+        # being killed mid-command.
+        SessionManager.stale_sessions.each do |candidate|
+          session = SessionManager.claim_stale(candidate.id)
+          next unless session
+
+          begin
+            cleanup_session(session)
+          rescue StandardError
+            # best-effort: one bad teardown must not abort the rest
+          end
+        end
       end
 
       private def chdir_args(cwd)
