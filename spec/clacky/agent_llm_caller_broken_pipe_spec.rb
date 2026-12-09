@@ -71,6 +71,7 @@ RSpec.describe "Broken pipe (Errno::EPIPE) recovery in LlmCaller" do
       allow(c).to receive(:supports_prompt_caching?).and_return(false)
       allow(c).to receive(:format_tool_results).and_return([])
       allow(c).to receive(:reset_connections!)
+      allow(c).to receive(:dns_resolution_failure?).and_return(false)
       allow(c).to receive(:account_url).and_return("https://example.com/keys")
     end
   end
@@ -176,6 +177,29 @@ RSpec.describe "Broken pipe (Errno::EPIPE) recovery in LlmCaller" do
   end
 
   # ── Progress slot is always cleaned up ───────────────────────────────────
+
+  describe "getaddrinfo failure" do
+    it "arms the DNS fallback for the retry instead of only resetting connections" do
+      call_count = 0
+      allow(client).to receive(:send_messages_with_tools) do
+        call_count += 1
+        if call_count == 1
+          raise Faraday::ConnectionFailed,
+                "Failed to open TCP connection to api.openai.com:443 " \
+                "(getaddrinfo: Temporary failure in name resolution)"
+        end
+        mock_api_response(content: "recovered")
+      end
+      allow(client).to receive(:dns_resolution_failure?).and_return(true)
+      allow(client).to receive(:prepare_dns_fallback!).and_return(true)
+
+      result = agent.run("hello")
+
+      expect(result[:status]).to eq(:success)
+      expect(client).to have_received(:prepare_dns_fallback!).once
+      expect(client).not_to have_received(:reset_connections!)
+    end
+  end
 
   describe "retrying progress slot lifecycle" do
     it "closes the retrying slot after successful recovery from EPIPE" do

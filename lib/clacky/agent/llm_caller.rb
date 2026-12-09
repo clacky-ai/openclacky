@@ -234,7 +234,13 @@ module Clacky
           # connection after idle time). The Faraday connection object caches the
           # socket, so retrying without resetting it would hit the same dead socket.
           epipe = e.is_a?(Errno::EPIPE) || (e.respond_to?(:wrapped_exception) && e.wrapped_exception.is_a?(Errno::EPIPE))
-          @client.reset_connections! if epipe
+          if epipe
+            @client.reset_connections!
+          elsif @client.dns_resolution_failure?(e)
+            # getaddrinfo failed: the system resolver's per-process state is
+            # stale. Resolve via Resolv::DNS and dial that IP on the retry.
+            @client.prepare_dns_fallback!
+          end
 
           # Probing failure: primary still down — renew cooling-off and retry with fallback.
           if @config.probing?

@@ -86,6 +86,7 @@ RSpec.describe "retrying-progress cleanup on successful retry" do
       allow(c).to receive(:anthropic_format?).and_return(true)
       allow(c).to receive(:supports_prompt_caching?).and_return(false)
       allow(c).to receive(:format_tool_results).and_return([])
+      allow(c).to receive(:dns_resolution_failure?).and_return(false)
     end
   end
 
