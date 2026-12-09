@@ -6749,8 +6749,11 @@ body {
 #sib-mode:disabled { opacity: 0.5; cursor: default; }
 #sib-mode-menu { position: fixed; width: 240px; box-sizing: border-box; white-space: normal; padding: 4px; z-index: 1000; }
 #sib-mode-menu[hidden] { display: none; }
-#sib-mode-menu button { display: block; width: 100%; text-align: left; padding: 9px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-primary); cursor: pointer; }
+#sib-mode-menu button { display: flex; gap: 8px; align-items: flex-start; width: 100%; text-align: left; padding: 9px; border: 0; border-radius: 6px; background: transparent; color: var(--color-text-primary); cursor: pointer; }
 #sib-mode-menu button:hover, #sib-mode-menu button[aria-checked="true"] { background: var(--color-bg-hover); }
+#sib-mode-menu .sib-mode-icon { flex: none; display: inline-flex; margin-top: 1px; color: var(--color-text-secondary); }
+#sib-mode-menu button[aria-checked="true"] .sib-mode-icon { color: var(--color-text-primary); }
+#sib-mode-menu .sib-mode-copy { min-width: 0; }
 #sib-mode-menu small { display: block; margin-top: 4px; color: var(--color-text-secondary); line-height: 1.5; }
 #sib-model { opacity: 1;    flex-shrink: 0; }   /* tier 1 — the model is primary */
 #sib-cost  { opacity: 0.45; flex-shrink: 0; }   /* tier 3 */
