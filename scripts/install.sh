@@ -204,20 +204,18 @@ _probe_url_with_retry() {
 # CN CDN resolution helpers
 # --------------------------------------------------------------------------
 
-# Probe primary CDN then fallback; echoes the reachable base URL or exits 1
+# Probe primary CDN then fallback; on success points CN_CDN_BASE_URL at the reachable one
 _resolve_cdn_base_url() {
     local result
-    result=$(_probe_url_with_retry "$CN_CDN_BASE_URL")
+    result=$(_probe_url "$CN_CDN_BASE_URL")
     _print_probe_result "CN CDN (oss.1024code.com)" "$result"
     ! _is_slow_or_unreachable "$result" && return 0
 
     print_warning "CN CDN unreachable — trying fallback..."
-    result=$(_probe_url_with_retry "$CN_CDN_FALLBACK_URL")
+    result=$(_probe_url "$CN_CDN_FALLBACK_URL")
     _print_probe_result "CN CDN fallback" "$result"
-    if _is_slow_or_unreachable "$result"; then
-        print_error "CN CDN and fallback both unreachable — cannot install."
-        exit 2
-    fi
+    _is_slow_or_unreachable "$result" && return 1
+
     CN_CDN_BASE_URL="$CN_CDN_FALLBACK_URL"
 }
 
@@ -238,38 +236,42 @@ detect_network_region() {
     print_step "Network pre-flight check..."
     echo ""
 
-    local probe_google="https://www.google.com"
-    local probe_github="https://raw.githubusercontent.com"
     local probe_baidu="https://www.baidu.com"
+    local baidu_result
+    baidu_result=$(_probe_url_with_retry "$probe_baidu")
+    _print_probe_result "baidu.com" "$baidu_result"
 
-    local google_result github_result baidu_result
-    google_result=$(_probe_url "$probe_google")
-    github_result=$(_probe_url "$probe_github")
-    baidu_result=$(_probe_url "$probe_baidu")
+    local cdn_ok=false
+    if ! _is_slow_or_unreachable "$baidu_result" && _resolve_cdn_base_url; then
+        cdn_ok=true
+    fi
 
-    _print_probe_result "google.com"            "$google_result"
-    _print_probe_result "raw.githubusercontent.com" "$github_result"
-    _print_probe_result "baidu.com"             "$baidu_result"
-
-    local google_ok=false github_ok=false baidu_ok=false
-    ! _is_slow_or_unreachable "$google_result" && google_ok=true
-    ! _is_slow_or_unreachable "$github_result" && github_ok=true
-    ! _is_slow_or_unreachable "$baidu_result"  && baidu_ok=true
-
-    if [ "$google_ok" = true ] && [ "$github_ok" = true ]; then
-        NETWORK_REGION="global"
-        print_success "Region: global"
-    elif [ "$baidu_ok" = true ]; then
+    if [ "$cdn_ok" = true ]; then
+        # Both gates passed: domestic network plus a reachable CDN (primary or fallback).
+        # Skipping the google/github round-trips avoids waiting out two 5s timeouts on every
+        # domestic install, which is the overwhelmingly common case.
         NETWORK_REGION="china"
         print_success "Region: china"
     else
-        print_error "Region: unknown (all unreachable) — cannot install."
-        exit 2
+        local probe_google="https://www.google.com"
+        local probe_github="https://raw.githubusercontent.com"
+        local google_result github_result
+        google_result=$(_probe_url "$probe_google")
+        github_result=$(_probe_url "$probe_github")
+        _print_probe_result "google.com" "$google_result"
+        _print_probe_result "raw.githubusercontent.com" "$github_result"
+
+        if ! _is_slow_or_unreachable "$google_result" && ! _is_slow_or_unreachable "$github_result"; then
+            NETWORK_REGION="global"
+            print_success "Region: global"
+        else
+            print_error "Region: unknown (all unreachable) — cannot install."
+            exit 2
+        fi
     fi
     echo ""
 
     if [ "$NETWORK_REGION" = "china" ]; then
-        _resolve_cdn_base_url
         _apply_cdn_base_url "$CN_CDN_BASE_URL"
 
         local mirror_result
