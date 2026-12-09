@@ -322,7 +322,7 @@ module Clacky
       return if awaiting_user_feedback || iterations <= 5
 
       parts = ["Completed #{iterations} iterations", "cost $#{cost.round(4)}"]
-      parts << "#{duration.round(1)}s" if duration
+      parts << Clacky::Utils::Duration.format(duration) if duration
       append_output(parts.join(" · "))
     end
 
