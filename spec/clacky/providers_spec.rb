@@ -104,19 +104,14 @@ RSpec.describe Clacky::Providers do
                                          model_name: "oc-grok-4.7")).to be true
       end
 
-      it "returns true for openclacky + oc-gpt-6.1-sol (accepts image input)" do
+      it "returns true for openclacky + oc-gpt-6.2-astra (accepts image input)" do
         expect(described_class.supports?("openclacky", :vision,
-                                         model_name: "oc-gpt-6.1-sol")).to be true
+                                         model_name: "oc-gpt-6.2-astra")).to be true
       end
 
-      it "returns true for openclacky + oc-gpt-6-astra (accepts image input)" do
+      it "returns true for openclacky + oc-gpt-6.2-sol (accepts image input)" do
         expect(described_class.supports?("openclacky", :vision,
-                                         model_name: "oc-gpt-6-astra")).to be true
-      end
-
-      it "returns true for openclacky + oc-gpt-6-sol (accepts image input)" do
-        expect(described_class.supports?("openclacky", :vision,
-                                         model_name: "oc-gpt-6-sol")).to be true
+                                         model_name: "oc-gpt-6.2-sol")).to be true
       end
 
       it "returns true for openclacky + oc-gpt-6-luna (accepts image input)" do
@@ -449,13 +444,13 @@ RSpec.describe Clacky::Providers do
     end
 
     context "GLM default model and lineup" do
-      it "resolves default model to glm-5.3" do
-        expect(described_class.default_model("glm")).to eq("glm-5.3")
+      it "resolves default model to glm-5.4" do
+        expect(described_class.default_model("glm")).to eq("glm-5.4")
       end
 
-      it "lists only the current GLM 5.2 and 5.3 lineup" do
+      it "lists only the current GLM 5.2, 5.3 and 5.4 lineup" do
         expect(described_class.models("glm")).to eq(
-          ["glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "glm-5.2"]
+          ["glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "glm-5.2"]
         )
         expect(described_class.default_ocr_model("glm")).to eq("glm-5.3-flash")
       end
@@ -512,6 +507,8 @@ RSpec.describe Clacky::Providers do
             .to be(true), "expected vision=true at #{url} for kimi-k2.7-code"
           expect(described_class.supports?(id, :vision, model_name: "glm-5.3-flash"))
             .to be(true), "expected vision=true at #{url} for glm-5.3-flash"
+          expect(described_class.supports?(id, :vision, model_name: "glm-5.4"))
+            .to be(true), "expected vision=true at #{url} for glm-5.4"
           %w[doubao-seed-2.1-lite deepseek-v4.1-flash deepseek-v4.1-flash-economy kimi-k3.1-pro].each do |m|
             expect(described_class.supports?(id, :vision, model_name: m))
               .to be(true), "expected vision=true at #{url} for #{m}"
@@ -805,6 +802,52 @@ RSpec.describe Clacky::Providers do
       # picker, so this guards the membership of the Gemini entry.
       expect(described_class.default_ocr_model("openrouter")).to eq("google/gemini-3.8-flash")
       expect(described_class.ocr_models("openrouter")).to include("google/gemini-3.8-flash")
+    end
+  end
+
+  describe ".video_models" do
+    it "offers the OpenRouter families alongside Omni and Veo" do
+      expect(described_class.video_models("openclacky")).to eq([
+        "or-gemini-omni-flash",
+        "or-seedance-2-5",
+        "or-seedance-2-5-flash",
+        "or-wan-3-0",
+        "or-veo-3-1",
+        "or-veo-3-1-fast",
+        "or-veo-3-1-lite"
+      ])
+    end
+
+    it "labels the OpenRouter aliases" do
+      aliases = described_class.video_model_aliases("openclacky")
+      expect(aliases["or-seedance-2-5"]).to eq("Seedance 2.5")
+      expect(aliases["or-seedance-2-5-flash"]).to eq("Seedance 2.5 Flash")
+      expect(aliases["or-wan-3-0"]).to eq("Wan 3.0")
+    end
+  end
+
+  describe ".image_models" do
+    it "offers one model per quality and price tier" do
+      expect(described_class.image_models("openclacky")).to eq([
+        "or-gemini-nano-banana-2-1",
+        "or-gemini-3-pro-image",
+        "or-gemini-3-1-flash-lite-image",
+        "or-gpt-image-2-6",
+        "or-gpt-image-2-6-flare",
+        "or-seedream-5-5",
+        "or-seedream-5-0-flash"
+      ])
+    end
+
+    it "drops retired models from both the list and the display names" do
+      retired = %w[
+        or-gemini-3-1-flash-image
+        or-gpt-image-2-5
+        or-gpt-image-2-5-flare
+        or-gpt-image-2
+      ]
+      expect(described_class.image_models("openclacky") & retired).to be_empty
+      expect(described_class.image_model_aliases("openclacky").keys & retired).to be_empty
     end
   end
 

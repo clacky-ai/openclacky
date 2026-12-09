@@ -79,6 +79,38 @@ RSpec.describe "Box diagrams in the web chat renderer" do
           "│  工具                       │",
           "└─────────────┬──────────────┘",
           "              │  统一的 UI Controller 抽象"
+        ].join("\n"),
+        [
+          "┌────────────────┐",
+          "│ 标签条            │  ← 新增标签",
+          "│ ChannelUI      │",
+          "└───────┬────────┘  统一的 UI Controller 抽象"
+        ].join("\n"),
+        [
+          "┌──────────────────┐",
+          "│  会话入口         │",
+          "└────────┬─────────┘",
+          "         │",
+          "    ┌────┴────┐",
+          "    ↓         ↓",
+          "  侧边聊天   终端"
+        ].join("\n"),
+        [
+          "┌─────────────┐",
+          "│  Channel UI  │  ← 新增",
+          "└──────┬──────┘",
+          "       ↓",
+          "┌─────────────┐",
+          "│ 统一的 Controller │",
+          "└─────────────┘"
+        ].join("\n"),
+        [
+          "┌────────────┬────────────┐",
+          "│ 模块         │ 状态         │",
+          "├────────────┼────────────┤",
+          "│ 侧边聊天       │ 已完成        │",
+          "│ terminal   │ done       │",
+          "└────────────┴────────────┘"
         ].join("\n")
       ]
 
@@ -96,6 +128,66 @@ RSpec.describe "Box diagrams in the web chat renderer" do
       expect(result["html"]).to include('<span class="bd-c">中</span>')
       expect(result["html"]).to include("&lt;b")
       expect(result["html"]).to include("&amp;")
+    end
+
+    it "keeps a labelled close row inside the block, so the frame closes on the right column" do
+      source = [
+        "┌────────────────┐",
+        "│ 标签条            │  ← 新增标签",
+        "│ ChannelUI      │",
+        "└───────┬────────┘  统一的 UI Controller 抽象"
+      ].join("\n")
+
+      expect(render_in_browser(node, harness, js_path, source)["aligned"]).to eq(<<~'DIAGRAM'.chomp)
+        ┌───────────────────┐
+        │ 标签条            │  ← 新增标签
+        │ ChannelUI         │
+        └───────┬───────────┘  统一的 UI Controller 抽象
+      DIAGRAM
+    end
+
+    it "leaves connectors and inset sub-frames at the model's width" do
+      source = [
+        "┌──────────────────┐",
+        "│  会话入口         │",
+        "└────────┬─────────┘",
+        "         │",
+        "    ┌────┴────┐",
+        "    ↓         ↓",
+        "  侧边聊天   终端"
+      ].join("\n")
+
+      expect(render_in_browser(node, harness, js_path, source)["aligned"]).to eq(<<~'DIAGRAM'.chomp)
+        ┌───────────────────┐
+        │  会话入口         │
+        └────────┬──────────┘
+                 │
+            ┌────┴────┐
+            ↓         ↓
+          侧边聊天   终端
+      DIAGRAM
+    end
+
+    it "sizes each frame in a block on its own" do
+      source = [
+        "┌─────────────┐",
+        "│  Channel UI  │  ← 新增",
+        "└──────┬──────┘",
+        "       ↓",
+        "┌─────────────┐",
+        "│ 统一的 Controller │",
+        "└─────────────┘"
+      ].join("\n")
+
+      expect(render_in_browser(node, harness, js_path, source)["aligned"]).to eq(<<~'DIAGRAM'.chomp)
+        ┌──────────────┐
+        │  Channel UI  │  ← 新增
+        └──────┬───────┘
+               ↓
+        ┌───────────────────┐
+        │ 统一的 Controller │
+        └───────────────────┘
+      DIAGRAM
     end
 
     it "only claims frames drawn with square corners" do

@@ -1026,7 +1026,7 @@ RSpec.describe Clacky::AgentConfig do
       it "does NOT materialize lite into @models at load time" do
         with_temp_config([
           {
-            "model"            => "abs-claude-sonnet-4-6",
+            "model"            => "abs-claude-sonnet-5",
             "api_key"          => "absk-test-key",
             "base_url"         => "https://api.openclacky.com",
             "anthropic_format" => false,
@@ -1045,7 +1045,7 @@ RSpec.describe Clacky::AgentConfig do
       it "derives a virtual lite config that pairs the Claude family with Haiku" do
         with_temp_config([
           {
-            "model"            => "abs-claude-sonnet-4-6",
+            "model"            => "abs-claude-sonnet-5",
             "api_key"          => "absk-test-key",
             "base_url"         => "https://api.openclacky.com",
             "anthropic_format" => false,
@@ -1082,7 +1082,7 @@ RSpec.describe Clacky::AgentConfig do
       it "prefers an explicit user-configured lite (type: lite) over provider derivation" do
         with_temp_config([
           {
-            "model"            => "abs-claude-sonnet-4-6",
+            "model"            => "abs-claude-sonnet-5",
             "api_key"          => "absk-test-key",
             "base_url"         => "https://api.openclacky.com",
             "anthropic_format" => false,
@@ -1112,7 +1112,7 @@ RSpec.describe Clacky::AgentConfig do
         # from Haiku to DSK-v4-flash automatically.
         with_temp_config([
           {
-            "model"            => "abs-claude-sonnet-4-6",
+            "model"            => "abs-claude-sonnet-5",
             "api_key"          => "clacky-test-key",
             "base_url"         => "https://api.openclacky.com",
             "anthropic_format" => false,
@@ -1162,7 +1162,7 @@ RSpec.describe Clacky::AgentConfig do
       it "does not leak any lite entry to disk when lite is purely virtual" do
         with_temp_config([
           {
-            "model"            => "abs-claude-sonnet-4-6",
+            "model"            => "abs-claude-sonnet-5",
             "api_key"          => "absk-test-key",
             "base_url"         => "https://api.openclacky.com",
             "anthropic_format" => false,
@@ -1220,7 +1220,7 @@ RSpec.describe Clacky::AgentConfig do
   describe "Clacky::Providers.lite_model" do
     context "openclacky (Claude-only lite_models table)" do
       it "returns Haiku for Claude-family primaries" do
-        expect(Clacky::Providers.lite_model("openclacky", "abs-claude-sonnet-4-6"))
+        expect(Clacky::Providers.lite_model("openclacky", "abs-claude-sonnet-5"))
           .to eq("abs-claude-haiku-5-5")
         expect(Clacky::Providers.lite_model("openclacky", "abs-claude-opus-5"))
           .to eq("abs-claude-haiku-5-5")

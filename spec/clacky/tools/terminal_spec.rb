@@ -754,6 +754,124 @@ RSpec.describe Clacky::Tools::Terminal do
       expect(Clacky::Tools::Terminal::SessionManager.get(sid)).to be_nil
       expect(session.reader).to be_closed
     end
+
+    describe "idle sweep" do
+      let(:manager) { Clacky::Tools::Terminal::SessionManager }
+
+      it "leaves an idle session alone while the process is far from its fd limit" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+        session.last_touch = Time.now - 3_600
+
+        allow(manager).to receive(:fd_pressure?).and_return(false)
+        tool.execute(command: "echo hi")
+
+        expect(manager.get(sid)).to be(session)
+        expect(session.reader).not_to be_closed
+      end
+
+      it "reclaims an idle session once the process approaches its fd limit" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+
+        session.last_touch = Time.now - 3_600
+        allow(manager).to receive(:fd_pressure?).and_return(true)
+        tool.execute(command: "echo hi")
+
+        expect(manager.get(sid)).to be_nil
+        expect(session.reader).to be_closed
+        expect(session.writer).to be_closed
+      end
+
+      it "keeps sessions that were touched recently even under fd pressure" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+
+        allow(manager).to receive(:fd_pressure?).and_return(true)
+        tool.execute(command: "echo hi")
+
+        expect(manager.get(sid)).to be(session)
+        expect(session.reader).not_to be_closed
+      end
+
+      it "reports fd pressure only at or above 70% of the soft limit" do
+        soft = 1_000
+        allow(Process).to receive(:getrlimit).with(:NOFILE).and_return([soft, soft])
+
+        allow(manager).to receive(:open_fd_count).and_return(699)
+        expect(manager.fd_pressure?).to be false
+
+        allow(manager).to receive(:open_fd_count).and_return(700)
+        expect(manager.fd_pressure?).to be true
+      end
+
+      it "treats an unreadable fd table as pressure instead of skipping the sweep" do
+        allow(manager).to receive(:open_fd_count).and_return(nil)
+        expect(manager.fd_pressure?).to be true
+      end
+
+      it "only reports running sessions untouched beyond the ttl" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+
+        session.last_touch = Time.now - 5
+        expect(manager.stale_sessions(ttl: 600)).to be_empty
+
+        session.last_touch = Time.now - 700
+        expect(manager.stale_sessions(ttl: 600).map(&:id)).to include(sid)
+      end
+
+      it "lets only one claim win so concurrent sweeps cannot tear down a shell twice" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+        session.last_touch = Time.now - 3_600
+
+        expect(manager.claim_stale(sid)).to be(session)
+        expect(session.status).to eq("killed")
+        expect(manager.claim_stale(sid)).to be_nil
+        expect(manager.get(sid)).to be(session)
+      end
+
+      it "refuses a session that a continue touched after the sweep snapshotted it" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+        session.last_touch = Time.now - 3_600
+
+        # `continue` refreshes the idle clock before writing to the PTY.
+        manager.refresh(sid)
+
+        expect(manager.claim_stale(sid)).to be_nil
+        expect(session.status).to eq("running")
+      end
+
+      it "spares a candidate that is used between the snapshot and its teardown" do
+        started = tool.execute(command: "sleep 60", background: true)
+        sid = started[:session_id]
+        session = manager.get(sid)
+        session.last_touch = Time.now - 3_600
+
+        allow(manager).to receive(:fd_pressure?).and_return(true)
+        # Simulate the race: a `continue` on the second candidate lands while
+        # the sweep is still tearing down the first one.
+        allow(manager).to receive(:stale_sessions).and_wrap_original do |original, **opts|
+          snapshot = original.call(**opts)
+          manager.refresh(sid)
+          snapshot
+        end
+
+        tool.execute(command: "echo hi")
+
+        expect(manager.get(sid)).to be(session)
+        expect(session.reader).not_to be_closed
+        expect(session.status).to eq("running")
+      end
+    end
   end
 
   # ---------------------------------------------------------------------------

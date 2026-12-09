@@ -14,7 +14,7 @@ module Clacky
     #
     #   2. Verify the port is actually reachable via TCP probe.
     #
-    #   3. Nothing found or port unreachable → returns nil (browser not running).
+    #   3. Fall back to common local debugging ports if file detection fails.
     #
     # Supported environments: WSL, Linux, macOS.
     module BrowserDetector
@@ -27,9 +27,14 @@ module Clacky
         os = EnvironmentDetector.os_type
         Clacky::Logger.debug("[BrowserDetector] Starting browser detection (OS: #{os})...")
         
-        detected = detect_via_active_port_file
+        access_errors = []
+        detected = detect_via_active_port_file(access_errors) || detect_via_default_ports
         
         unless detected
+          unless access_errors.empty?
+            raise Clacky::AgentError, "Browser data access denied: #{access_errors.join('; ')}. " \
+              "Default ports are also unreachable. Run /browser-setup to fix browser profile access."
+          end
           Clacky::Logger.warn("[BrowserDetector] ✗ No reachable browser found")
           return { status: :not_found }
         end
@@ -43,7 +48,7 @@ module Clacky
       # -----------------------------------------------------------------------
 
       # @return [Hash, nil]
-      def self.detect_via_active_port_file
+      def self.detect_via_active_port_file(access_errors = [])
         Clacky::Logger.debug("[BrowserDetector] Scanning UserData directories for DevToolsActivePort...")
         
         dirs = user_data_dirs
@@ -51,9 +56,7 @@ module Clacky
         
         dirs.each do |dir|
           port_file = File.join(dir, "DevToolsActivePort")
-          next unless File.exist?(port_file)
-
-          Clacky::Logger.debug("[BrowserDetector] Found DevToolsActivePort: #{port_file}")
+          # Read directly so permission errors are not hidden by File.exist?.
           
           ws = parse_active_port_file(port_file)
           unless ws
@@ -71,9 +74,24 @@ module Clacky
           else
             Clacky::Logger.debug("[BrowserDetector] ✗ Port not reachable, trying next directory...")
           end
+        rescue Errno::EACCES, Errno::EPERM => e
+          detail = "#{e.class}: #{e.message} (#{port_file})"
+          access_errors << detail
+          Clacky::Logger.warn("[BrowserDetector] #{detail}. Run /browser-setup to fix browser profile access; detection will continue.")
         end
-        
+
         Clacky::Logger.debug("[BrowserDetector] No reachable browser found")
+        nil
+      end
+
+      # Approval-mode Chrome/Edge accept this path without a browser UUID.
+      # These are fallback candidates; MCP still performs the actual connection.
+      def self.detect_via_default_ports
+        [9222, 9223, 9224].each do |port|
+          next unless tcp_open?("127.0.0.1", port)
+
+          return { mode: :ws_endpoint, value: "ws://127.0.0.1:#{port}/devtools/browser" }
+        end
         nil
       end
 
@@ -177,7 +195,12 @@ module Clacky
         return nil if port <= 0 || port > 65_535 || ws_path.empty?
 
         "ws://127.0.0.1:#{port}#{ws_path}"
-      rescue StandardError
+      rescue Errno::EACCES, Errno::EPERM
+        raise
+      rescue Errno::ENOENT, Errno::ENOTDIR
+        nil
+      rescue StandardError => e
+        Clacky::Logger.debug("[BrowserDetector] #{e.class}: #{e.message} (#{path})")
         nil
       end
 

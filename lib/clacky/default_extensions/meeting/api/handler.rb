@@ -47,6 +47,11 @@ class MeetingExt < Clacky::ApiExtension
   post "/start" do
     sid = json_body["session_id"]
     error!("session_id required", status: 422) unless sid && !sid.empty?
+    # Chunks are shipped to the provider, never kept, so a meeting started
+    # without a model records nothing at all.
+    unless stt_configured?
+      error!("No speech-to-text model is configured.", status: 422, error_type: "stt_not_configured")
+    end
 
     meeting_id = "mtg-#{Time.now.strftime('%Y%m%d-%H%M%S')}-#{SecureRandom.hex(4)}"
     dir = File.join(MEETINGS_ROOT, sid, meeting_id)
@@ -116,6 +121,14 @@ class MeetingExt < Clacky::ApiExtension
   end
 
   # ── Transcription ─────────────────────────────────────────────────────────
+
+  # GET /api/ext/meeting/stt-status
+  # Whether a meeting can be transcribed at all. Asked before the panel takes
+  # the microphone: stalling until the first segment fails wastes the audio the
+  # user already spoke.
+  get "/stt-status" do
+    json(configured: stt_configured?)
+  end
 
   # POST /api/ext/meeting/transcribe
   # body: { session_id, meeting_id, audio_base64, format: "wav" }
@@ -403,6 +416,12 @@ class MeetingExt < Clacky::ApiExtension
     end
   rescue JSON::ParserError
     []
+  end
+
+  private def stt_configured?
+    return false unless agent_config
+
+    !Clacky::Media::Generator.new(agent_config).stt_model_entry.nil?
   end
 
   private def call_stt(audio_base64, mime_type, vocabulary = nil)

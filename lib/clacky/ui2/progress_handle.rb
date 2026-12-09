@@ -85,6 +85,10 @@ module Clacky
 
       attr_reader :entry_id, :message, :style, :start_time
 
+      # +message+ never carries its own trailing ellipsis: the frame adds one
+      # (see +normalize_message+), and anything that reuses the label — the
+      # chore line in UiController, for one — relies on it being bare.
+
       # Threshold (seconds) below which a +quiet_on_fast_finish+ handle
       # collapses its final frame — i.e. the progress line is REMOVED
       # from the output buffer instead of being kept as a permanent
@@ -117,7 +121,7 @@ module Clacky
         end
 
         @owner                = owner
-        @message              = message.to_s
+        @message              = normalize_message(message)
         @style                = style
         @tick_interval        = tick_interval
         @quiet_on_fast_finish = quiet_on_fast_finish
@@ -165,7 +169,7 @@ module Clacky
       def update(message: nil, metadata: nil)
         @monitor.synchronize do
           return if @state != :running
-          @message  = message.to_s if message
+          @message  = normalize_message(message) if message
           if metadata
             @metadata = metadata
             @last_chunk_at = @clock.call
@@ -192,7 +196,7 @@ module Clacky
           end
           {
             first_close: first_close,
-            message: final_message || @message,
+            message: normalize_message(final_message || @message),
             elapsed: elapsed_seconds,
           }
         end
@@ -327,6 +331,15 @@ module Clacky
         (@clock.call - @last_chunk_at).to_i
       end
 
+      # Every i18n +progress.*+ phrase already ends in its own ellipsis
+      # ("正在执行命令..."), and +compose_frame+ appends another one, which
+      # rendered "正在执行命令...… (4s)". Strip it on the way in so the frame
+      # owns the line's closing punctuation. Mirrors the WebUI's
+      # +_composeProgressLine+ so both surfaces phrase the same line.
+      private def normalize_message(text)
+        text.to_s.sub(/(?:\.{2,}|…)\s*\z/, "")
+      end
+
       # Live-frame format:
       #   "<message>… (<elapsed>s · ↓N tokens · reasoning…)"
       # The "reasoning" tail only appears once tokens have started
@@ -343,7 +356,7 @@ module Clacky
         token_part = metadata && format_token_progress(metadata)
 
         suffix_parts = []
-        suffix_parts << "#{elapsed}s" if elapsed > 0
+        suffix_parts << Clacky::Utils::Duration.format(elapsed, decimals: 0) if elapsed > 0
         suffix_parts << token_part if token_part
         if token_part && idle >= IDLE_HINT_THRESHOLD_SECONDS
           suffix_parts << "reasoning #{spinner_frame} "
@@ -385,7 +398,7 @@ module Clacky
       # Final frame (used by +finish+). Same as +compose_frame+ but we
       # always include elapsed time so the last line carries a duration.
       private def compose_final_frame(message, elapsed)
-        "#{message}… (#{elapsed}s)"
+        "#{message}… (#{Clacky::Utils::Duration.format(elapsed, decimals: 0)})"
       end
     end
   end

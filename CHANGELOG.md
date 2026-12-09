@@ -4,6 +4,52 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.29] - 2026-12-07
+
+### Added
+- Serve the oc-gpt-6.2 series (Astra and Sol) plus GPT-6 Luna on the openclacky provider, all vision-capable, and retire the legacy Claude/GPT ids the gateway no longer resolves
+- Show the platform account balance beside the usage heading, with the top-up button next to it
+
+### Improved
+- Read a low balance from the platform's own availability flag instead of a hardcoded dollar threshold, so an account holding between $0.10 and $1.00 is no longer shown as blocked
+- Follow the interface language in IM channel status messages and drop the "Done · N steps" summary that repeated the reply; the setting is now called "Progress messages"
+
+### Fixed
+- Repaint a side-chat panel after a page reload instead of leaving it empty
+- Resolve a side-chat action through the session that owns the branch, so a stale id can no longer repaint, write into, interrupt or close another conversation
+- Stop the TUI progress line from doubling its own ellipsis
+- Check speech-to-text availability before a meeting takes the microphone
+- Keep the reasoning toggle off when switching models, and label it per model family
+- Parse a terminal replay at the pty width so a restored tab keeps its line breaks
+- Fall back to the default browser debugging ports when the profile endpoint files are unavailable
+
+## [1.5.28] - 2026-12-04
+
+### Added
+- Generate video with Alibaba's Wan 3.0, listed beside Seedance in the model picker
+- Choose GLM-5.4 on the glm and volcengine-ark providers
+- Generate images with Seedream 5.5 and video with Seedance 2.5, both with a cheaper Flash tier, while Nano Banana 2 and GPT Image 2.5 / 2 leave the picker
+- Restart a terminal tab from its right-click menu to get a clean shell without closing the tab
+- OCR a scanned PDF through DeepSeek when no page carries a text layer
+
+### Improved
+- Keep a terminal tab's shell and its scrollback alive across a page reload
+- Cut the web UI's first load from 4.4 MB to 1.3 MB, and let repeat visits revalidate instead of re-downloading
+- Load the code editor only when a file is opened instead of on every page load
+- Return ten knowledge hits per search by default
+- Match traditional Chinese questions against simplified knowledge entries
+
+### Fixed
+- Stop the terminal from sizing itself past the panel, which flickered the scrollbars and the terminal body
+- Keep a just-created session from being evicted before its task starts when many sessions run at once
+- Show the side-chat reset line where the old branch ended instead of asking for a resend
+- Let a quote-only side-chat send start a turn
+- Stop the quote pill from re-appearing after right-clicking inside a side panel
+- Keep the knowledge stats dropdowns in step with their filters, and dismiss their panels on close or Escape
+- Keep a document that holds a fenced code sample inside one block instead of splitting the message
+- Name Claude Sonnet 5's list price as the ratio baseline in price tooltips, so a promo row no longer contradicts itself
+- Pin the fresh-install command to the release tag and check its checksum (#759 - @SparkTheCreater)
+
 ## [1.5.27] - 2026-12-01
 
 ### Added

@@ -18,7 +18,10 @@ module Clacky
       BOX_CHARS = "│┌┐└┘├┤┬┴┼"
       BOX_CORNERS = "┌┐└┘"
       # Frame followed by a floating label, e.g. `│ + │  ← tab bar`.
-      BOX_ANNOTATED = /\A(.*│)(\s{2,}[^\s│┌┐└┘├┤┬┴┼][^│┌┐└┘├┤┬┴┼]*)\z/.freeze
+      # A frame followed by a floating label, e.g. `│ + │  ← tab bar`. A close
+      # row carries one too — `└────┬────┘  统一的 UI Controller 抽象` — and
+      # missing it used to drop that row out of the frame block entirely.
+      BOX_ANNOTATED = /\A(.*[│┐┘┤])(\s{2,}[^\s│┌┐└┘├┤┬┴┼][^│┌┐└┘├┤┬┴┼]*)\z/.freeze
 
       class << self
         # Render markdown content with theme-aware colors
@@ -226,15 +229,26 @@ module Clacky
         def box_block_line?(line)
           text = line.chomp
           return false if text.strip.empty?
+          return true if text.match?(BOX_ROW_END) || text.match?(/\A\s*│/)
 
-          text.match?(BOX_ROW_END) || text.match?(/\A\s*│/)
+          # A close row may carry a floating label, e.g. `└────┬────┘  ← tab bar`.
+          !box_split_label(text.rstrip)[1].nil?
         end
 
-        # Frames grow to the widest row instead of cutting content.
+        # Frames grow to the widest frame row instead of cutting content. Rows
+        # that only draw a connector or an inset sub-frame keep the width the
+        # model gave them: stretching `    ┌────┴────┐` to the outer frame's
+        # width moved the connector off the column it points at.
         def align_box_block(rows)
           aligned = align_box_cells(rows)
-          target = aligned.map { |row| box_width(row.chomp) }.compact.max
+          indent = box_indent(aligned.first.to_s)
+          target = aligned.select { |row| box_frame_row?(row, indent) }
+                          .map { |row| box_width(row.chomp) }.compact.max
+          return aligned unless target
+
           aligned.map do |row|
+            next row unless box_frame_row?(row, indent)
+
             ending = row.end_with?("\n") ? "\n" : ""
             body, label = box_split_label(row.chomp)
             # A connector carrying a label is not a frame row; padding it would
@@ -243,6 +257,19 @@ module Clacky
             resized = "#{resized}  #{label}" if label
             resized + ending
           end
+        end
+
+        def box_indent(text)
+          text[/\A\s*/].to_s.length
+        end
+
+        # Rows drawing the frame itself: same indent as the opening border,
+        # first glyph a corner or a side.
+        def box_frame_row?(row, indent)
+          text = row.chomp.rstrip
+          return false unless box_indent(text) == indent
+
+          "│┌├└".include?(text[indent])
         end
 
         def box_split_label(text)

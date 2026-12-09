@@ -241,6 +241,39 @@ RSpec.describe Clacky::Billing::PlatformBilling do
     end
   end
 
+  describe ".fetch_balance" do
+    it "returns the account balance and currency behind the key" do
+      stub_key("clacky-a", {
+        "is_available" => true,
+        "balance_infos" => [{ "currency" => "USD", "total_balance" => "12.34" }]
+      })
+
+      expect(described_class.fetch_balance("clacky-a"))
+        .to eq(balance: 12.34, currency: "USD", sufficient: true)
+    end
+
+    it "passes the platform's insufficient flag through instead of guessing" do
+      stub_key("clacky-a", {
+        "is_available" => false,
+        "balance_infos" => [{ "currency" => "USD", "total_balance" => "0.42" }]
+      })
+
+      expect(described_class.fetch_balance("clacky-a")[:sufficient]).to be(false)
+    end
+
+    it "returns nil when the platform rejects the key" do
+      stub_failed_key("clacky-revoked")
+
+      expect(described_class.fetch_balance("clacky-revoked")).to be_nil
+    end
+
+    it "returns nil when the payload carries no balance information" do
+      stub_key("clacky-a", { "is_available" => true })
+
+      expect(described_class.fetch_balance("clacky-a")).to be_nil
+    end
+  end
+
   describe "model id mapping" do
     it "maps dsk-deepseek-v4.1-flash to its upstream id and back" do
       expect(described_class.real_model("dsk-deepseek-v4.1-flash")).to eq("deepseek-flash")
@@ -259,12 +292,10 @@ RSpec.describe Clacky::Billing::PlatformBilling do
     end
 
     it "resolves the oc- TokHub aliases as identities" do
-      expect(described_class.real_model("oc-gpt-6.1-sol")).to eq("oc-gpt-6.1-sol")
-      expect(described_class.display_model("oc-gpt-6.1-sol")).to eq("oc-gpt-6.1-sol")
-      expect(described_class.real_model("oc-gpt-6-astra")).to eq("oc-gpt-6-astra")
-      expect(described_class.display_model("oc-gpt-6-astra")).to eq("oc-gpt-6-astra")
-      expect(described_class.real_model("oc-gpt-6-sol")).to eq("oc-gpt-6-sol")
-      expect(described_class.display_model("oc-gpt-6-sol")).to eq("oc-gpt-6-sol")
+      expect(described_class.real_model("oc-gpt-6.2-astra")).to eq("oc-gpt-6.2-astra")
+      expect(described_class.display_model("oc-gpt-6.2-astra")).to eq("oc-gpt-6.2-astra")
+      expect(described_class.real_model("oc-gpt-6.2-sol")).to eq("oc-gpt-6.2-sol")
+      expect(described_class.display_model("oc-gpt-6.2-sol")).to eq("oc-gpt-6.2-sol")
       expect(described_class.real_model("oc-gpt-6-luna")).to eq("oc-gpt-6-luna")
       expect(described_class.display_model("oc-gpt-6-luna")).to eq("oc-gpt-6-luna")
     end

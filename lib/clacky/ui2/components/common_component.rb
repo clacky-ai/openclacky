@@ -78,7 +78,7 @@ module Clacky
           # Display each stat on a separate line
           lines << "  Iterations: #{iterations}"
           lines << "  Cost: $#{cost.round(4)}"
-          lines << "  Duration: #{duration.round(1)}s" if duration
+          lines << "  Duration: #{Clacky::Utils::Duration.format(duration)}" if duration
 
           # Display cache information if available
           if cache_tokens && cache_tokens > 0

@@ -165,4 +165,85 @@ RSpec.describe "Meeting extension API" do
       expect(data["error"]).to eq("upstream 503")
     end
   end
+
+  # A meeting recorded without a model transcribes nothing: chunks go to the
+  # provider and are never kept, so every word is lost. The panel asks first,
+  # and /start refuses on its own.
+  describe "speech-to-text readiness" do
+    let(:config) { double("agent_config") }
+
+    def stt_status
+      call(:get, "/stt-status")
+    end
+
+    def start_meeting
+      call(:post, "/start", body: { session_id: sid })
+    end
+
+    before { allow_any_instance_of(MeetingExt).to receive(:agent_config).and_return(config) }
+
+    context "without a model" do
+      before { allow(config).to receive(:effective_media_entry).with("stt").and_return(nil) }
+
+      it "says the meeting cannot be transcribed" do
+        status, data = stt_status
+        expect(status).to eq(200)
+        expect(data["configured"]).to be(false)
+      end
+
+      it "refuses to create a meeting it could not transcribe" do
+        before_dirs = Dir.children(File.join(root, sid))
+
+        status, data = start_meeting
+        expect(status).to eq(422)
+        expect(data["error_type"]).to eq("stt_not_configured")
+        expect(Dir.children(File.join(root, sid))).to eq(before_dirs)
+      end
+    end
+
+    context "with a model" do
+      before do
+        allow(config).to receive(:effective_media_entry).with("stt")
+          .and_return({ "type" => "stt", "model" => "whisper-1" })
+      end
+
+      it "says the meeting can be transcribed" do
+        _status, data = stt_status
+        expect(data["configured"]).to be(true)
+      end
+
+      it "starts the meeting" do
+        status, data = start_meeting
+        expect(status).to eq(200)
+        expect(data["meeting_id"]).to be_a(String)
+      end
+    end
+  end
+
+  # /end reads transcript.jsonl synchronously, so the panel has to hand the
+  # unfinished segment over before it calls teardown. Discard keeps dropping it.
+  describe "summarize teardown" do
+    let(:view) { File.read(File.join(MEETING_EXT_DIR, "panels/meeting/view.js")) }
+
+    def function_body(view, name)
+      body = view.lines.map(&:chomp)
+      start = body.index { |l| l.start_with?("  async function #{name}(") }
+      expect(start).not_to be_nil
+      finish = (start + 1...body.size).find { |i| body[i] == "  }" }
+      body[start..finish]
+    end
+
+    it "flushes the tail segment before tearing the recording down" do
+      body = function_body(view, "stopMeeting")
+      flush = body.index { |l| l.include?("await flushTail()") }
+      teardown = body.index { |l| l.include?("await teardownRecording()") }
+      expect(flush).not_to be_nil
+      expect(teardown).not_to be_nil
+      expect(flush).to be < teardown
+    end
+
+    it "leaves the discard path dropping the tail" do
+      expect(function_body(view, "cancelMeeting").join(" ")).not_to include("flushTail")
+    end
+  end
 end

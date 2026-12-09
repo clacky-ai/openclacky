@@ -164,7 +164,7 @@ RSpec.describe Clacky::Agent, "#fork_subagent" do
           models: [
             {
               "id" => "opus-id",
-              "model" => "abs-claude-opus-4-7",
+              "model" => "abs-claude-opus-4-8",
               "base_url" => "https://api.openclacky.com",
               "api_key" => "clacky-test-key",
               "anthropic_format" => false,
@@ -189,7 +189,7 @@ RSpec.describe Clacky::Agent, "#fork_subagent" do
 
         # Parent's raw @models hash must be unchanged — no in-place mutation.
         expect(original_opus_hash["model"]).to eq(original_model_name)
-        expect(config.model_name).to eq("abs-claude-opus-4-7")
+        expect(config.model_name).to eq("abs-claude-opus-4-8")
       end
 
       it "keeps the parent and subagent models hash isolated at object level" do
@@ -200,7 +200,7 @@ RSpec.describe Clacky::Agent, "#fork_subagent" do
         # Different hash instances (overlay produces a merged copy).
         expect(sub_hash).not_to be(parent_hash)
         expect(sub_hash["model"]).to eq("abs-claude-haiku-5-5")
-        expect(parent_hash["model"]).to eq("abs-claude-opus-4-7")
+        expect(parent_hash["model"]).to eq("abs-claude-opus-4-8")
       end
 
       it "resolves lite even when base_url is a local-debug proxy (clacky-* api_key fallback)" do
@@ -225,7 +225,7 @@ RSpec.describe Clacky::Agent, "#fork_subagent" do
 
         subagent = agent.fork_subagent(model: "lite")
         expect(subagent.instance_variable_get(:@config).model_name)
-          .to eq("abs-claude-opus-4-7")
+          .to eq("abs-claude-opus-4-8")
       end
     end
   end

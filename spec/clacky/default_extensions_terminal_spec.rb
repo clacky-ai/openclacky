@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "base64"
+require "open3"
 require "webrick"
 require File.expand_path("../../lib/clacky/default_extensions/terminal/api/handler.rb", __dir__)
 
@@ -268,6 +269,26 @@ RSpec.describe "Terminal panel extension" do
       expect(wait_until { sink.output.include?("40 100") }).to be true
     end
 
+    # The replay is the shell's own bytes at the PTY's width. A client that
+    # parses them at its own width re-wraps lines the shell had committed to,
+    # and the line-erase sequence it wrote for those lines then clears the wrong
+    # row. Carrying the size with the replay is what lets the view avoid that.
+    it "reports the pty size with the replay so the view can parse it at that width" do
+      send_frame("ext.terminal.attach", "term_id" => session.id)
+      ready = sink.frames("ext.terminal.ready").first
+      expect(ready[:cols]).to be_a(Integer)
+      expect(ready[:rows]).to be_a(Integer)
+
+      send_frame("ext.terminal.resize", "term_id" => session.id, "cols" => 100, "rows" => 40)
+      send_frame("ext.terminal.input", "term_id" => session.id, "data" => "stty size\r")
+      expect(wait_until { sink.output.include?("40 100") }).to be true
+
+      session.attach(sink)
+      again = sink.frames("ext.terminal.ready").last
+      expect(again[:cols]).to eq(100)
+      expect(again[:rows]).to eq(40)
+    end
+
     it "stops pushing output once the client detaches" do
       send_frame("ext.terminal.attach", "term_id" => session.id)
       send_frame("ext.terminal.detach", "term_id" => session.id)
@@ -308,6 +329,14 @@ RSpec.describe "Terminal panel extension" do
       gone = sink.frames("ext.terminal.gone").first
       expect(gone).not_to be_nil
       expect(gone[:term_id]).to eq("nope")
+    end
+  end
+
+  describe "panel view" do
+    it "re-attaches to the same shell after a reload instead of orphaning it" do
+      script = File.expand_path("../support/terminal_reattach_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
     end
   end
 end

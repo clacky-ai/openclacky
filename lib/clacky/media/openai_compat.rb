@@ -55,7 +55,7 @@ module Clacky
       DEEPSEEK_TTS_DEFAULT_VOICE = "stella"
       DEEPSEEK_TTS_MAX_BILLING_CHARS = 2000
 
-      def generate_image(prompt:, aspect_ratio: DEFAULT_ASPECT, output_dir: nil, n: 1, image: nil, images: nil, **_kwargs)
+      def generate_image(prompt:, aspect_ratio: DEFAULT_ASPECT, output_dir: nil, n: 1, image: nil, images: nil, **kwargs)
         provider_id = Clacky::Providers.find_by_base_url(@base_url) || "custom"
         aspect      = ASPECT_TO_SIZE.key?(aspect_ratio) ? aspect_ratio : DEFAULT_ASPECT
         size        = ASPECT_TO_SIZE[aspect]
@@ -107,6 +107,11 @@ module Clacky
         # to the model alongside the prompt. Sent as `images` (array) so
         # multi-image edits work; the gateway also accepts a single `image`.
         payload[:images] = input_images unless input_images.empty?
+
+        # Seedream is billed per image and picks the output bucket from
+        # `resolution`; default to the cheapest 1K tier unless the caller asks
+        # for more. Other models infer size from `size` and reject the field.
+        payload[:resolution] = normalize_image_resolution(kwargs[:resolution]) if seedream_family?(@model)
 
         begin
           response = connection.post("images/generations") do |req|
@@ -840,6 +845,17 @@ module Clacky
 
       private def gemini_family?(model_name)
         model_name.to_s.match?(/gemini|imagen/i)
+      end
+
+      private def seedream_family?(model_name)
+        model_name.to_s.match?(/seedream/i)
+      end
+
+      # Seedream accepts "1K" / "1.5K" / "2K". Anything else (including nil)
+      # falls back to 1K, the cheapest bucket.
+      private def normalize_image_resolution(value)
+        resolution = value.to_s.strip.upcase
+        %w[1K 1.5K 2K].include?(resolution) ? resolution : "1K"
       end
 
       # Normalise the optional image/edit inputs into an array of data URLs

@@ -83,8 +83,6 @@ module Clacky
       "channel.progress.working"               => "处理中...",
       "channel.progress.task_interrupted"      => "任务已中断。",
       "channel.progress.waiting_response"      => "等待你的回复。",
-      "channel.progress.step"                  => "%<count>d 步",
-      "channel.progress.steps"                 => "%<count>d 步",
       "channel.progress.error"                 => "错误：%<message>s",
       "channel.progress.view_process"          => "查看过程",
       "channel.progress.generating"            => "[生成中...]",

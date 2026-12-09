@@ -177,10 +177,50 @@ RSpec.describe Clacky::Media::OpenAICompat do
       end
     end
 
+    context "Seedream resolution" do
+      let(:response_body) { JSON.generate({ "data" => [{ "url" => "https://x/y.png" }] }) }
+      let(:seedream) { described_class.new(entry.merge("model" => "or-seedream-5-5")) }
+
+      before { allow(seedream).to receive(:connection).and_return(fake_conn) }
+
+      def sent_image_payload(target, **opts)
+        captured = nil
+        req_double = double("req")
+        allow(req_double).to receive(:headers).and_return({})
+        allow(req_double).to receive(:body=) { |b| captured = b }
+        expect(fake_conn).to receive(:post).with("images/generations")
+          .and_yield(req_double).and_return(fake_response)
+        target.generate_image(prompt: "a cat", output_dir: Dir.pwd, **opts)
+        JSON.parse(captured)
+      end
+
+      it "defaults to the cheapest 1K bucket" do
+        expect(sent_image_payload(seedream)["resolution"]).to eq("1K")
+      end
+
+      it "forwards an explicit 2K request" do
+        expect(sent_image_payload(seedream, resolution: "2K")["resolution"]).to eq("2K")
+      end
+
+      it "falls back to 1K for an unsupported bucket" do
+        expect(sent_image_payload(seedream, resolution: "4K")["resolution"]).to eq("1K")
+      end
+
+      it "omits resolution for models that do not support it" do
+        expect(sent_image_payload(provider)).not_to have_key("resolution")
+      end
+
+      it "applies the same buckets to the Seedream flash tier" do
+        flash = described_class.new(entry.merge("model" => "or-seedream-5-0-flash"))
+        allow(flash).to receive(:connection).and_return(fake_conn)
+        expect(sent_image_payload(flash)["resolution"]).to eq("1K")
+      end
+    end
+
     context "image editing (input image)" do
       let(:gemini_entry) do
         {
-          "model"    => "or-gemini-3-1-flash-image",
+          "model"    => "or-gemini-nano-banana-2-1",
           "base_url" => "https://api.openclacky.com",
           "api_key"  => "clacky-test-key"
         }

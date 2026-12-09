@@ -144,7 +144,7 @@ module Clacky
       @task_cost_source = :estimated  # Track cost source for current task
       @previous_total_tokens = 0  # Track tokens from previous iteration for delta calculation
       @latest_latency = nil  # Most recent LLM call's latency metrics (see Client#send_messages_with_tools)
-      @reasoning_effort = REASONING_DEFAULT  # Sessionbar shows "Default" for a fresh session; adapters resolve it per model
+      @reasoning_effort = REASONING_DEFAULT  # Sessionbar shows "Default"/"Off" for a fresh session; adapters resolve it per model (see ReasoningLevels.off_mode)
       @ui = ui  # UIController for direct UI interaction
       @debug_logs = []  # Debug logs for troubleshooting
       @input_mutex = Mutex.new

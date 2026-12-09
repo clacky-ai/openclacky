@@ -312,6 +312,35 @@ RSpec.describe Clacky::Server::SessionRegistry do
       end
     end
 
+    it "keeps a freshly created session over older ones before its first update" do
+      Dir.mktmpdir("clacky_evict_spec") do |dir|
+        config   = Clacky::AgentConfig.new(max_idle_agents: 2)
+        manager  = Clacky::SessionManager.new(sessions_dir: dir)
+        registry = described_class.new(session_manager: manager, agent_config: config)
+
+        agent_double = double("agent", to_session_data: {
+          session_id: "x", messages: [], created_at: Time.now.iso8601
+        })
+
+        { "old_0" => 7_200, "old_1" => 3_600 }.each do |id, age|
+          registry.create(session_id: id)
+          registry.with_session(id) { |s| s[:agent] = agent_double }
+          registry.update(id, status: :idle, updated_at: Time.now - age)
+        end
+
+        # Mirrors build_session: a new session gets its agent attached but no
+        # explicit update, so its updated_at must already be set by create.
+        registry.create(session_id: "fresh")
+        registry.with_session("fresh") { |s| s[:agent] = agent_double }
+
+        registry.evict_excess_idle!
+
+        expect(registry.exist?("fresh")).to be true
+        expect(registry.exist?("old_0")).to be false
+        expect(registry.count_by_status(:idle)).to eq(2)
+      end
+    end
+
     it "does not count awaiting_feedback against the running concurrency limit" do
       config   = Clacky::AgentConfig.new(max_running_agents: 1)
       registry = described_class.new(agent_config: config)

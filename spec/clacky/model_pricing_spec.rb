@@ -1069,40 +1069,28 @@ RSpec.describe Clacky::ModelPricing do
         .to be_within(0.001).of(2.40)
     end
 
-    it "bills GPT-6.1 Sol on its own 272K tier at the gpt promo rate" do
-      # GPT-6.1 Sol lists at $2.00 in / $10.00 out below 272K and doubles to
-      # $4.00 / $20.00 above it — a breakpoint of its own, not the global 200K.
+    it "bills GPT-6.2 Sol on its own 272K tier at the gpt promo rate" do
+      # GPT-6.2 Sol lists at $2.00 in / $10.00 out below 272K; above it prompt
+      # and cache write double and output rises to $15.00.
       short = { prompt_tokens: 200_000, completion_tokens: 100_000 }
       long = { prompt_tokens: 300_000, completion_tokens: 100_000 }
 
-      expect(described_class.calculate_cost(model: "oc-gpt-6.1-sol", usage: short)[:cost])
+      expect(described_class.calculate_cost(model: "oc-gpt-6.2-sol", usage: short)[:cost])
         .to be_within(0.001).of(1.40 * 0.3)
-      expect(described_class.calculate_cost(model: "oc-gpt-6.1-sol", usage: long)[:cost])
-        .to be_within(0.001).of(3.20 * 0.3)
+      expect(described_class.calculate_cost(model: "oc-gpt-6.2-sol", usage: long)[:cost])
+        .to be_within(0.001).of(2.70 * 0.3)
     end
 
-    it "bills GPT-6 Astra on the same 272K breakpoint with its own card" do
-      # Astra lists at $10.00 in / $50.00 out below 272K and $20.00 / $75.00
+    it "bills GPT-6.2 Astra on the same 272K breakpoint with its own card" do
+      # Astra lists at $8.00 in / $40.00 out below 272K and $16.00 / $60.00
       # above it, while riding the oc-gpt- 0.3 series discount.
       short = { prompt_tokens: 200_000, completion_tokens: 100_000 }
       long = { prompt_tokens: 300_000, completion_tokens: 100_000 }
 
-      expect(described_class.calculate_cost(model: "oc-gpt-6-astra", usage: short)[:cost])
-        .to be_within(0.001).of(7.00 * 0.3)
-      expect(described_class.calculate_cost(model: "oc-gpt-6-astra", usage: long)[:cost])
-        .to be_within(0.001).of(13.50 * 0.3)
-    end
-
-    it "bills GPT-6 Sol on its own 272K card" do
-      # GPT-6 Sol shares 6.1 Sol's $2 / $10 base, but its long-context card
-      # differs: $4 in, $15 out (1.5x) and $0.40 cache reads (4x).
-      short = { prompt_tokens: 200_000, completion_tokens: 100_000 }
-      long = { prompt_tokens: 300_000, completion_tokens: 100_000 }
-
-      expect(described_class.calculate_cost(model: "oc-gpt-6-sol", usage: short)[:cost])
-        .to be_within(0.001).of(1.40 * 0.3)
-      expect(described_class.calculate_cost(model: "oc-gpt-6-sol", usage: long)[:cost])
-        .to be_within(0.001).of(2.70 * 0.3)
+      expect(described_class.calculate_cost(model: "oc-gpt-6.2-astra", usage: short)[:cost])
+        .to be_within(0.001).of(5.60 * 0.3)
+      expect(described_class.calculate_cost(model: "oc-gpt-6.2-astra", usage: long)[:cost])
+        .to be_within(0.001).of(10.80 * 0.3)
     end
 
     it "bills GPT-6 Luna at the cheap end of the same 272K tier" do
@@ -1136,9 +1124,8 @@ RSpec.describe Clacky::ModelPricing do
       expect(described_class.discount_rate("oc-glm-5.3")).to eq(0.95)
       expect(described_class.discount_rate("oc-kimi-k3")).to eq(0.9)
       expect(described_class.discount_rate("oc-grok-4.7")).to eq(0.3)
-      expect(described_class.discount_rate("oc-gpt-6.1-sol")).to eq(0.3)
-      expect(described_class.discount_rate("oc-gpt-6-astra")).to eq(0.3)
-      expect(described_class.discount_rate("oc-gpt-6-sol")).to eq(0.3)
+      expect(described_class.discount_rate("oc-gpt-6.2-sol")).to eq(0.3)
+      expect(described_class.discount_rate("oc-gpt-6.2-astra")).to eq(0.3)
       expect(described_class.discount_rate("oc-gpt-6-luna")).to eq(0.3)
       expect(described_class.discount_rate("or-gemini-4-argon")).to eq(0.8)
       expect(described_class.discount_rate("or-veo-3-1")).to eq(0.8)
@@ -1156,9 +1143,8 @@ RSpec.describe Clacky::ModelPricing do
       expect(described_class.discount_info("abs-claude-opus-5-5")).to eq(rate: 0.50, reason: "channel")
       expect(described_class.discount_info("oc-kimi-k3")).to eq(rate: 0.9, reason: "channel")
       expect(described_class.discount_info("oc-grok-4.7")).to eq(rate: 0.3, reason: "channel")
-      expect(described_class.discount_info("oc-gpt-6.1-sol")).to eq(rate: 0.3, reason: "channel")
-      expect(described_class.discount_info("oc-gpt-6-astra")).to eq(rate: 0.3, reason: "channel")
-      expect(described_class.discount_info("oc-gpt-6-sol")).to eq(rate: 0.3, reason: "channel")
+      expect(described_class.discount_info("oc-gpt-6.2-sol")).to eq(rate: 0.3, reason: "channel")
+      expect(described_class.discount_info("oc-gpt-6.2-astra")).to eq(rate: 0.3, reason: "channel")
       expect(described_class.discount_info("oc-gpt-6-luna")).to eq(rate: 0.3, reason: "channel")
       expect(described_class.discount_info("abs-gpt-6.1-sol")).to be_nil
       expect(described_class.discount_info("or-gemini-3-1-pro")).to eq(rate: 0.8, reason: "promo")
@@ -1203,6 +1189,15 @@ RSpec.describe Clacky::ModelPricing do
       # (1M/1M)*$0.15 + (1M/1M)*$0.50 = $0.65
       expect(result[:cost]).to be_within(0.0001).of(0.65)
       expect(result[:source]).to eq(:price)
+    end
+
+    it "bills glm-5.4 at the Z.ai flat rate and resolves z-ai/glm-5.4 to it" do
+      usage = { prompt_tokens: 100_000, completion_tokens: 50_000 }
+      result = described_class.calculate_cost(model: "glm-5.4", usage: usage)
+      # (100_000/1M)*$1.4 + (50_000/1M)*$4.4 = 0.14 + 0.22 = $0.36
+      expect(result[:cost]).to be_within(0.0001).of(0.36)
+      expect(result[:source]).to eq(:price)
+      expect(described_class.normalize_model_name("z-ai/glm-5.4")).to eq("glm-5.4")
     end
 
     it "bills glm-5.3 at the GLM-5.2 flat rate (same base model, no separate Z.ai row yet)" do
@@ -1466,13 +1461,40 @@ RSpec.describe Clacky::ModelPricing do
       expect(result[:source]).to eq(:price)
     end
 
-    it "bills qwen3.8-max at the same flat list rate as qwen3.7-max" do
+    it "bills qwen4-max at its flat list rate, not tiered" do
+      result = described_class.calculate_cost(
+        model: "qwen4-max",
+        usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }
+      )
+      # input 1M * $1.5 + output 1M * $4.5 = $6.00 (flat, no tier bump)
+      expect(result[:cost]).to be_within(0.0001).of(6.00)
+      expect(result[:source]).to eq(:price)
+    end
+
+    it "bills qwen3.8-max at its own flat list rate, not qwen3.7-max's" do
       result = described_class.calculate_cost(
         model: "qwen3.8-max",
         usage: { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 }
       )
-      # input 1M * $2.5 + output 1M * $7.5 = $10.00 (flat, no tier bump)
-      expect(result[:cost]).to be_within(0.0001).of(10.00)
+      # input 1M * $2.0 + output 1M * $6.0 = $8.00 (flat, no tier bump)
+      expect(result[:cost]).to be_within(0.0001).of(8.00)
+      expect(result[:source]).to eq(:price)
+    end
+
+    it "bills qwen3.8-flash explicit cache create/hit at list rates" do
+      usage = {
+        prompt_tokens: 1_000_000,
+        completion_tokens: 1_000_000,
+        cache_creation_input_tokens: 200_000,
+        cache_read_input_tokens: 300_000
+      }
+      result = described_class.calculate_cost(model: "qwen3.8-flash", usage: usage)
+      # Regular input: (1_000_000 - 300_000)/1M * $0.15 = $0.105
+      # Cache write:    200_000 / 1M * $0.2             = $0.040
+      # Cache read:     300_000 / 1M * $0.016           = $0.0048
+      # Output:       1_000_000 / 1M * $0.47            = $0.47
+      # Total: $0.6198
+      expect(result[:cost]).to be_within(0.0001).of(0.6198)
       expect(result[:source]).to eq(:price)
     end
 

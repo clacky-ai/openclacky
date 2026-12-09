@@ -3,11 +3,20 @@
 require "digest"
 require "faraday"
 require "json"
+require "resolv"
 
 module Clacky
   class Client
     MAX_RETRIES = 10
     RETRY_DELAY = 5 # seconds
+    # Substrings Faraday's connection errors carry when getaddrinfo(3) failed to
+    # resolve the host. EAI_NONAME / EAI_AGAIN / EAI_FAIL word themselves
+    # differently on macOS and glibc, and the outer message repeats the cause.
+    DNS_FAILURE_SIGNATURES = [
+      "getaddrinfo",
+      "nodename nor servname",
+      "failure in name resolution"
+    ].freeze
 
     attr_reader :provider_id
 
@@ -55,6 +64,10 @@ module Clacky
       # Optional override for Faraday read_timeout (e.g. benchmark calls).
       # nil means use the default (300s for streaming).
       @read_timeout = read_timeout
+
+      # One-shot IP injected after a failed resolution. Set by
+      # prepare_dns_fallback! and consumed by the next connection build.
+      @dns_fallback_ip = nil
     end
 
     # Console URL where the user can inspect credit / API key state. nil when
@@ -85,7 +98,7 @@ module Clacky
 
     # Test API connection by sending a minimal request.
     # Returns { success: true } or { success: false, error: "..." }.
-    def test_connection(model:)
+    def test_connection(model:, allow_dns_fallback: true)
       api_model = Providers.resolve_api_model(base_url: @base_url, api_key: @api_key, model: model)
       if bedrock?
         body = MessageFormat::Bedrock.build_request_body(
@@ -108,6 +121,9 @@ module Clacky
       end
       handle_test_response(response)
     rescue Faraday::Error => e
+      if allow_dns_fallback && dns_resolution_failure?(e) && prepare_dns_fallback!
+        return test_connection(model: model, allow_dns_fallback: false)
+      end
       { success: false, error: "Connection error: #{e.message}" }
     rescue => e
       Clacky::Logger.error("[test_connection] #{e.class}: #{e.message}", error: e)
@@ -251,7 +267,7 @@ module Clacky
     # Returns true for Claude models that support prompt caching (gen 3.5+ or gen 4+).
     #
     # Handles both direct model names (e.g. "claude-haiku-4-5") and
-    # Clacky AI Bedrock proxy names with "abs-" prefix (e.g. "abs-claude-haiku-4-5").
+    # Clacky AI Bedrock proxy names with "abs-" prefix (e.g. "abs-claude-haiku-5-5").
     #
     # Why only Claude models:
     #   - MiniMax uses automatic server-side caching (no cache_control needed from client)
@@ -712,6 +728,57 @@ module Clacky
       @anthropic_connection = nil
     end
 
+    # True when the error came from getaddrinfo(3) failing to resolve the host —
+    # the one failure mode a process-level DNS bypass can actually fix.
+    def dns_resolution_failure?(error)
+      cause = error.respond_to?(:wrapped_exception) ? error.wrapped_exception : nil
+      message = [error.message, cause && cause.message].compact.join(" ").downcase
+      DNS_FAILURE_SIGNATURES.any? { |signature| message.include?(signature) }
+    end
+
+    # Resolve the host with Resolv::DNS and arrange for the next connection build
+    # to dial that IP directly, bypassing the stale getaddrinfo(3) context that
+    # made the system resolver fail. Returns false when the host is numeric, a
+    # proxy is configured, or Resolv cannot resolve it either.
+    def prepare_dns_fallback!
+      return false if proxy_configured?
+
+      host = URI.parse(@base_url.to_s).host
+      return false if host.nil? || host.match?(/\A\d+\.\d+\.\d+\.\d+\z/) || host.start_with?("[")
+
+      ip = Resolv::DNS.open do |dns|
+        dns.timeouts = 1
+        dns.getaddress(host).to_s
+      end
+      @dns_fallback_ip = ip
+      reset_connections!
+      true
+    rescue StandardError => e
+      if defined?(Clacky::Logger)
+        Clacky::Logger.warn("[dns] #{host}: #{e.class}: #{e.message}, keeping system resolver")
+      end
+      reset_connections!
+      false
+    end
+
+    # A configured proxy must keep receiving the hostname in its CONNECT line:
+    # Net::HTTP prefers proxy_address over ipaddr, but builds the CONNECT target
+    # from conn_address, so injecting an IP there would break domain-based rules.
+    private def proxy_configured?
+      Faraday.respond_to?(:ignore_env_proxy) && !Faraday.ignore_env_proxy &&
+        %w[https_proxy HTTPS_PROXY http_proxy HTTP_PROXY all_proxy ALL_PROXY].any? { |k| ENV[k].to_s.strip != "" }
+    end
+
+    private def configure_adapter(conn)
+      ip = @dns_fallback_ip
+      @dns_fallback_ip = nil
+      return conn.adapter(Faraday.default_adapter) unless ip
+
+      conn.adapter :net_http do |http|
+        http.ipaddr = ip unless http.proxy?
+      end
+    end
+
     def bedrock_connection
       current_epoch = Clacky::ProxyConfig.epoch
       if @bedrock_connection.nil? ||
@@ -722,7 +789,7 @@ module Clacky
           conn.options.timeout      = @read_timeout || 300
           conn.options.open_timeout = 10
           conn.ssl.verify           = false
-          conn.adapter Faraday.default_adapter
+          configure_adapter(conn)
         end
         @bedrock_connection_epoch = current_epoch
       end
@@ -739,7 +806,7 @@ module Clacky
           conn.options.timeout      = @read_timeout || 300
           conn.options.open_timeout = 10
           conn.ssl.verify           = false
-          conn.adapter Faraday.default_adapter
+          configure_adapter(conn)
         end
         @openai_connection_epoch = current_epoch
       end
@@ -766,7 +833,7 @@ module Clacky
           conn.options.timeout      = @read_timeout || 300
           conn.options.open_timeout = 10
           conn.ssl.verify           = false
-          conn.adapter Faraday.default_adapter
+          configure_adapter(conn)
         end
         @anthropic_connection_epoch = current_epoch
       end

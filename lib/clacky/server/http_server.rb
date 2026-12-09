@@ -680,7 +680,7 @@ module Clacky
         elsif path == "/api/media/image"
           # Image generation routes through OpenRouter (chat completions
           # with modalities:["image"]); end-to-end latency is commonly
-          # 20-60s and can exceed 2 minutes for or-gpt-image-2 under load.
+          # 20-60s and can exceed 2 minutes for or-gpt-image-2-6 under load.
           300
         elsif path == "/api/media/video/status"
           # Single upstream task lookup; returns in well under a second.
@@ -838,6 +838,7 @@ module Clacky
         when ["POST",   "/api/version/upgrade"]   then api_upgrade_version(req, res)
         when ["POST",   "/api/restart"]           then api_restart(req, res)
         when ["GET",    "/api/billing/summary"]   then api_billing_summary(req, res)
+        when ["GET",    "/api/billing/balance"]   then api_billing_balance(res)
         when ["GET",    "/api/billing/daily"]     then api_billing_daily(req, res)
         when ["GET",    "/api/billing/records"]   then api_billing_records(req, res)
         when ["GET",    "/api/billing/sessions"]  then api_billing_sessions(req, res)
@@ -2006,7 +2007,8 @@ module Clacky
           aspect_ratio: aspect_ratio,
           output_dir: output_dir,
           image: body["image"],
-          images: body["images"]
+          images: body["images"],
+          resolution: body["resolution"]
         )
         if result["success"]
           log_media_usage(result, prompt: prompt, session_id: session_id)
@@ -3763,6 +3765,25 @@ module Clacky
         summary = merged_billing_summary(store, period: period, model: model)
 
         json_response(res, 200, summary)
+      end
+
+      # GET /api/billing/balance
+      # Returns the OpenClacky account credit balance behind the first
+      # configured openclacky key. Users on their own provider keys have no
+      # platform account, so `available` stays false and the UI hides the card.
+      def api_billing_balance(res)
+        require_relative "../billing/platform_billing"
+
+        key = platform_api_keys.first
+        balance = key && Clacky::Billing::PlatformBilling.fetch_balance(key)
+        return json_response(res, 200, { available: false }) unless balance
+
+        json_response(res, 200, {
+          available: true,
+          balance: balance[:balance],
+          currency: balance[:currency],
+          sufficient: balance[:sufficient]
+        })
       end
 
       # GET /api/billing/daily
@@ -7079,7 +7100,8 @@ module Clacky
             sub_models:        provider_id ? Clacky::Providers.models(provider_id) : [],
             # Stops this model can actually distinguish. The picker hides its
             # reasoning control when the list is empty.
-            reasoning_levels:   Clacky::ReasoningLevels.for_model(m["model"])
+            reasoning_levels:   Clacky::ReasoningLevels.for_model(m["model"]),
+            reasoning_off:      Clacky::ReasoningLevels.off_mode(m["model"])
           }
         end
         # Sidecar capability configs (media/ocr) and auto-injected entries are

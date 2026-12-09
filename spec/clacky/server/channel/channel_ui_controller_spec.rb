@@ -16,6 +16,16 @@ RSpec.describe Clacky::Channel::ChannelUIController do
     described_class.new(event, -> { adapter }, -> { @status_enabled }, -> { @process_enabled })
   end
 
+  around do |example|
+    previous = Thread.current[:lang]
+    Thread.current[:lang] = "en"
+    begin
+      example.run
+    ensure
+      Thread.current[:lang] = previous
+    end
+  end
+
   before do
     @status_enabled  = true
     @process_enabled = true
@@ -35,10 +45,9 @@ RSpec.describe Clacky::Channel::ChannelUIController do
   end
 
   describe "#show_complete" do
-    it "sends the Done summary when status messages are enabled" do
+    it "sends no summary — the reply itself is the completion signal" do
       complete
-      expect(sent.size).to eq(1)
-      expect(sent.first).to match(/\ADone · 1 step · \$0\.0008 · 2\.3s\z/)
+      expect(sent).to be_empty
     end
 
     it "sends nothing when status messages are disabled" do
@@ -87,7 +96,7 @@ RSpec.describe Clacky::Channel::ChannelUIController do
 
         expect(progress_adapter).not_to have_received(:send_progress)
         expect(progress_adapter).not_to have_received(:update_progress)
-        expect(sent).to eq(["Thinking...", "Checking the config", "$ ls -la", "All done", "Done · 2 steps · 1.2s"])
+        expect(sent).to eq(["Thinking...", "Checking the config", "$ ls -la", "All done"])
       end
 
       it "sends the Thinking status without the reply thread, like adapters without cards" do
@@ -313,14 +322,15 @@ RSpec.describe Clacky::Channel::ChannelUIController do
       expect(sent).to be_empty
     end
 
-    it "finalizes the progress card with a localized completion summary" do
+    it "settles a still-running progress card without replacing its content" do
       progress_controller.start_task
 
       progress_controller.show_complete(iterations: 2, cost: 0.0008, duration: 1.24, cost_source: :pricing)
 
       expect(progress_updates).to eq([
-        ["chat_1", "card_1", { "zh" => "已完成 · 2 步 · $0.0008 · 1.2s", "en" => "Done · 2 steps · $0.0008 · 1.2s" }, :success]
+        ["chat_1", "card_1", { "zh" => "已完成", "en" => "Done" }, :success]
       ])
+      expect(progress_details.last[:content]).to be_nil
       expect(sent).to be_empty
     end
 
@@ -353,6 +363,13 @@ RSpec.describe Clacky::Channel::ChannelUIController do
       expect(controller.start_task).to be false
       expect(sent).to eq(["Thinking..."])
       expect(adapter).to have_received(:send_text).with("chat_1", "Thinking...", reply_to: nil)
+    end
+
+    it "translates the standalone Thinking status to the thread locale" do
+      Thread.current[:lang] = "zh"
+
+      expect(controller.start_task).to be false
+      expect(sent).to eq(["思考中..."])
     end
 
     it "does not infer progress support from ordinary message editing" do

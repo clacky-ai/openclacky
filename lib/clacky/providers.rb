@@ -38,33 +38,27 @@ module Clacky
           "auto",
           "dsk-deepseek-v4.1-flash",
           "dsk-deepseek-v4-pro",
-          "or-gemini-4-hydrogen",
-          "or-gemini-4-argon",
-          "or-gemini-3-1-pro",
-          "or-gemini-3-8-flash",
-          "abs-gpt-6.2-astra",
-          "abs-gpt-6.2-sol",
-          "abs-gpt-6.1-sol",
-          "abs-gpt-6-astra",
-          "abs-gpt-6-sol",
-          "abs-gpt-6-luna",
-          "abs-gpt-5.6-sol",
-          "abs-gpt-5.6-terra",
-          "abs-gpt-5.6-luna",
           "abs-claude-fable-5-2",
           "abs-claude-fable-5-1",
           "abs-claude-fable-5",
           "abs-claude-opus-5-5",
           "abs-claude-opus-5",
           "abs-claude-opus-4-8",
-          "abs-claude-opus-4-7",
           "abs-claude-sonnet-5-5",
           "abs-claude-sonnet-5",
-          "abs-claude-sonnet-4-6",
           "abs-claude-haiku-5-5",
-          "abs-claude-haiku-4-5",
+          "oc-gpt-6.2-astra",
+          "oc-gpt-6.2-sol",
+          "oc-gpt-6-luna",
           "oc-glm-5.3",
-          "oc-kimi-k3"
+          "oc-kimi-k3",
+          "abs-gpt-6.2-astra",
+          "abs-gpt-6.2-sol",
+          "abs-gpt-6-luna",
+          "or-gemini-4-hydrogen",
+          "or-gemini-4-argon",
+          "or-gemini-3-1-pro",
+          "or-gemini-3-8-flash"
         ],
         # Image generation models served by the openclacky platform
         # gateway. The gateway exposes a standard OpenAI-compatible
@@ -72,42 +66,56 @@ module Clacky
         # provider class handles them. `or-` prefix is a routing alias
         # only — the platform may dispatch to OpenRouter or Vertex AI
         # (Gemini Nano Banana family) depending on the model.
+        #
+        # Retired from the picker once cheaper or faster replacements
+        # shipped: Nano Banana 2 (same as 2.1 at twice the price), GPT
+        # Image 2.5 sunburst/flare (2.6 is the same price, ~50% faster)
+        # and GPT Image 2 (previous gen). The gateway still routes all
+        # of them so old configs and old bills keep working.
         "image_models" => [
           "or-gemini-nano-banana-2-1",
           "or-gemini-3-pro-image",
-          "or-gemini-3-1-flash-image",
           "or-gemini-3-1-flash-lite-image",
-          "or-gpt-image-2-5",
-          "or-gpt-image-2-5-flare",
-          "or-gpt-image-2"
+          "or-gpt-image-2-6",
+          "or-gpt-image-2-6-flare",
+          "or-seedream-5-5",
+          "or-seedream-5-0-flash"
         ],
         "image_model_aliases" => {
           "or-gemini-nano-banana-2-1" => "Nano Banana 2.1",
           "or-gemini-3-pro-image"     => "Nano Banana Pro",
-          "or-gemini-3-1-flash-image" => "Nano Banana 2",
           "or-gemini-3-1-flash-lite-image" => "Nano Banana 2 Lite",
-          "or-gpt-image-2-5"          => "GPT Image 2.5",
-          "or-gpt-image-2-5-flare"    => "GPT Image 2.5 Flare",
-          "or-gpt-image-2"            => "GPT Image 2"
+          "or-gpt-image-2-6"          => "GPT Image 2.6",
+          "or-gpt-image-2-6-flare"    => "GPT Image 2.6 Flare",
+          "or-seedream-5-5"           => "Seedream 5.5",
+          "or-seedream-5-0-flash"     => "Seedream 5.0 Flash"
         },
         "default_image_model" => "or-gemini-nano-banana-2-1",
         # Video generation models served by the openclacky gateway. Gemini
         # Omni Flash rides Vertex's Interactions API (token-billed, 3–15s);
-        # the Veo 3.1 family uses async predictLongRunning (per-second, 4–8s).
-        # The gateway hides the polling and returns the MP4 inline for both.
+        # the Veo 3.1 family uses async predictLongRunning (per-second, 4–8s);
+        # Seedance and Wan ride OpenRouter's async Video API (per-second,
+        # resolution-tiered, up to 30s). The gateway hides the polling and
+        # returns the MP4 inline for all of them.
         # Veo 3 / Veo 3 Fast are still routable server-side for old configs
         # but no longer offered: same price as 3.1 with older quality.
         "video_models" => [
           "or-gemini-omni-flash",
+          "or-seedance-2-5",
+          "or-seedance-2-5-flash",
+          "or-wan-3-0",
           "or-veo-3-1",
           "or-veo-3-1-fast",
           "or-veo-3-1-lite"
         ],
         "video_model_aliases" => {
-          "or-gemini-omni-flash" => "Gemini Omni Flash",
-          "or-veo-3-1"           => "Veo 3.1",
-          "or-veo-3-1-fast"      => "Veo 3.1 Fast",
-          "or-veo-3-1-lite"      => "Veo 3.1 Lite"
+          "or-gemini-omni-flash"  => "Gemini Omni Flash",
+          "or-seedance-2-5"       => "Seedance 2.5",
+          "or-seedance-2-5-flash" => "Seedance 2.5 Flash",
+          "or-wan-3-0"            => "Wan 3.0",
+          "or-veo-3-1"            => "Veo 3.1",
+          "or-veo-3-1-fast"       => "Veo 3.1 Fast",
+          "or-veo-3-1-lite"       => "Veo 3.1 Lite"
         },
         "default_video_model" => "or-gemini-omni-flash",
         # Text-to-speech models served by the openclacky gateway. or-tts-
@@ -172,8 +180,7 @@ module Clacky
         # oc-glm-5.3 is likewise text-only: its upstream rejects any content
         # block other than `type: "text"`, so images must never be sent
         # inline. oc-kimi-k3 and oc-grok-4.7 are natively multimodal and keep
-        # vision=true; oc-gpt-6.1-sol, oc-gpt-6-astra, oc-gpt-6-sol and
-        # oc-gpt-6-luna do too.
+        # vision=true; oc-gpt-6.2-astra, oc-gpt-6.2-sol and oc-gpt-6-luna do too.
         "model_capabilities" => {
           "dsk-deepseek-v4.1-flash" => { "vision" => true }.freeze,
           # Legacy alias still sent by sessions created before the rename.
@@ -202,16 +209,12 @@ module Clacky
           "abs-claude-opus-5-5"   => "abs-claude-haiku-5-5",
           "abs-claude-opus-5"     => "abs-claude-haiku-5-5",
           "abs-claude-opus-4-8"   => "abs-claude-haiku-5-5",
-          "abs-claude-opus-4-7"   => "abs-claude-haiku-5-5",
           "abs-claude-sonnet-5-5" => "abs-claude-haiku-5-5",
           "abs-claude-sonnet-5"   => "abs-claude-haiku-5-5",
-          "abs-claude-sonnet-4-6" => "abs-claude-haiku-5-5",
           "abs-gpt-6.2-astra"     => "abs-gpt-6-luna",
           "abs-gpt-6.2-sol"       => "abs-gpt-6-luna",
-          "abs-gpt-6-astra"       => "abs-gpt-6-luna",
-          "abs-gpt-6-sol"         => "abs-gpt-6-luna",
-          "abs-gpt-5.6-sol"       => "abs-gpt-5.6-luna",
-          "abs-gpt-5.6-terra"     => "abs-gpt-5.6-luna",
+          "oc-gpt-6.2-astra"      => "oc-gpt-6-luna",
+          "oc-gpt-6.2-sol"        => "oc-gpt-6-luna",
           "dsk-deepseek-v4-pro"   => "dsk-deepseek-v4.1-flash",
           "or-gemini-3-1-pro"     => "or-gemini-3-8-flash"
         },
@@ -223,8 +226,7 @@ module Clacky
           "abs-claude-fable-5"    => "abs-claude-opus-5",
           "abs-claude-opus-5-5"   => "abs-claude-opus-5",
           "abs-claude-opus-5"     => "abs-claude-opus-4-8",
-          "abs-claude-sonnet-5-5" => "abs-claude-sonnet-5",
-          "abs-claude-sonnet-5"   => "abs-claude-sonnet-4-6"
+          "abs-claude-sonnet-5-5" => "abs-claude-sonnet-5"
         },
         # Selectable endpoints exposed in the Base URL dropdown. The gateway
         # currently has a single global endpoint, but the array shape is kept
@@ -278,8 +280,8 @@ module Clacky
         "name" => "GLM (Z.ai / Zhipu)",
         "base_url" => "https://open.bigmodel.cn/api/paas/v4",
         "api" => "openai-completions",
-        "default_model" => "glm-5.3",
-        "models" => ["glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "glm-5.2"],
+        "default_model" => "glm-5.4",
+        "models" => ["glm-5.4", "glm-5.3", "glm-5.3-flashx", "glm-5.3-flash", "glm-5.2"],
         # Zhipu / Z.ai expose four functionally-equivalent endpoints:
         # two regional sites (mainland open.bigmodel.cn + international api.z.ai)
         # each with a general-billing and a Coding-Plan subpath. They share the
@@ -295,10 +297,11 @@ module Clacky
           { "label" => "International · Pay-as-you-go", "label_key" => "settings.models.baseurl.variant.international_payg",  "base_url" => "https://api.z.ai/api/paas/v4",                "region" => "intl" }.freeze,
           { "label" => "International · Coding Plan",   "label_key" => "settings.models.baseurl.variant.international_coding","base_url" => "https://api.z.ai/api/coding/paas/v4",         "region" => "intl" }.freeze
         ].freeze,
-        # GLM models are text-only except the vision-capable SKUs: glm-5v-turbo
-        # (legacy), glm-5.3-flash, and glm-5.3-flashx.
+        # GLM models are text-only except the vision-capable SKUs: glm-5.4,
+        # glm-5v-turbo (legacy), glm-5.3-flash, and glm-5.3-flashx.
         "capabilities" => { "vision" => false }.freeze,
         "model_capabilities" => {
+          "glm-5.4" => { "vision" => true }.freeze,
           "glm-5v-turbo" => { "vision" => true }.freeze,
           "glm-5.3-flash" => { "vision" => true }.freeze,
           "glm-5.3-flashx" => { "vision" => true }.freeze
@@ -532,33 +535,41 @@ module Clacky
         "name" => "Qwen (Alibaba)",
         "base_url" => "https://dashscope.aliyuncs.com/compatible-mode/v1",
         "api" => "openai-completions",
-        "default_model" => "qwen3.8-max",
+        "default_model" => "qwen4-max",
         "models" => [
+          "qwen4-max",
           "qwen3.8-max",
+          "qwen3.8-flash",
+          "qwen3.7-plus",
           "qwen3.7-max",
-          "qwen3.6-plus",
-          "qwen3.6-max",
-          "qwen3.6-27b",
           "qwen3.6-flash",
-          "qwen-plus-latest",
         ],
+        # Alibaba serves the same chat lineup from two billing endpoints: the
+        # pay-as-you-go API (dashscope*.aliyuncs.com, split across regions) and
+        # the Token Plan subscription endpoint. All of them take identical
+        # model ids and share one capability profile, so a single preset with
+        # endpoint_variants recognises every one. Without this, users on the
+        # Token Plan endpoint fell through to "unknown provider" and the
+        # conservative vision=true default applied to every model — sending
+        # images to the text-only qwen3.7-max, which rejects image input.
         "endpoint_variants" => [
-          { "label" => "Mainland China",  "label_key" => "settings.models.baseurl.variant.mainland_cn",   "base_url" => "https://dashscope.aliyuncs.com/compatible-mode/v1",     "region" => "cn"   }.freeze,
-          { "label" => "Singapore",       "label_key" => "settings.models.baseurl.variant.international", "base_url" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "region" => "intl" }.freeze,
-          { "label" => "US (Virginia)",   "label_key" => "settings.models.baseurl.variant.us",            "base_url" => "https://dashscope-us.aliyuncs.com/compatible-mode/v1",   "region" => "us"   }.freeze
+          { "label" => "Mainland China",  "label_key" => "settings.models.baseurl.variant.mainland_cn",     "base_url" => "https://dashscope.aliyuncs.com/compatible-mode/v1",         "region" => "cn"   }.freeze,
+          { "label" => "Singapore",       "label_key" => "settings.models.baseurl.variant.international",   "base_url" => "https://dashscope-intl.aliyuncs.com/compatible-mode/v1",    "region" => "intl" }.freeze,
+          { "label" => "US (Virginia)",   "label_key" => "settings.models.baseurl.variant.us",              "base_url" => "https://dashscope-us.aliyuncs.com/compatible-mode/v1",      "region" => "us"   }.freeze,
+          { "label" => "Token Plan",      "label_key" => "settings.models.baseurl.variant.qwen_token_plan", "base_url" => "https://token-plan.cn-beijing.maas.aliyuncs.com/compatible-mode/v1", "region" => "cn"   }.freeze
         ].freeze,
         "capabilities" => { "vision" => true }.freeze,
         "model_capabilities" => {
           "qwen3.7-max" => { "vision" => false }.freeze
         }.freeze,
-        "default_ocr_model" => "qwen3.6-flash",
+        "default_ocr_model" => "qwen3.8-flash",
+        # Flash ids are the lite tier themselves, so they are not listed as
+        # keys — no injection happens when the primary is already lite-class.
         "lite_models" => {
-          "qwen3.8-max"      => "qwen3.6-flash",
-          "qwen3.7-max"      => "qwen3.6-flash",
-          "qwen3.6-plus"     => "qwen3.6-flash",
-          "qwen3.6-max"      => "qwen3.6-flash",
-          "qwen3.6-27b"      => "qwen3.6-flash",
-          "qwen-plus-latest" => "qwen3.6-flash"
+          "qwen4-max"    => "qwen3.8-flash",
+          "qwen3.8-max"  => "qwen3.8-flash",
+          "qwen3.7-plus" => "qwen3.8-flash",
+          "qwen3.7-max"  => "qwen3.8-flash"
         },
         "website_url" => "https://bailian.console.aliyun.com/?apiKey=1"
       }.freeze,
@@ -626,6 +637,7 @@ module Clacky
           # offer GLM-5.3. It is available on the Coding/Agent Plan endpoints;
           # the pay-as-you-go endpoint does not carry it yet (no versioned id),
           # so no payg alias is registered for it.
+          "glm-5.4",
           "glm-5.3",
           "glm-5.3-flash",
           "deepseek-v4.1-flash",
@@ -747,6 +759,11 @@ module Clacky
     # Sidecar `type` values: capability configs that are not chat models.
     SIDECAR_KINDS = (MEDIA_KINDS + ["ocr"]).freeze
 
+    # Platform routing aliases tag an upstream model id with the gateway route
+    # that serves it. The tag says nothing about the model's family, so callers
+    # strip it before matching on the upstream id.
+    ALIAS_PREFIX = /\A(?:abs|dsk|oc|or)-/i.freeze
+
     # Per-model maximum output token limits.
     #
     # The Agent global default (@max_tokens = 16_384) is tuned for the lowest
@@ -767,6 +784,13 @@ module Clacky
     ].freeze
 
     class << self
+      # The upstream model id behind a platform alias.
+      # @param model [String, nil] The model name as the host sees it
+      # @return [String] The name with any routing alias removed
+      def upstream_model_name(model)
+        model.to_s.sub(ALIAS_PREFIX, "")
+      end
+
       # Check if a provider preset exists
       # @param provider_id [String] The provider identifier (e.g., "anthropic", "openrouter")
       # @return [Boolean] True if the preset exists

@@ -50,15 +50,14 @@ module Clacky
         "abs-claude-sonnet-4-5" => "global.anthropic.claude-sonnet-4-5",
         "abs-claude-haiku-5-5"  => "global.anthropic.claude-haiku-5-5",
         "abs-claude-haiku-4-5"  => "global.anthropic.claude-haiku-4-5",
-        # GLM / Kimi / Grok / GPT via TokHub (oc-). The gateway books these under the
+        # GPT / GLM / Kimi / Grok via TokHub (oc-). The gateway books these under the
         # alias itself, so the mapping is an identity — it exists so the billing UI
         # can resolve the alias instead of dropping the record as unknown.
+        "oc-gpt-6.2-astra"      => "oc-gpt-6.2-astra",
+        "oc-gpt-6.2-sol"        => "oc-gpt-6.2-sol",
+        "oc-gpt-6-luna"         => "oc-gpt-6-luna",
         "oc-glm-5.3"            => "oc-glm-5.3",
         "oc-kimi-k3"            => "oc-kimi-k3",
-        "oc-gpt-6.1-sol"        => "oc-gpt-6.1-sol",
-        "oc-gpt-6-astra"        => "oc-gpt-6-astra",
-        "oc-gpt-6-sol"          => "oc-gpt-6-sol",
-        "oc-gpt-6-luna"         => "oc-gpt-6-luna",
         "oc-grok-4.7"           => "oc-grok-4.7",
         # gemini chat (or-)
         "or-gemini-4-argon"   => "gemini-4-argon",
@@ -75,6 +74,10 @@ module Clacky
         "or-gemini-3-pro-image"     => "gemini-3-pro-image",
         "or-gemini-3-1-flash-image" => "gemini-3.1-flash-image",
         "or-gemini-3-1-flash-lite-image" => "gemini-3.1-flash-lite-image",
+        "or-gpt-image-2-6"          => "openai/gpt-image-2.6-sunburst",
+        "or-gpt-image-2-6-flare"    => "openai/gpt-image-2.6-flare",
+        "or-seedream-5-5"           => "bytedance-seed/seedream-5-5",
+        "or-seedream-5-0-flash"     => "bytedance-seed/seedream-5-0-flash",
         "or-gpt-image-2-5"          => "openai/gpt-image-2.5-sunburst",
         "or-gpt-image-2-5-flare"    => "openai/gpt-image-2.5-flare",
         "or-gpt-image-2"            => "openai/gpt-5.4-image-2",
@@ -85,6 +88,9 @@ module Clacky
         "or-veo-3-1-fast" => "veo-3.1-fast-generate-001",
         "or-veo-3-1-lite" => "veo-3.1-lite-generate-001",
         "or-gemini-omni-flash" => "gemini-omni-1.2-flash",
+        "or-seedance-2-5"       => "bytedance/seedance-2.5",
+        "or-seedance-2-5-flash" => "bytedance/seedance-2.5-flash",
+        "or-wan-3-0"            => "alibaba/wan-3.0",
         # text-to-speech (or-)
         "or-tts-gemini-2-5-flash" => "gemini-2.5-flash-tts",
         "or-tts-gemini-2-5-pro"   => "gemini-2.5-pro-tts",
@@ -171,6 +177,31 @@ module Clacky
             align_prompt_tokens(d.transform_keys(&:to_sym))
           end
           { days: days_data }
+        end
+
+        # Fetch the account credit balance behind an openclacky key. The
+        # platform reports one balance per account regardless of which key
+        # asks, so the caller only needs a single key.
+        # Returns { balance:, currency:, sufficient: } or nil on failure.
+        # `sufficient` mirrors the platform's own is_available flag so the UI
+        # never has to hard-code the minimum-credit threshold; it is nil when an
+        # older platform build omits the field.
+        def fetch_balance(api_key)
+          data = request(api_key, "/api/v1/balance")
+          return nil unless data.is_a?(Hash)
+
+          info = Array(data["balance_infos"] || data[:balance_infos]).first
+          return nil unless info.is_a?(Hash)
+
+          total = info["total_balance"] || info[:total_balance]
+          return nil if total.nil?
+
+          sufficient = data.key?("is_available") ? data["is_available"] : data[:is_available]
+          {
+            balance: total.to_f,
+            currency: (info["currency"] || info[:currency] || "USD").to_s,
+            sufficient: sufficient
+          }
         end
 
         private def request(api_key, path)

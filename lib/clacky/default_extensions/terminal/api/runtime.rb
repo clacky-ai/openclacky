@@ -61,6 +61,8 @@ module Clacky
             @reaper_started = false
             @closing_since = nil
             @last_seen   = Runtime.now
+            @cols        = cols
+            @rows        = rows
             spawn_pty(cols, rows)
             start_reader
           end
@@ -81,6 +83,11 @@ module Clacky
           # produced so far, so a page reload restores the visible screen.
           # Snapshot and subscription happen under the same mutex as output
           # delivery, otherwise a chunk could land twice or not at all.
+          #
+          # The size travels with the replay because the replay *is* the bytes
+          # the shell wrote at that width: a viewer that parses them at its own
+          # width re-wraps lines the shell had already committed to, and the
+          # shell's line-erase sequences then blank the wrong row.
           def attach(conn)
             @mutex.synchronize do
               @subscribers[conn.object_id] = conn
@@ -93,6 +100,8 @@ module Clacky
                 status: @status,
                 exit_code: @exit_code,
                 seq: @seq,
+                cols: @cols,
+                rows: @rows,
                 replay: Base64.strict_encode64(@ring)
               )
             end
@@ -127,6 +136,8 @@ module Clacky
             @write_mutex.synchronize do
               return false if @writer.nil? || @writer.closed?
               @writer.winsize = [rows, cols]
+              @cols = cols
+              @rows = rows
               true
             end
           rescue Errno::EIO, Errno::ENOTTY, Errno::EPIPE, IOError, NoMethodError

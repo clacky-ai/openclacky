@@ -248,7 +248,7 @@ module Clacky
       # session file. Independent of @virtual_model_overlay (which is for
       # short-lived subagent forks). Used by the WebUI sub-model switcher
       # to pin a session to e.g. "dsk-deepseek-v4-pro" while the underlying
-      # card still says "abs-claude-sonnet-4-6". Only the "model" key is
+      # card still says "abs-claude-sonnet-5". Only the "model" key is
       # honored — sub-model switching never changes credentials.
       @session_model_overlay = options[:session_model_overlay]
     end
@@ -1177,7 +1177,7 @@ module Clacky
     # Look up the fallback model name for the given model name.
     # Uses the provider preset's fallback_models table.
     # Returns nil if no fallback is configured for this model.
-    # @param model_name [String] the primary model name (e.g. "abs-claude-sonnet-4-6")
+    # @param model_name [String] the primary model name (e.g. "abs-claude-sonnet-5")
     # @return [String, nil]
     def fallback_model_for(model_name)
       m = current_model

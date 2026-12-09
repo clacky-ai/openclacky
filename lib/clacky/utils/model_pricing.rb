@@ -455,6 +455,70 @@ module Clacky
         }
       },
 
+      # GPT-6.2 Astra shares the 272K breakpoint and the oc-gpt- series discount
+      # but carries a much higher card: $8/$40 sub-272K, doubling above it.
+      "oc-gpt-6.2-astra" => {
+        input: {
+          default: 8.00,                   # $8.00/MTok
+          over_272k: 16.00                 # $16.00/MTok
+        },
+        output: {
+          default: 40.00,                  # $40.00/MTok
+          over_272k: 60.00                 # $60.00/MTok
+        },
+        cache: {
+          write_default: 10.00,            # $10.00/MTok cache write
+          write_over_272k: 20.00,
+          read_default: 0.40,              # $0.40/MTok cache hit
+          read_over_272k: 0.80
+        },
+        tier_threshold: 272_000
+      },
+
+      # GPT-6.2 Sol served through the openclacky gateway (oc- prefix, TokHub
+      # gpt group) — the same model as abs-gpt-6.2-sol, which is served by
+      # Bedrock; the two aliases exist because the lanes are priced differently.
+      # OpenAI's own card, tiered at 272K prompt tokens (the model's breakpoint,
+      # not the global 200K): above it prompt/output/cache-write double and
+      # cache reads double too.
+      "oc-gpt-6.2-sol" => {
+        input: {
+          default: 2.00,                   # $2.00/MTok
+          over_272k: 4.00                  # $4.00/MTok
+        },
+        output: {
+          default: 10.00,                  # $10.00/MTok
+          over_272k: 15.00                 # $15.00/MTok
+        },
+        cache: {
+          write_default: 2.50,             # $2.50/MTok cache write
+          write_over_272k: 5.00,
+          read_default: 0.10,              # $0.10/MTok cache hit
+          read_over_272k: 0.20
+        },
+        tier_threshold: 272_000
+      },
+
+      # GPT-6 Luna rides the same ciyuan gpt group and 272K breakpoint as
+      # Sol/Astra, but sits at the cheap end: $0.10 in / $0.50 out.
+      "oc-gpt-6-luna" => {
+        input: {
+          default: 0.10,                   # $0.10/MTok
+          over_272k: 0.20                  # $0.20/MTok
+        },
+        output: {
+          default: 0.50,                   # $0.50/MTok
+          over_272k: 0.75                  # $0.75/MTok
+        },
+        cache: {
+          write_default: 0.125,            # $0.125/MTok cache write
+          write_over_272k: 0.25,
+          read_default: 0.01,              # $0.01/MTok cache hit
+          read_over_272k: 0.02
+        },
+        tier_threshold: 272_000
+      },
+
       # GLM 5.3 served through the openclacky gateway (oc- prefix, TokHub
       # upstream) — not the same thing as a Bedrock-hosted GLM. Domestic list
       # price from bigmodel.cn: ¥8 / ¥28 / ¥2 per MTok at 7.0.
@@ -488,91 +552,6 @@ module Clacky
           write: 3.00,                     # no separate write charge; bill at miss rate
           read: 0.30                       # $0.30/MTok cache hit
         }
-      },
-
-      # GPT-6.1 Sol served through the openclacky gateway (oc- prefix, TokHub
-      # gpt group) — the same model as abs-gpt-6.1-sol, which is served by
-      # Bedrock; the two aliases exist because the lanes are priced differently.
-      # OpenAI's own card, tiered at 272K prompt tokens (the model's breakpoint,
-      # not the global 200K): above it every bucket doubles.
-      "oc-gpt-6.1-sol" => {
-        input: {
-          default: 2.00,                   # $2.00/MTok
-          over_272k: 4.00                  # $4.00/MTok
-        },
-        output: {
-          default: 10.00,                  # $10.00/MTok
-          over_272k: 20.00                 # $20.00/MTok
-        },
-        cache: {
-          write_default: 2.50,             # $2.50/MTok cache write
-          write_over_272k: 5.00,
-          read_default: 0.10,              # $0.10/MTok cache hit
-          read_over_272k: 0.20
-        },
-        tier_threshold: 272_000
-      },
-
-      # GPT-6 Astra served through the openclacky gateway (oc- prefix, same
-      # ciyuan gpt group as oc-gpt-6.1-sol, hence the same 272K breakpoint and
-      # the same series discount). Its card is much higher than Sol's.
-      "oc-gpt-6-astra" => {
-        input: {
-          default: 10.00,                  # $10.00/MTok
-          over_272k: 20.00                 # $20.00/MTok
-        },
-        output: {
-          default: 50.00,                  # $50.00/MTok
-          over_272k: 75.00                 # $75.00/MTok
-        },
-        cache: {
-          write_default: 12.50,            # $12.50/MTok cache write
-          write_over_272k: 25.00,
-          read_default: 1.00,              # $1.00/MTok cache hit
-          read_over_272k: 2.00
-        },
-        tier_threshold: 272_000
-      },
-
-      # GPT-6 Sol rides the same ciyuan gpt group and 272K breakpoint, and opens
-      # at the same $2 / $10 as 6.1 Sol, but its long-context card is its own:
-      # output goes to $15 (1.5x, not 2x) while cache reads jump 4x to $0.40.
-      "oc-gpt-6-sol" => {
-        input: {
-          default: 2.00,                   # $2.00/MTok
-          over_272k: 4.00                  # $4.00/MTok
-        },
-        output: {
-          default: 10.00,                  # $10.00/MTok
-          over_272k: 15.00                 # $15.00/MTok
-        },
-        cache: {
-          write_default: 2.50,             # $2.50/MTok cache write
-          write_over_272k: 5.00,
-          read_default: 0.10,              # $0.10/MTok cache hit
-          read_over_272k: 0.40
-        },
-        tier_threshold: 272_000
-      },
-
-      # GPT-6 Luna rides the same ciyuan gpt group and 272K breakpoint as
-      # Sol/Astra, but sits at the cheap end: $0.10 in / $0.50 out.
-      "oc-gpt-6-luna" => {
-        input: {
-          default: 0.10,                   # $0.10/MTok
-          over_272k: 0.20                  # $0.20/MTok
-        },
-        output: {
-          default: 0.50,                   # $0.50/MTok
-          over_272k: 0.75                  # $0.75/MTok
-        },
-        cache: {
-          write_default: 0.125,            # $0.125/MTok cache write
-          write_over_272k: 0.25,
-          read_default: 0.01,              # $0.01/MTok cache hit
-          read_over_272k: 0.02
-        },
-        tier_threshold: 272_000
       },
 
       # Grok 4.7 served through the openclacky gateway (oc- prefix, TokHub
@@ -1157,6 +1136,13 @@ module Clacky
         cache:  { write: 0.37, read: 0.075 }
       },
 
+      # GLM-5.4 is listed on Z.ai's pricing page at the same flat rate as 5.3.
+      "glm-5.4" => {
+        input:  { default: 1.40, over_200k: 1.40 },
+        output: { default: 4.40, over_200k: 4.40 },
+        cache:  { write: 1.40, read: 0.26 }
+      },
+
       "glm-5.3" => {
         input:  { default: 1.40, over_200k: 1.40 },
         output: { default: 4.40, over_200k: 4.40 },
@@ -1279,13 +1265,34 @@ module Clacky
       #   - cache.read  = official explicit-cache-hit price.
       #   - When a model has NO published explicit-cache price (e.g. qwen3.6-27b,
       #     qwen-plus-latest), cache.write/read fall back to the input rate.
-      # qwen3.8-max: NOT tiered (single flat tier). Reuses qwen3.7-max's
-      #   international list rates (2.5 / 7.5 / 3.125 / 0.25) — the billing
-      #   page hasn't listed qwen3.8-max yet, so this is a safe upper bound.
+      #
+      # Retired from the picker but still served upstream, so their rows stay —
+      # a session pinned to one of these ids must keep estimating its cost:
+      #   qwen3.6-plus, qwen3.6-max, qwen3.6-27b, qwen-plus-latest.
+      # qwen4-max: NOT tiered (single 0<Token<=1M band; thinking and
+      #   non-thinking are priced alike). List price: input 1.5, output 4.5.
+      #   The model page leaves the cache column empty, so cache.write/read
+      #   follow Alibaba's documented defaults of 125% / 10% of input.
+      "qwen4-max" => {
+        input:  { default: 1.5, over_200k: 1.5 },
+        output: { default: 4.5, over_200k: 4.5 },
+        cache:  { write: 1.875, read: 0.15 }
+      },
+
+      # qwen3.8-max: NOT tiered (single flat tier). List price:
+      #   input 2, output 6, explicit write 2.5, explicit read 0.17.
       "qwen3.8-max" => {
-        input:  { default: 2.5, over_200k: 2.5 },
-        output: { default: 7.5, over_200k: 7.5 },
-        cache:  { write: 3.125, read: 0.25 }
+        input:  { default: 2.0, over_200k: 2.0 },
+        output: { default: 6.0, over_200k: 6.0 },
+        cache:  { write: 2.5, read: 0.17 }
+      },
+
+      # qwen3.8-flash: NOT tiered (single 0<Token<=1M band). List price:
+      #   input 0.15, output 0.47, explicit write 0.2, explicit read 0.016.
+      "qwen3.8-flash" => {
+        input:  { default: 0.15, over_200k: 0.15 },
+        output: { default: 0.47, over_200k: 0.47 },
+        cache:  { write: 0.2, read: 0.016 }
       },
 
       # qwen3.7-max: NOT tiered (single flat tier per Alibaba's definition).
@@ -1386,7 +1393,7 @@ module Clacky
       { match: /\Aoc-glm-/,          rate: 0.95, reason: "channel" }, # GLM via ciyuan glm - 5% off
       { match: /\Aoc-kimi-/,         rate: 0.9,  reason: "channel" }, # Kimi K3 via ciyuan - 10% off
       { match: /\Aoc-grok-/,         rate: 0.3,  reason: "channel" }, # Grok 4.7 via ciyuan grok - 70% off
-      { match: /\Aoc-gpt-/,          rate: 0.3,  reason: "channel" }, # GPT-6.1 Sol via ciyuan gpt - 70% off
+      { match: /\Aoc-gpt-/,          rate: 0.3,  reason: "channel" }, # GPT via ciyuan gpt - 70% off
       { match: /\Aor-(gemini|veo)-/, rate: 0.8,  reason: "promo" }    # Vertex Gemini/Veo launch promo - 20% off
     ].freeze
 
@@ -1654,6 +1661,8 @@ module Clacky
           "glm-5.3-flashx"
         when /^glm-5\.3-flash$/i
           "glm-5.3-flash"
+        when /^glm-5\.4$/i
+          "glm-5.4"
         when /^glm-5\.3$/i
           "glm-5.3"
         when /^glm-5\.2$/i
@@ -1680,12 +1689,18 @@ module Clacky
           "minimax-m2.5"
 
         # Qwen (Alibaba DashScope) — strict anchored match per registered
-        # model id in providers.rb. qwen3.8-max is the latest flagship;
-        # qwen3.7-* / qwen3.6-* are previous generations; qwen-plus-latest
-        # is the rolling alias for the latest Qwen-Plus release; qwen3-vl-plus
-        # is the multimodal SKU (replaces the retired qwen-vl-plus/max).
+        # model id in providers.rb. qwen4-max is the latest flagship;
+        # qwen3.8-* / qwen3.7-* / qwen3.6-* are previous generations;
+        # qwen-plus-latest is the rolling alias for the latest Qwen-Plus
+        # release; qwen3-vl-plus is the multimodal SKU (replaces the retired
+        # qwen-vl-plus/max). Delisted ids keep their branch so a session still
+        # pinned to one of them maps onto its price row.
+        when /^qwen4-max$/i
+          "qwen4-max"
         when /^qwen3\.8-max$/i
           "qwen3.8-max"
+        when /^qwen3\.8-flash$/i
+          "qwen3.8-flash"
         when /^qwen3\.7-max$/i
           "qwen3.7-max"
         when /^qwen3\.7-plus$/i

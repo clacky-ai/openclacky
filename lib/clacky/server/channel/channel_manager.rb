@@ -418,7 +418,7 @@ module Clacky
         if channel_ui
           channel_ui.start_task
         elsif @channel_config.status_messages_enabled?
-          adapter.send_text(chat_id, "Thinking...")
+          adapter.send_text(chat_id, Clacky::I18n.t("channel.progress.thinking"))
         end
 
         @run_agent_task.call(session_id, agent) do
