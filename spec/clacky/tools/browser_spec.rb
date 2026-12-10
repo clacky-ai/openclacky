@@ -53,8 +53,26 @@ RSpec.describe Clacky::Tools::Browser do
       let(:screenshot_config) { "screenshot_max_base64_bytes: 200000\n" }
 
       it "accepts an image above the default limit without quantization" do
+        allow(tool).to receive(:png_downscale_base64).with("original", 1120).and_return(resized)
         expect(Clacky::Utils::FileProcessor).not_to receive(:quantize_png_base64)
         expect(tool.send(:do_user_screenshot, {})).to include(success: true, image_data: resized)
+      end
+    end
+
+    context "with high quality selected" do
+      let(:screenshot_config) { "screenshot_max_base64_bytes: 300000\n" }
+
+      it "downscales to 1120px instead of 800px" do
+        allow(tool).to receive(:png_downscale_base64).with("original", 1120).and_return(resized)
+        tool.send(:do_user_screenshot, {})
+        expect(tool).to have_received(:png_downscale_base64).with("original", 1120)
+      end
+
+      it "reports the actual width in the LLM-facing text" do
+        allow(tool).to receive(:png_downscale_base64).with("original", 1120).and_return(resized)
+        result   = tool.send(:do_user_screenshot, {})
+        formatted = tool.format_result_for_llm(result)
+        expect(formatted[:content_string]).to include("Compressed (1120px, sent to AI)")
       end
     end
 

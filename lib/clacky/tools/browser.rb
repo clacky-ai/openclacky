@@ -171,8 +171,9 @@ module Clacky
 
           text = "Screenshot captured."
           if original_path || compressed_path
+            width = result[:max_width] || SCREENSHOT_MAX_WIDTH
             text += "\n- Original (full resolution): #{original_path || 'unavailable'}" \
-                    "\n- Compressed (800px, sent to AI): #{compressed_path || 'unavailable'}"
+                    "\n- Compressed (#{width}px, sent to AI): #{compressed_path || 'unavailable'}"
           end
 
           return {
@@ -523,6 +524,10 @@ module Clacky
 
       SCREENSHOT_MAX_WIDTH        = 800
       SCREENSHOT_MAX_BASE64_BYTES = 150_000
+      # High quality keeps the existing 300KB size limit as its marker and
+      # spends that headroom on width instead: 800px renders 12px body text
+      # at ~6px, which is past legibility, while 1120px lands at ~8.9px.
+      SCREENSHOT_HIGH_WIDTH       = 1120
 
       private def do_user_screenshot(opts)
         full_page = opts[:full_page] || opts["full_page"] || false
@@ -546,7 +551,10 @@ module Clacky
         config = screenshot_config
         limit = config["screenshot_max_base64_bytes"]
         max_base64_bytes = limit.is_a?(Integer) && limit.positive? ? limit : SCREENSHOT_MAX_BASE64_BYTES
-        image_data = png_downscale_base64(image_block["data"], SCREENSHOT_MAX_WIDTH)
+        # The settings UI expresses "high quality" by raising the size ceiling;
+        # spend that headroom on width, which is what actually decides legibility.
+        max_width = max_base64_bytes > SCREENSHOT_MAX_BASE64_BYTES ? SCREENSHOT_HIGH_WIDTH : SCREENSHOT_MAX_WIDTH
+        image_data = png_downscale_base64(image_block["data"], max_width)
         if image_data.bytesize > max_base64_bytes
           image_data = Clacky::Utils::FileProcessor.quantize_png_base64(image_data)
         end
@@ -560,12 +568,12 @@ module Clacky
                            "Use action=snapshot instead." }
         end
 
-        # Save compressed (800px) PNG for AI reference
         compressed_path = save_screenshot_to_disk(image_data, suffix: "compressed")
 
         { action: "screenshot", success: true, profile: "user",
           image_data: image_data, mime_type: "image/png",
           original_path: original_path, compressed_path: compressed_path,
+          max_width: max_width,
           output: "Screenshot captured." }
       end
 
