@@ -54,6 +54,7 @@ class Element {
     return selector === ".hint-tip-close" ? this.children[1] : null;
   }
   getBoundingClientRect() { return this.rect; }
+  getClientRects() { return this.visible === false ? [] : [this.rect]; }
   remove() { this.removed = true; }
 }
 
@@ -67,6 +68,14 @@ function boot({ dismissed = false, anchorRect = null } = {}) {
 
   const body = new Element("body");
   const created = [];
+  const mutators = [];
+  const frames = [];
+
+  class MutationObserver {
+    constructor(cb) { this.cb = cb; mutators.push(this); }
+    observe() {}
+    disconnect() { this.disconnected = true; }
+  }
 
   const document = {
     getElementById: id => (id === "sib-model" ? anchor : null),
@@ -74,16 +83,25 @@ function boot({ dismissed = false, anchorRect = null } = {}) {
     body,
     addEventListener() {},
     removeEventListener() {},
+    querySelectorAll(selector) {
+      if (selector !== ".modal-overlay") return [];
+      return body.children.filter(el =>
+        String(el.className || "").split(" ").includes("modal-overlay")
+      );
+    },
   };
 
   const context = vm.createContext({
     console,
     document,
+    MutationObserver,
     window: {
       innerWidth: 1200,
       innerHeight: 800,
       addEventListener() {},
       removeEventListener() {},
+      requestAnimationFrame: fn => { frames.push(fn); return frames.length; },
+      cancelAnimationFrame() {},
     },
     localStorage: {
       getItem: key => (storage.has(key) ? storage.get(key) : null),
@@ -111,6 +129,17 @@ function boot({ dismissed = false, anchorRect = null } = {}) {
     created,
     mount,
     reveal() { timers.splice(0).forEach(fn => fn()); },
+    // Simulate the app opening a dialog: a .modal-overlay with a live box.
+    overlay() {
+      const el = new Element("div");
+      el.className = "modal-overlay";
+      body.appendChild(el);
+      return el;
+    },
+    flicker() {
+      mutators.forEach(m => m.cb([]));
+      frames.splice(0).forEach(fn => fn());
+    },
   };
 }
 
@@ -190,6 +219,33 @@ const tests = [
     const app = boot({ dismissed: true });
     assert.equal(app.mount(), null);
     assert.equal(app.body.children.length, 0);
+  }],
+
+  // A modal's overlay is translucent, so a bubble left underneath bleeds
+  // through and looks like it floats above the dialog.
+  ["hides while a modal overlay is on screen, returns when it closes", () => {
+    const app = boot();
+    app.mount();
+    app.reveal();
+    const tip = app.created[0];
+    assert.equal(tip.style.visibility, "", "visible before any dialog");
+
+    const overlay = app.overlay();
+    app.flicker();
+    assert.equal(tip.style.visibility, "hidden");
+    assert.equal(tip.removed, false, "hidden, not retired — the hint survives");
+
+    overlay.visible = false;
+    app.flicker();
+    assert.equal(tip.style.visibility, "");
+  }],
+
+  ["a dialog already on screen suppresses the delayed reveal", () => {
+    const app = boot();
+    app.overlay();
+    app.mount();
+    app.reveal();
+    assert.equal(app.created[0].style.visibility, "hidden");
   }],
 ];
 
