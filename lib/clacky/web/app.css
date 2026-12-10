@@ -10948,6 +10948,15 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
 .prompt-modal-input:focus {
   border-color: var(--color-accent-primary);
 }
+.prompt-modal-input.is-invalid {
+  border-color: var(--color-error);
+}
+.prompt-modal-error {
+  margin: -0.5rem 0 1rem;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--color-error);
+}
 
 
 .modal-box .modal-header {

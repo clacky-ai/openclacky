@@ -28,7 +28,7 @@ function makeElement(id) {
     id,
     style: {},
     dataset: {},
-    classList: { add() {}, remove() {} },
+    classList: { add() {}, remove() {}, toggle() {} },
     textContent: "",
     value: "",
     checked: false,
@@ -101,8 +101,40 @@ overlay.querySelectorAll = (selector) => {
   assert.equal(okBtn.textContent, "确定", "OK button should be translated before the modal is shown");
   assert.equal(cancelBtn.textContent, "取消", "Cancel button should be translated before the modal is shown");
 
-  okBtn.onclick();
+  await okBtn.onclick();
   assert.equal(await pending, null);
+
+  // The access-key prompt gates boot (app.js: `if (!authOk) return`), so it has
+  // no valid cancel: no button, and Escape must not dismiss it either.
+  const gated = context.Clacky.Modal.prompt("请输入访问密钥：", "", { cancelable: false });
+  assert.equal(cancelBtn.style.display, "none", "gated prompt must not offer Cancel");
+  getEl("prompt-modal-input").onkeydown({ key: "Escape" });
+  assert.equal(overlay.style.display, "flex", "Escape must not dismiss the gated prompt");
+  await okBtn.onclick();
+  assert.equal(await gated, null);
+  assert.equal(cancelBtn.style.display, "", "Cancel comes back for normal prompts");
+
+  // A validator keeps the dialog open and renders the reason under the field.
+  let attempts = 0;
+  const validated = context.Clacky.Modal.prompt("请输入访问密钥：", "", {
+    cancelable: false,
+    validate: async (value) => {
+      attempts += 1;
+      return value === "good" ? null : "密钥错误，请重新输入。";
+    },
+  });
+  const inputEl = getEl("prompt-modal-input");
+  const errorEl = getEl("prompt-modal-error");
+  inputEl.value = "bad";
+  await okBtn.onclick();
+  assert.equal(errorEl.textContent, "密钥错误，请重新输入。", "a rejected value shows the reason");
+  assert.equal(errorEl.style.display, "", "the error line becomes visible");
+  assert.equal(overlay.style.display, "flex", "the dialog stays open after a rejected value");
+  inputEl.value = "good";
+  await okBtn.onclick();
+  assert.equal(await validated, "good", "an accepted value resolves the prompt");
+  assert.equal(errorEl.style.display, "none", "the error line is cleared once closed");
+  assert.equal(attempts, 2, "validator runs once per submit");
 
   // Rename dialog shares the same static-markup problem.
   const saveBtn = getEl("rename-modal-save");
