@@ -130,8 +130,8 @@ module Clacky
             end
           body[:thinking] = { type: "enabled" }
           body[:output_config] = { effort: k3_effort } if k3_effort
-        elsif name.match?(/\Aminimax-m3[.]1-flash\z/i)
-          # Flash always thinks; use its lightest supported effort for "off".
+        elsif name.match?(/\Aminimax-(?:m4|m3[.]1-flash)\z/i)
+          # Both models always think; use the lightest supported effort for "off".
           effort = if OFF_EFFORT_VALUES.include?(reasoning_effort.to_s)
                      "low"
                    else
@@ -300,6 +300,8 @@ module Clacky
       # cache_control markers are embedded into messages by Client#apply_message_caching
       # before build_request_body is called.
       private_class_method def self.to_api_message(msg, _caching_enabled)
+        return { role: "assistant", content: msg[:minimax_tool_turn][:items] } if msg[:minimax_tool_turn]
+
         role      = msg[:role]
         content   = msg[:content]
         tool_calls = msg[:tool_calls]

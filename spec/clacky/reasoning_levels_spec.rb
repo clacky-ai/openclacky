@@ -20,6 +20,7 @@ RSpec.describe Clacky::ReasoningLevels do
     "GLM-5.3"            => %w[low high max],
     "GLM-4.6"            => %w[off high max],
     "kimi-k3"            => %w[low high max],
+    "MiniMax-M4"         => %w[low medium high xhigh max],
     "minimax-m3.1-flash" => %w[low medium high xhigh max],
     "minimax-m3"         => %w[off medium],
     "mimo-v2"            => %w[off medium],
@@ -42,6 +43,8 @@ RSpec.describe Clacky::ReasoningLevels do
     "oc-kimi-k3"              => "kimi-k3",
     "dsk-deepseek-v4.1-flash" => "deepseek-v4.1-flash",
     "or-gemini-4-hydrogen"    => "gemini-4-hydrogen",
+    "oc-minimax-m4"           => "minimax-m4",
+    "or-minimax-m4"           => "minimax-m4",
     "abs-minimax-m3"          => "minimax-m3"
   }.freeze
 

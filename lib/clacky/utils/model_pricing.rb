@@ -1211,6 +1211,14 @@ module Clacky
         cache:  { write: 0.30, read: 0.03 }
       },
 
+      # M4 standard rates per million tokens, including cache reads.
+      # https://platform.minimax.io/docs/pricing/overview
+      "minimax-m4" => {
+        input:  { default: 0.80, over_200k: 0.80 },
+        output: { default: 3.10, over_200k: 3.10 },
+        cache:  { write: 0.80, read: 0.05 }
+      },
+
       # M3.1-Flash (released 2026-10-19) — flat pricing, 1M context. Source:
       # https://www.minimax.io/blog/minimax-m31f. No cache-write price is
       # published; billed at the input rate per this table's convention.

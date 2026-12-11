@@ -39,8 +39,8 @@ module Clacky
       # Kimi K3 accepts low/high/max; a disabled thinking block is ignored, so
       # "off" is indistinguishable from "low".
       [/\A(kimi-)?k3/i, %w[low high max], :lightest],
-      # MiniMax-M3.1-Flash rejects "none" and maps off onto its lightest effort.
-      [/\Aminimax-m3[.]1-flash\z/i, %w[low medium high xhigh max], :lightest],
+      # MiniMax-M4 and M3.1-Flash reject "none" and map off onto its lightest effort.
+      [/\Aminimax-(?:m4|m3[.]1-flash)\z/i, %w[low medium high xhigh max], :lightest],
       # MiniMax-M3 is a binary switch: off disables thinking, everything else is
       # "adaptive" with no intensity.
       [/\Aminimax-m3\z/i, %w[off medium], :disable],
