@@ -829,6 +829,7 @@ RSpec.describe Clacky::Providers do
   describe ".image_models" do
     it "offers one model per quality and price tier" do
       expect(described_class.image_models("openclacky")).to eq([
+        "or-gemini-nano-banana-3",
         "or-gemini-nano-banana-2-1",
         "or-gemini-3-pro-image",
         "or-gemini-3-1-flash-lite-image",

@@ -73,6 +73,7 @@ module Clacky
         # and GPT Image 2 (previous gen). The gateway still routes all
         # of them so old configs and old bills keep working.
         "image_models" => [
+          "or-gemini-nano-banana-3",
           "or-gemini-nano-banana-2-1",
           "or-gemini-3-pro-image",
           "or-gemini-3-1-flash-lite-image",
@@ -82,6 +83,7 @@ module Clacky
           "or-seedream-5-0-flash"
         ],
         "image_model_aliases" => {
+          "or-gemini-nano-banana-3"   => "Nano Banana 3",
           "or-gemini-nano-banana-2-1" => "Nano Banana 2.1",
           "or-gemini-3-pro-image"     => "Nano Banana Pro",
           "or-gemini-3-1-flash-lite-image" => "Nano Banana 2 Lite",
@@ -90,7 +92,7 @@ module Clacky
           "or-seedream-5-5"           => "Seedream 5.5",
           "or-seedream-5-0-flash"     => "Seedream 5.0 Flash"
         },
-        "default_image_model" => "or-gemini-nano-banana-2-1",
+        "default_image_model" => "or-gemini-nano-banana-3",
         # Video generation models served by the openclacky gateway. Gemini
         # Omni Flash rides Vertex's Interactions API (token-billed, 3–15s);
         # the Veo 3.1 family uses async predictLongRunning (per-second, 4–8s);

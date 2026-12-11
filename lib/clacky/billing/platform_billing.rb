@@ -70,6 +70,7 @@ module Clacky
         "or-gemini-3-6-flash" => "gemini-3.6-flash",
         "or-gemini-3-5-flash" => "gemini-3.5-flash",
         # image generation (or-)
+        "or-gemini-nano-banana-3"   => "gemini-nano-banana-3",
         "or-gemini-nano-banana-2-1" => "gemini-nano-banana-2.1",
         "or-gemini-3-pro-image"     => "gemini-3-pro-image",
         "or-gemini-3-1-flash-image" => "gemini-3.1-flash-image",

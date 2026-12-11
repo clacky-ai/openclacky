@@ -29,7 +29,7 @@ curl -s http://${CLACKY_SERVER_HOST}:${CLACKY_SERVER_PORT}/api/media/types
 
 If the response shows `image.configured = false`, stop and tell the user:
 
-> 还没有配置生图模型。请打开设置页 → 添加模型 → 类型选 `image`（走 openclacky 官方网关时推荐 `or-gemini-nano-banana-2-1` 或 `or-gpt-image-2-6`）。配好后再让我生图。
+> 还没有配置生图模型。请打开设置页 → 添加模型 → 类型选 `image`（走 openclacky 官方网关时推荐 `or-gemini-nano-banana-3` 或 `or-gpt-image-2-6`）。配好后再让我生图。
 
 Do NOT try to fall back to `terminal` + a hand-written `curl https://api.openai.com/...` — that bypasses the user's configured backend and won't be billed correctly.
 
