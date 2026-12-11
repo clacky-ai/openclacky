@@ -90,8 +90,16 @@ module Clacky
       # Questions the owner re-runs after editing documents. Kept beside
       # kb.yml rather than inside entries/ so it is never indexed as a
       # document, and so it travels with the knowledge folder (backups too).
-      MAX_CASES = 100
+      #
+      # A case is a hash with "q" plus optional grading fields:
+      #   expect  entry paths / ids / titles that must appear in the top-k hits
+      #   must    facts the answer has to contain (checked at answer level)
+      #   forbid  phrases that must never appear (hard failure)
+      #   type    free-form label, e.g. 直答 / 易混淆 / 无答案
+      # A bare string is still accepted and stored as a question-only case.
+      MAX_CASES = 500
       MAX_CASE_CHARS = 300
+      MAX_CASE_TERMS = 20
 
       def cases_path
         File.join(@root, "recall_cases.json")
@@ -104,20 +112,65 @@ module Clacky
         data = data["cases"] if data.is_a?(Hash)
         return [] unless data.is_a?(Array)
 
-        clean_cases(data)
+        normalize_cases(data)
       rescue JSON::ParserError, SystemCallError
         []
       end
 
+      # Over the cap raises rather than truncating: a question that silently
+      # vanishes from the list looks saved and is gone for good.
       def save_recall_cases(list)
-        cleaned = clean_cases(list)
+        cleaned = normalize_cases(list)
+        if cleaned.size > MAX_CASES
+          raise ArgumentError, "at most #{MAX_CASES} test questions (got #{cleaned.size})"
+        end
+
         FileUtils.mkdir_p(@root)
         File.write(cases_path, JSON.pretty_generate(cleaned))
         cleaned
       end
 
-      private def clean_cases(list)
-        Array(list).map { |q| q.to_s.strip[0, MAX_CASE_CHARS] }.reject(&:empty?).uniq.first(MAX_CASES)
+      private def normalize_cases(list)
+        Array(list).map { |item| normalize_case(item) }.compact.uniq { |c| c["q"] }
+      end
+
+      private def normalize_case(item)
+        case item
+        when Hash
+          src = item.each_with_object({}) { |(key, value), out| out[key.to_s] = value }
+          q = clean_text(src["q"])
+          return nil if q.empty?
+
+          out = { "q" => q }
+          expect = clean_lines(src["expect"])
+          out["expect"] = expect unless expect.empty?
+          %w[must forbid].each do |key|
+            terms = clean_terms(src[key])
+            out[key] = terms unless terms.empty?
+          end
+          type = clean_text(src["type"])
+          out["type"] = type unless type.empty?
+          out
+        else
+          q = clean_text(item)
+          q.empty? ? nil : { "q" => q }
+        end
+      end
+
+      private def clean_text(value)
+        value.to_s.strip[0, MAX_CASE_CHARS].to_s.strip
+      end
+
+      # Entry references may contain "/" (and a title may contain a comma), so
+      # expect is split on newlines only.
+      private def clean_lines(value)
+        list = value.is_a?(String) ? value.split(/\r?\n/) : Array(value)
+        list.map { |v| clean_text(v) }.reject(&:empty?).uniq.first(MAX_CASE_TERMS)
+      end
+
+      private def clean_terms(value)
+        list = value.is_a?(String) ? value.split(/[\r\n,，、;；]+/) : Array(value)
+        list.map { |v| clean_text(v) }.reject(&:empty?).uniq.first(MAX_CASE_TERMS)
       end
 
       def find(id)

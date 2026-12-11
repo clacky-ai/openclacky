@@ -1,5 +1,7 @@
 # frozen_string_literal: true
 
+require_relative "normalizer"
+
 module Clacky
   module Knowledge
     # Turns an uploaded file into an entry: md / txt keep their frontmatter,
@@ -24,7 +26,7 @@ module Clacky
 
       # Turn one file into entry fields without saving — used by the upload
       # preview. `filename` is the user-facing name (uploads arrive in a temp
-      # path). Returns { title:, source:, body:, parsed: }.
+      # path). Returns { title:, source:, body:, parsed:, reflowed: }.
       def read_file(path, filename: File.basename(path))
         ext = File.extname(filename).downcase
         raise UnsupportedError, "unsupported file type: #{ext.empty? ? filename : ext}" unless self.class.supported?(filename)
@@ -37,7 +39,9 @@ module Clacky
           meta, body = @store.parse_markdown(File.read(path, encoding: "UTF-8").scrub(""))
           { title: (meta["title"] || title).to_s, source: meta["source"] || filename, body: body, parsed: false }
         else
-          { title: title, source: filename, body: parse_document(path), parsed: true }
+          raw = parse_document(path)
+          body = Normalizer.reflow(raw)
+          { title: title, source: filename, body: body, parsed: true, reflowed: body != raw }
         end
       end
 

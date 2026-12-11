@@ -114,11 +114,11 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(store.recall_cases).to eq([])
 
       expect(store.save_recall_cases([" 开放时间？ ", "", "开放时间？", "门票多少"]))
-        .to eq(["开放时间？", "门票多少"])
+        .to eq([{ "q" => "开放时间？" }, { "q" => "门票多少" }])
       expect(store.cases_path).to eq(File.join(File.expand_path(root), "recall_cases.json"))
       expect(store.entries).to be_empty
       expect(store.folders).to be_empty
-      expect(store.recall_cases).to eq(["开放时间？", "门票多少"])
+      expect(store.recall_cases).to eq([{ "q" => "开放时间？" }, { "q" => "门票多少" }])
     end
 
     it "ignores a corrupt or unexpected file instead of raising" do
@@ -127,15 +127,43 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(store.recall_cases).to eq([])
 
       File.write(store.cases_path, JSON.generate("cases" => ["a", 2, nil]))
-      expect(store.recall_cases).to eq(%w[a 2])
+      expect(store.recall_cases).to eq([{ "q" => "a" }, { "q" => "2" }])
     end
 
-    it "caps the number of questions and each question's length" do
-      max = Clacky::Knowledge::Store::MAX_CASES
-      expect(store.save_recall_cases((1..(max + 5)).map { |i| "q#{i}" }).size).to eq(max)
+    it "reads the old string-only list as question-only cases" do
+      FileUtils.mkdir_p(root)
+      File.write(store.cases_path, JSON.generate(["旧问题"]))
+      expect(store.recall_cases).to eq([{ "q" => "旧问题" }])
+    end
 
+    it "keeps the grading fields and drops unknown or blank ones" do
+      saved = store.save_recall_cases([{
+        "q" => " 林鸿超当过什么官？ ",
+        "expect" => ["振成楼/林鸿超.md\n", ""],
+        "must" => "众议院议员, 1913 年当选",
+        "forbid" => "中央参议员、省政府参议员",
+        "type" => "易混淆",
+        "junk" => "ignored"
+      }])
+      expect(saved).to eq([{
+        "q" => "林鸿超当过什么官？",
+        "expect" => ["振成楼/林鸿超.md"],
+        "must" => ["众议院议员", "1913 年当选"],
+        "forbid" => ["中央参议员", "省政府参议员"],
+        "type" => "易混淆"
+      }])
+    end
+
+    it "refuses to drop questions when the list is over the cap" do
+      max = Clacky::Knowledge::Store::MAX_CASES
+      expect { store.save_recall_cases((1..(max + 5)).map { |i| "q#{i}" }) }
+        .to raise_error(ArgumentError, /at most #{max}/)
+      expect(store.recall_cases).to eq([])
+    end
+
+    it "caps each question's length" do
       chars = Clacky::Knowledge::Store::MAX_CASE_CHARS
-      expect(store.save_recall_cases(["字" * (chars + 50)]).first.length).to eq(chars)
+      expect(store.save_recall_cases(["字" * (chars + 50)]).first["q"].length).to eq(chars)
     end
   end
 
@@ -213,6 +241,95 @@ RSpec.describe "Knowledge management (store writes + API)" do
       end
     end
 
+    # Extracted documents lose their paragraph breaks; the rules fix the common
+    # case, the model only fills in what a rule cannot read.
+    describe "paragraph refinement" do
+      let(:config) do
+        double("config",
+               client_options: { api_key: "sk-test", base_url: "https://api.example.com", model: "m" },
+               model_name: "m")
+      end
+      let(:server) do
+        double("server").tap { |s| s.instance_variable_set(:@agent_config, config) }
+      end
+      let(:flat) { "第一句。第二句。" }
+      let(:wrapped) { "第一句。\n第二句。" }
+
+      it "asks for a chat model before refining anything" do
+        status, data = call(:post, "/format", body: { "text" => flat })
+        expect(status).to eq(422)
+        expect(data["error_type"]).to eq("llm_not_configured")
+      end
+
+      it "keeps the model's layout when the wording is untouched" do
+        allow(Clacky::Client).to receive(:new)
+          .and_return(double("client", send_message: "第一句。\n\n第二句。"))
+
+        expect(call(:post, "/format", body: { "text" => wrapped }, http_server: server))
+          .to eq([200, { "text" => "第一句。\n\n第二句。", "rewritten" => 1, "rejected" => 0,
+                         "failed" => 0, "pieces" => 1 }])
+      end
+
+      # Reasoning models burn most of the budget before the first output token,
+      # so a small cap comes back as an empty string on a normal page.
+      it "gives the model room to think before it answers" do
+        budgets = []
+        client = double("client")
+        allow(Clacky::Client).to receive(:new).and_return(client)
+        allow(client).to receive(:send_message) do |_prompt, **opts|
+          budgets << opts[:max_tokens]
+          "第一句。\n\n第二句。"
+        end
+
+        call(:post, "/format", body: { "text" => wrapped }, http_server: server)
+        expect(budgets).to eq([16_384])
+      end
+
+      it "reports an empty model answer as a failure, not as an edit" do
+        allow(Clacky::Client).to receive(:new)
+          .and_return(double("client", send_message: ""))
+
+        status, data = call(:post, "/format", body: { "text" => wrapped }, http_server: server)
+        expect(status).to eq(200)
+        expect(data["failed"]).to eq(1)
+        expect(data["rejected"]).to eq(0)
+        expect(data["text"]).to eq("第一句。\n\n第二句。")
+      end
+
+      it "throws away a model answer that edits the text and falls back to the rules" do
+        allow(Clacky::Client).to receive(:new)
+          .and_return(double("client", send_message: "第一句。另一句。"))
+
+        status, data = call(:post, "/format", body: { "text" => wrapped }, http_server: server)
+        expect(status).to eq(200)
+        expect(data["rejected"]).to eq(1)
+        expect(data["rewritten"]).to eq(0)
+        expect(data["failed"]).to eq(0)
+        expect(data["text"]).to eq("第一句。\n\n第二句。")
+      end
+
+      it "feeds a long body to the model in pieces" do
+        long = "开篇。\n\n#{'内容。' * 2000}"
+        prompts = []
+        client = double("client")
+        allow(Clacky::Client).to receive(:new).and_return(client)
+        allow(client).to receive(:send_message) do |prompt, *_rest|
+          prompts << prompt
+          prompt.split("原文：\n", 2).last
+        end
+
+        status, data = call(:post, "/format", body: { "text" => long }, http_server: server)
+        expect(status).to eq(200)
+        expect(prompts.size).to be > 1
+        expect(data["text"].gsub(/\s+/, "")).to eq(long.gsub(/\s+/, ""))
+      end
+
+      it "rejects a body too large for one click" do
+        status, _ = call(:post, "/format", body: { "text" => "字" * (handler_class::MAX_FORMAT_CHARS + 1) }, http_server: server)
+        expect(status).to eq(422)
+      end
+    end
+
     it "creates, lists, reads and updates entries" do
       status, data = call(:post, "/entry", body: { folder: "产品", title: "青岚茶", body: "清明采摘" })
       expect(status).to eq(200)
@@ -280,10 +397,131 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
       status, data = call(:post, "/cases", body: { cases: ["开放时间？", "开放时间？", "门票"] })
       expect(status).to eq(200)
-      expect(data["cases"]).to eq(["开放时间？", "门票"])
-      expect(call(:get, "/cases").last["cases"]).to eq(["开放时间？", "门票"])
+      expect(data["cases"]).to eq([{ "q" => "开放时间？" }, { "q" => "门票" }])
+      expect(call(:get, "/cases").last["cases"]).to eq([{ "q" => "开放时间？" }, { "q" => "门票" }])
 
       expect(call(:post, "/cases", body: { cases: "nope" })).to eq([422, { "error" => "cases must be an array" }])
+    end
+
+    it "rejects a list over the cap instead of truncating it" do
+      max = Clacky::Knowledge::Store::MAX_CASES
+      status, data = call(:post, "/cases", body: { cases: (1..(max + 1)).map { |i| "q#{i}" } })
+      expect(status).to eq(422)
+      expect(data["error"]).to match(/at most #{max}/)
+    end
+
+    it "grades saved questions against the retriever" do
+      store.save(folder: "振成楼", title: "林鸿超", body: "林鸿超 曾任 中央众议院议员，1913 年当选。")
+      store.save(folder: "客家", title: "酿豆腐", body: "客家酿豆腐 是传统菜，豆腐夹肉馅。")
+      store.save_recall_cases([
+        { "q" => "林鸿超 官职", "expect" => ["林鸿超"], "must" => ["众议院议员"] },
+        { "q" => "酿豆腐 做法", "expect" => ["不存在的条目.md"] },
+        { "q" => "完全无关的问题 xyz" }
+      ])
+
+      status, data = call(:post, "/cases/run", body: {})
+      expect(status).to eq(200)
+      expect(data).to include("total" => 3, "passed" => 1, "missed" => 1, "unchecked" => 0,
+                              "recalled" => 2, "no_hits" => 1)
+      expect(data["recalled"] + data["no_hits"]).to eq(data["total"])
+      expect(data["passed"] + data["missed"] + data["unchecked"]).to eq(data["recalled"])
+      expect(data["top_k"]).to eq(Clacky::Knowledge.top_k)
+
+      rows = data["results"]
+      expect(rows[0]).to include("status" => "pass", "matched" => ["林鸿超"], "missing" => [])
+      expect(rows[0]["hits"].first).to include("title" => "林鸿超", "path" => "振成楼/林鸿超.md")
+      expect(rows[1]).to include("status" => "miss", "missing" => ["不存在的条目.md"])
+      expect(rows[2]["status"]).to eq("unchecked")
+    end
+
+    it "keeps a question that found nothing out of the grading counts" do
+      store.save(title: "青岚茶", body: "冲泡水温 95 度。")
+      store.save_recall_cases([{ "q" => "zzz qqq" }, { "q" => "青岚茶 水温" }])
+
+      _, data = call(:post, "/cases/run", body: {})
+      expect(data["total"]).to eq(2)
+      expect(data["no_hits"]).to eq(1)
+      expect(data["recalled"]).to eq(1)
+      expect(data["unchecked"]).to eq(1)
+      expect(data["results"][0]["hits"]).to eq([])
+    end
+
+    it "runs only the requested indexes" do
+      store.save(title: "青岚茶", body: "冲泡水温 95 度。")
+      store.save_recall_cases([{ "q" => "水温" }, { "q" => "门票" }])
+      _, data = call(:post, "/cases/run", body: { "indexes" => [1] })
+      expect(data["total"]).to eq(1)
+      expect(data["results"].first).to include("index" => 1, "q" => "门票")
+    end
+
+    describe "answer grading" do
+      let(:config) do
+        double("config",
+               client_options: { api_key: "sk-test", base_url: "https://api.example.com", model: "m" },
+               model_name: "m")
+      end
+      let(:server) { double("server").tap { |s| s.instance_variable_set(:@agent_config, config) } }
+
+      def answer_with(text)
+        allow(Clacky::Client).to receive(:new).and_return(double("client", send_message: text))
+      end
+
+      before do
+        store.save(folder: "振成楼", title: "林鸿超",
+                   body: "林鸿超 曾任 中央众议院议员，1913 年当选，并非中央参议员。")
+        store.save_recall_cases([
+          { "q" => "林鸿超 官职", "expect" => ["林鸿超"], "must" => ["众议院议员"], "forbid" => ["中央参议员"] },
+          { "q" => "林鸿超 生卒年", "must" => ["1883"] },
+          { "q" => "完全无关的问题 xyz" }
+        ])
+      end
+
+      it "asks for a chat model first" do
+        status, data = call(:post, "/cases/grade", body: {})
+        expect(status).to eq(422)
+        expect(data["error_type"]).to eq("llm_not_configured")
+      end
+
+      it "passes a reply that states the required fact without the forbidden one" do
+        answer_with("林鸿超曾任中华民国第一届国会众议院议员。")
+
+        status, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
+        expect(status).to eq(200)
+        expect(data).to include("total" => 1, "correct" => 1, "wrong" => 0)
+        expect(data["results"].first).to include("verdict" => "correct", "missing" => [], "violated" => [])
+        expect(data["results"].first["answer"]).to include("众议院议员")
+      end
+
+      it "fails a reply that invents a fact listed as forbidden" do
+        answer_with("林鸿超是中央参议员，1913 年当选。")
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
+        expect(data).to include("correct" => 0, "wrong" => 1)
+        expect(data["results"].first).to include("verdict" => "wrong", "violated" => ["中央参议员"],
+                                                 "missing" => ["众议院议员"])
+      end
+
+      it "fails a reply that leaves out the required fact" do
+        answer_with("林鸿超是福建永定人。")
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [1] }, http_server: server)
+        expect(data["results"].first).to include("verdict" => "wrong", "missing" => ["1883"])
+      end
+
+      it "ignores punctuation and traditional characters when matching" do
+        answer_with("林鴻超曾任「中央眾議院議員」。")
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
+        expect(data["results"].first).to include("verdict" => "correct", "missing" => [])
+      end
+
+      it "leaves a question with no rules unchecked instead of calling the model" do
+        expect(Clacky::Client).not_to receive(:new)
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [2] }, http_server: server)
+        expect(data).to include("total" => 1, "correct" => 0, "wrong" => 0, "unchecked" => 1)
+        expect(data["results"].first["verdict"]).to eq("unchecked")
+      end
     end
 
     def preview(name, data)
@@ -329,6 +567,25 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(status).to eq(200)
       expect(data).to include("title" => "手册", "source" => "手册.pdf", "parsed" => true, "body" => "第一页\n\n第二段")
       expect(store.entries).to be_empty
+    end
+
+    it "restores the paragraphs of a PDF that arrives as one unbroken line" do
+      long = "振成楼建于民国元年。#{'楼内共有两百余间房，按八卦布局排列。' * 60}"
+      allow(Clacky::Utils::ParserManager).to receive(:setup!)
+      allow(Clacky::Utils::ParserManager).to receive(:parse).and_return(success: true, text: long)
+
+      status, data = preview("长文.pdf", "%PDF-fake")
+      expect(status).to eq(200)
+      expect(data["reflowed"]).to be true
+      expect(data["body"].split(/\n\s*\n/).size).to be > 1
+      expect(data["body"].gsub(/\s+/, "")).to eq(long.gsub(/\s+/, ""))
+    end
+
+    it "leaves text files alone — their paragraphs are already the author's" do
+      status, data = preview("须知.txt", "第一段。\n第二段。")
+      expect(status).to eq(200)
+      expect(data).not_to include("reflowed")
+      expect(data["body"].force_encoding("UTF-8")).to include("第一段。\n第二段。")
     end
 
     def upload(name, data, folder: nil)
@@ -560,24 +817,170 @@ RSpec.describe "Knowledge management (store writes + API)" do
   describe "panel recall-test UI" do
     let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
 
+    it "opens on the full test tab and puts it first in the tab bar" do
+      bar = view[%r{const tabs = el\("div", \{ class: "kb-recall-tabs" \}, \[(.*?)\]\.map}m, 1]
+      expect(bar.index("recall.tab.cases")).to be < bar.index("recall.tab.search")
+      expect(view).to include('let tab = "cases";')
+    end
+
     it "keeps the question list on the server rather than in browser storage" do
       expect(view).to include('call("GET", "/cases")', 'call("POST", "/cases"')
-      expect(view).to include("kb-recall-aside")
+      # The set lives beside the search field, not behind a tab, and the tab bar
+      # is a plain underlined tab rather than a segmented control that read as
+      # a grey blob inside the dialog.
+      expect(view).to include("kb-recall-tabs", "kb-recall-tab", "kb-recall-pane")
+      expect(view).to include("kb-recall-side", "kb-recall-side-item")
+      expect(view).not_to include("segmented-control")
+      expect(view).not_to include("kb-recall-aside")
       expect(view).not_to include("clacky-kb-recall-cases")
+    end
+
+    it "styles the pane's buttons with the shared .kb-btn family" do
+      expect(view).to include("kb-btn kb-btn-sm kb-btn-ghost", "kb-btn kb-btn-sm kb-btn-primary")
+      expect(view).not_to include("kb-cases-link", "kb-cases-add", "kb-cases-run")
+      expect(view).not_to include("border-radius: 999px; background: ${ACCENT}; color: #fff")
+    end
+
+    it "filters the test question list as you type" do
+      script = File.expand_path("../support/knowledge_case_filter_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
+
+      expect(view).to include('class: "kb-cases-search"', 't("recall.cases.found"')
+      expect(view).to include('search.addEventListener("input"')
+      expect(view).to include("rows.map(([c, i]) => caseRow(c, i))")
+      expect(view).not_to include("cases.map(caseRow)")
+    end
+
+    it "edits the questions in a sheet instead of importing or exporting a file" do
+      expect(view).to include('overlaySheet("kb-modal-cases")', "kb-cases-list")
+      expect(view).to include("kb-case-edit", "kb-case-del")
+      expect(view).to include('t("recall.cases.manage")')
+      expect(view).not_to include("recall.cases.import", "recall.cases.export")
+      expect(view).not_to include("kb-import-file", "kb-modal-import")
     end
 
     it "defines every recall.cases string in both language blocks" do
       %w[recall.cases
          recall.cases.add
-         recall.cases.ph
          recall.cases.empty
          recall.cases.empty.sub
          recall.cases.del
          recall.cases.added
-         recall.cases.deleted].each do |key|
-        count = view.scan(/"#{Regexp.escape(key)}":/).size
+         recall.cases.deleted
+         recall.cases.run
+         recall.cases.running
+         recall.cases.manage
+         recall.cases.confirmDel
+         recall.cases.edit
+         recall.cases.dupe
+         recall.cases.full
+         recall.edit.title
+         recall.edit.new
+         recall.edit.intro
+         recall.edit.q
+         recall.edit.q.ph
+         recall.edit.expect
+         recall.edit.expect.hint
+         recall.edit.expect.none
+         recall.edit.expect.search
+         recall.edit.more
+         recall.edit.must
+         recall.edit.must.ph
+         recall.edit.must.hint
+         recall.edit.forbid
+         recall.edit.forbid.ph
+         recall.edit.forbid.hint
+         recall.edit.save
+         recall.report.title
+         recall.report.at
+         recall.report.recalled
+         recall.report.recall
+         recall.report.grade
+         recall.report.answer
+         recall.report.pass
+         recall.report.miss
+         recall.report.unchecked
+         recall.report.unchecked.tip
+         recall.report.nohit
+         recall.report.missing
+         recall.report.none
+         recall.report.back
+         recall.report.rerun
+         recall.tab.search
+         recall.tab.cases
+         recall.cases.count
+         recall.run.ready
+         recall.run.ready.sub
+         recall.answer.check
+         recall.answer.running
+         recall.answer.hint
+         recall.answer.correct
+         recall.answer.wrong
+         recall.answer.error
+         recall.answer.errorHint
+         recall.answer.unchecked
+         recall.answer.summary
+         recall.answer.none
+         recall.answer.reply
+         recall.answer.missing
+         recall.answer.violated].each do |key|
+        count = view.scan(/\"#{Regexp.escape(key)}\":/).size
         expect(count).to eq(2), "expected #{key} in both en and zh, found #{count}"
       end
+    end
+
+    it "runs the saved questions as a batch and shows the report inside the same tab" do
+      expect(view).to include('call("POST", "/cases/run"')
+      expect(view).to include("kb-report-summary", "kb-report-row-", "kb-case-dot-")
+      expect(view).to include('t("recall.report.recall")', 't("recall.report.grade")')
+      # The report replaces the question list in place; it must not open a
+      # second sheet on top of the panel it was launched from.
+      expect(view).to include("kb-report-view")
+      expect(view).not_to include('overlaySheet("kb-modal-report")')
+      expect(view).not_to include("kb-modal-report")
+      expect(view).to include('t("recall.report.back")')
+    end
+
+    it "spins the answer-check button while a batch is in flight" do
+      # One model call per question means the counter can sit still long enough
+      # to look frozen, so the icon has to move.
+      expect(view).to include('answerRunning ? el("span", { class: "kb-spinner" }) : svg("target", null, 14)')
+      expect(view).to include("setCheckBusy(true);")
+      script = File.expand_path("../support/knowledge_answer_check_spinner_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
+    end
+
+    it "filters the report down to the rows a failure counter points at" do
+      # "70 correct, 4 wrong" is unreadable across 74 rows unless the failing
+      # counters can narrow the list to those four.
+      expect(view).to include('chip("bad", "wrong", bad, "wrong")')
+      expect(view).to include('chip("fail", "error", failed, "error")')
+      expect(view).to include('class: "kb-report-filter"')
+      expect(view).to include('t("recall.answer.filtered"')
+      # The green "all graded questions passed" line covers recall only and used
+      # to sit directly above a red "4 wrong" counter.
+      expect(view).to include("r.missed === 0 && r.passed > 0 && answerClean()")
+      # Every row opens into its hits and reply, so it has to advertise that.
+      expect(view).to include('el("span", { class: "kb-report-toggle" }, [svg("chevron", null, 14)])')
+      expect(view).to include('line.classList.toggle("open", open)')
+      script = File.expand_path("../support/knowledge_answer_filter_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
+    end
+
+    it "adds and edits a question through the same full form, with a document picker" do
+      # "+" must open the editor, not the one-line inline input it used to.
+      expect(view).to include("onclick: () => openEditor(-1)")
+      expect(view).not_to include("kb-case-input")
+      expect(view).to include("kb-src-list", "kb-src-row", "kb-src-chip")
+      expect(view).to include('call("GET", "/entries")')
+      # Grading rules stay folded away behind a disclosure.
+      expect(view).to include("kb-field-more")
+      # The free-text "type" field is gone: it meant nothing to the user and
+      # nothing read it.
+      expect(view).not_to include('t("recall.edit.type")')
     end
     it "defines every record-audio string in both language blocks" do
       %w[add.rec
@@ -630,6 +1033,30 @@ RSpec.describe "Knowledge management (store writes + API)" do
     it "drives the folder picker with the shared CustomSelect component" do
       expect(view).to include("CustomSelect.init({ trigger, dropdown, portal: true")
       expect(view).not_to include("el(\"select\"")
+    end
+  end
+
+  describe "panel answer check UI" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "gives a failed model call its own counter instead of dropping it" do
+      expect(view).to include('const cls = "kb-report-kv kb-report-kv-" + style')
+      expect(view).to include('const failed = all.filter((c) => c.verdict === "error").length;')
+      expect(view).to include("bad === 0 && !failed ?")
+    end
+
+    it "explains an empty reply rather than leaving the row with a bare tag" do
+      expect(view).to include('text: t("recall.answer.errorHint")')
+      expect(view).to include('"recall.answer.errorHint": "The model returned nothing this time.')
+      expect(view).to include('"recall.answer.errorHint": "模型这次没有返回内容')
+    end
+
+    it "labels the answer counters apart from the recall ones" do
+      expect(view).to include('el("span", { class: "kb-report-group-head", text: t("recall.report.answer") })')
+    end
+
+    it "still opens the answer block when the check failed and there is no reply" do
+      expect(view).to include('check && check.verdict !== "unchecked" ? [answerBlock(check)] : []')
     end
   end
 

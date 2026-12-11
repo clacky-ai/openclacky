@@ -269,6 +269,81 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
+  describe "snippet window" do
+    let(:filler) { "土楼营造技艺与客家民俗。" * 40 }
+    let(:answer) { "四水归堂指的是天井四面屋顶向内倾斜，雨水汇入天井。" }
+
+    it "keeps the head when the matched term is already inside the window" do
+      expect(Clacky::Knowledge.snippet("#{answer}#{filler}", "四水归堂")).to start_with("四水归堂")
+    end
+
+    it "slides the window onto a match that would otherwise be cut off" do
+      out = Clacky::Knowledge.snippet("#{filler}#{answer}", "四水归堂是什么意思？")
+      expect(out).to include("天井")
+      expect(out).to start_with("…")
+      expect(out.length).to be <= Clacky::Knowledge::SNIPPET_CHARS + 2
+    end
+
+    it "keeps the head when there is no question" do
+      out = Clacky::Knowledge.snippet("#{filler}#{answer}")
+      expect(out).to start_with("土楼营造技艺")
+      expect(out).not_to include("天井")
+    end
+
+    it "finds the term across traditional and simplified forms" do
+      trad = "#{filler}四水歸堂指的是天井四面屋頂向內傾斜。"
+      expect(Clacky::Knowledge.snippet(trad, "四水归堂")).to include("天井")
+    end
+  end
+
+  # Extracted PDF / Word text arrives without paragraph breaks; the index splits
+  # on blank lines, so such a document ends up as one chunk and the model only
+  # ever sees its first 400 characters.
+  describe "paragraph reflow" do
+    let(:norm) { Clacky::Knowledge::Normalizer }
+
+    it "cuts one unbroken line into paragraphs no longer than a chunk" do
+      body = "振成楼建于民国元年。" + ("楼内共有两百余间房，按八卦布局排列。" * 60)
+      out = norm.reflow(body)
+
+      expect(out.split(/\n\s*\n/).size).to be > 1
+      expect(out.split(/\n\s*\n/).map(&:length).max).to be <= Clacky::Knowledge::Normalizer::CHUNK
+      expect(norm.squeeze(out)).to eq(norm.squeeze(body))
+    end
+
+    it "joins lines broken in the middle of a sentence" do
+      body = "客家土楼以夯土筑墙，\n墙厚一米有余，\n冬暖夏凉。"
+      expect(norm.reflow(body)).to eq("客家土楼以夯土筑墙，墙厚一米有余，冬暖夏凉。")
+    end
+
+    it "starts a new paragraph after a full stop" do
+      expect(norm.reflow("第一句。\n第二句。")).to eq("第一句。\n\n第二句。")
+    end
+
+    it "starts a new paragraph at a heading that carries no Markdown marker" do
+      expect(norm.reflow("上文。\n第二章 土楼的营造\n正文。")).to eq("上文。\n\n第二章 土楼的营造\n\n正文。")
+    end
+
+    it "leaves Markdown blocks and table rows on their own lines" do
+      body = "| 楼名 | 年代 |\n| 振成楼 | 1912 |\n## 结构\n正文。"
+      expect(norm.reflow(body)).to eq("| 楼名 | 年代 |\n| 振成楼 | 1912 |\n\n## 结构\n\n正文。")
+    end
+
+    it "inserts a space when joining wrapped English lines" do
+      expect(norm.reflow("the wall is\none metre thick")).to eq("the wall is one metre thick")
+    end
+
+    it "does not change a document that is already formatted" do
+      body = "第一段。\n\n第二段。"
+      expect(norm.reflow(body)).to eq(body)
+    end
+
+    it "is idempotent" do
+      once = norm.reflow("第一句。\n第二句。\n#{'内容' * 400}。")
+      expect(norm.reflow(once)).to eq(once)
+    end
+  end
+
   describe "on_start hook" do
     let(:hook) do
       captured = nil

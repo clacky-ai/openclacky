@@ -17,6 +17,13 @@ class KnowledgeExt < Clacky::ApiExtension
   # click, so the panel refuses to tidy up and keeps the raw transcript.
   MAX_SUMMARY_CHARS = 20_000
 
+  # AI paragraph recovery works on ~3 500-character pieces: small enough that
+  # the model never truncates, large enough that a whole chapter is a handful
+  # of calls. 80 000 characters is twenty pieces — beyond that the cost of one
+  # click stops being reasonable.
+  MAX_FORMAT_CHARS = 80_000
+  FORMAT_PIECE = 3_500
+
   # GET /api/ext/knowledge/entries
   get "/entries" do
     store = Clacky::Knowledge.store
@@ -149,12 +156,171 @@ class KnowledgeExt < Clacky::ApiExtension
     json(cases: Clacky::Knowledge.store.recall_cases)
   end
 
-  # POST /api/ext/knowledge/cases  body: { cases: ["…"] }
+  # POST /api/ext/knowledge/cases  body: { cases: ["…" | { q:, expect:, must:, forbid:, type: }] }
   # Whole-list replace: the panel keeps the order it shows.
   post "/cases" do
     list = json_body["cases"]
     error!("cases must be an array", status: 422) unless list.is_a?(Array)
-    json(cases: Clacky::Knowledge.store.save_recall_cases(list))
+    cleaned = begin
+      Clacky::Knowledge.store.save_recall_cases(list)
+    rescue ArgumentError => e
+      error!(e.message, status: 422)
+    end
+    json(cases: cleaned)
+  end
+
+  # POST /api/ext/knowledge/cases/run  body: { indexes?: [0, 3, …] }
+  # Grades the saved questions against the BM25 retriever: a case passes when
+  # every expected entry lands in the top-k that would be injected. Pure local
+  # work, no model call, so the whole list runs in milliseconds.
+  post "/cases/run", timeout: 60 do
+    store = Clacky::Knowledge.store
+    cases = store.recall_cases
+    top_k = Clacky::Knowledge.top_k
+    index = Clacky::Knowledge.index
+
+    results = picked_indexes(json_body["indexes"], cases.size).map do |i|
+      item = cases[i]
+      expect = Array(item["expect"])
+      hits = index.search(item["q"].to_s, limit: top_k)
+      matched = expect.select { |want| hits.any? { |hit| entry_matches?(want, hit, store) } }
+      status = if expect.empty? then "unchecked"
+               elsif matched.size == expect.size then "pass"
+               else "miss"
+               end
+      {
+        index: i,
+        q: item["q"].to_s,
+        type: item["type"],
+        status: status,
+        expect: expect,
+        matched: matched,
+        missing: expect - matched,
+        hits: hits.map do |hit|
+          { path: store.relative(hit.entry.path), title: hit.entry.title, score: hit.score.round(3) }
+        end
+      }
+    end
+
+    # Two tiers, each summing to its own base: recall (recalled + no_hits =
+    # total) and grading (passed + missed + unchecked = recalled). Counting the
+    # grading statuses over every question double-counted the ones that found
+    # nothing and left the four numbers unable to add up.
+    recalled = results.select { |r| r[:hits].any? }
+
+    json(
+      run_at: Time.now.utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+      top_k: top_k,
+      total: results.size,
+      recalled: recalled.size,
+      no_hits: results.size - recalled.size,
+      passed: recalled.count { |r| r[:status] == "pass" },
+      missed: recalled.count { |r| r[:status] == "miss" },
+      unchecked: recalled.count { |r| r[:status] == "unchecked" },
+      results: results
+    )
+  end
+
+  # POST /api/ext/knowledge/cases/grade  body: { indexes?: [0, 3, …] }
+  # Recall only proves the right document came back; a grounded model can still
+  # answer «中央参议员» when the entry says otherwise. This asks the question
+  # with the same passages the agent would have been given, then checks the
+  # reply against must (facts it has to state) and forbid (facts it must not
+  # state). One model call per question, so the panel sends batches.
+  post "/cases/grade", timeout: 120 do
+    store = Clacky::Knowledge.store
+    cases = store.recall_cases
+    index = Clacky::Knowledge.index
+    top_k = Clacky::Knowledge.top_k
+
+    results = picked_indexes(json_body["indexes"], cases.size).map do |i|
+      item = cases[i]
+      q = item["q"].to_s
+      must = Array(item["must"]).map { |t| t.to_s.strip }.reject(&:empty?)
+      forbid = Array(item["forbid"]).map { |t| t.to_s.strip }.reject(&:empty?)
+
+      # No rule to check against means this question can only be recall-tested;
+      # saying so is better than calling it correct.
+      if must.empty? && forbid.empty?
+        next { index: i, q: q, verdict: "unchecked", missing: [], violated: [] }
+      end
+
+      hits = index.search(q, limit: top_k)
+      result = call_llm(grading_prompt(hits, q), max_tokens: 2500)
+      unless result["success"]
+        if result["error_type"] == "not_configured"
+          error!("No chat model is configured.", status: 422, error_type: "llm_not_configured")
+        end
+        next { index: i, q: q, verdict: "error", missing: [], violated: [], error: result["error"] }
+      end
+
+      answer = result["text"].to_s
+      flat = fold_answer(answer)
+      missing = must.reject { |t| flat.include?(fold_answer(t)) }
+      violated = forbid.select { |t| flat.include?(fold_answer(t)) }
+      {
+        index: i, q: q, answer: answer,
+        verdict: missing.empty? && violated.empty? ? "correct" : "wrong",
+        missing: missing, violated: violated
+      }
+    end
+
+    answered = results.reject { |r| r[:verdict] == "unchecked" || r[:verdict] == "error" }
+    json(
+      checked_at: Time.now.utc.strftime("%Y-%m-%dT%H:%M:%SZ"),
+      total: results.size,
+      correct: answered.count { |r| r[:verdict] == "correct" },
+      wrong: answered.count { |r| r[:verdict] == "wrong" },
+      unchecked: results.count { |r| r[:verdict] == "unchecked" },
+      failed: results.count { |r| r[:verdict] == "error" },
+      results: results
+    )
+  end
+
+  # The agent-facing reminder tells the model it may call kb_search / kb_read.
+  # This call runs single-shot with no tools behind it, so that invitation makes
+  # the model reply with a tool call instead of an answer — the prompt has to
+  # rule it out and ask for prose.
+  private def grading_prompt(hits, question)
+    <<~MD.strip
+      <knowledge_base>
+      Passages retrieved from the user's knowledge base (may be partial or irrelevant).
+      Answer the question in Chinese using only these passages. Do not call tools and do
+      not output tool calls. If the passages do not contain the answer, say so plainly.
+
+      #{Clacky::Knowledge.format_hits(hits, question)}
+      </knowledge_base>
+
+      #{question}
+    MD
+  end
+
+  # A run may cover the whole set or just the rows the panel sent; unknown,
+  # duplicate and out-of-range indexes are dropped rather than raising.
+  private def picked_indexes(wanted, size)
+    return (0...size).to_a unless wanted.is_a?(Array)
+
+    wanted.map { |i| i.to_i }.select { |i| i >= 0 && i < size }.uniq
+  end
+
+  # The reply may come back in traditional characters, wrapped in quotes or
+  # split by a line break; folding those away keeps a correct answer from
+  # failing on punctuation alone.
+  private def fold_answer(text)
+    Clacky::Knowledge::T2S.convert(text.to_s)
+                        .gsub(/[\s\u3000]+/, "")
+                        .gsub(/[「」『』“”‘’"'`（）()【】\[\]{}，。、；：！？,.;:!?·—－…~]/, "")
+  end
+
+  # An expected entry may be written as a path, a path without ".md", an id or
+  # a title — the panel offers paths, but a hand-written set usually uses
+  # titles, and rejecting those would look like a retrieval failure.
+  private def entry_matches?(want, hit, store)
+    needle = want.to_s.strip.sub(/\.md\z/i, "")
+    return false if needle.empty?
+
+    rel = store.relative(hit.entry.path)
+    [rel, rel.sub(/\.md\z/i, ""), hit.entry.id.to_s, hit.entry.title.to_s].include?(needle)
   end
 
   # POST /api/ext/knowledge/transcribe  body: { audio_base64, mime_type? }
@@ -202,6 +368,43 @@ class KnowledgeExt < Clacky::ApiExtension
     json(text: result["text"])
   end
 
+  # POST /api/ext/knowledge/format  body: { text, lang? }
+  # Paragraph recovery for extracted documents. The rules in Normalizer fix the
+  # common case; this endpoint is the fallback for text a rule cannot read — a
+  # page of OCR where the paragraph breaks are semantic rather than punctuated.
+  # The model is only allowed to move whitespace, and every piece it returns is
+  # compared with its input before use: a single changed character sends that
+  # piece back to the rule-based result. Nothing it writes can reach an entry
+  # unverified.
+  post "/format", timeout: 600 do
+    b = json_body
+    text = b["text"].to_s
+    error!("text required", status: 422) if text.strip.empty?
+    error!("text too long (max #{MAX_FORMAT_CHARS} characters)", status: 422) if text.length > MAX_FORMAT_CHARS
+    error!("No chat model is configured.", status: 422, error_type: "llm_not_configured") unless agent_config
+
+    pieces = format_pieces(text)
+    rewritten = 0
+    rejected = 0
+    failed = 0
+    out = pieces.map do |piece|
+      tidied = tidy_piece(piece, b["lang"])
+      if tidied == :failed
+        failed += 1
+        Clacky::Knowledge::Normalizer.reflow(piece)
+      elsif tidied.nil?
+        rejected += 1
+        Clacky::Knowledge::Normalizer.reflow(piece)
+      else
+        rewritten += 1 if tidied != piece
+        tidied
+      end
+    end
+
+    json(text: out.join("\n\n"), rewritten: rewritten, rejected: rejected,
+         failed: failed, pieces: pieces.size)
+  end
+
   # POST /api/ext/knowledge/search  body: { query, limit? }
   # Same BM25 index the agent uses — shows what a question would retrieve.
   post "/search" do
@@ -215,7 +418,7 @@ class KnowledgeExt < Clacky::ApiExtension
       top_k: Clacky::Knowledge.top_k,
       hits: hits.map do |h|
         { path: store.relative(h.entry.path), title: h.entry.title, folder: h.entry.folder,
-          source: h.entry.source, score: h.score.round(3), text: Clacky::Knowledge.snippet(h.text) }
+          source: h.entry.source, score: h.score.round(3), text: Clacky::Knowledge.snippet(h.text, q) }
       end
     )
   end
@@ -296,17 +499,17 @@ class KnowledgeExt < Clacky::ApiExtension
 
   # One-off chat completion on the user's current model — the same card the
   # agent uses, so there is nothing extra to configure.
-  private def call_llm(prompt)
+  private def call_llm(prompt, max_tokens: 4000)
     config = agent_config
     return { "success" => false, "error_type" => "not_configured" } unless config
 
-    opts = config.client_options
+    opts = config.client_options.dup
     api_key = opts.delete(:api_key).to_s
     return { "success" => false, "error_type" => "not_configured" } if api_key.empty?
 
     require_relative "../../../client"
     client = Clacky::Client.new(api_key, **opts)
-    text = client.send_message(prompt, model: config.model_name, max_tokens: 4000).to_s.strip
+    text = client.send_message(prompt, model: config.model_name, max_tokens: max_tokens).to_s.strip
     return { "success" => false, "error" => "empty response" } if text.empty?
 
     { "success" => true, "text" => text }
@@ -336,6 +539,74 @@ class KnowledgeExt < Clacky::ApiExtension
         - 只输出整理后的正文，不要写前言、说明或引号。
 
         转写原文：
+        #{text}
+      PROMPT
+    end
+  end
+
+  # ── Paragraph recovery ─────────────────────────────────────────────────────
+
+  # One piece at a time, cut on paragraph boundaries so the model always sees
+  # whole sentences. A single paragraph longer than a piece (a 40 000-char line
+  # straight out of a PDF) is rule-reflowed first — past that length the model
+  # would start summarising instead of re-wrapping.
+  private def format_pieces(text)
+    pieces = []
+    buf = +""
+    text.split(/\n\s*\n/).each do |para|
+      para = Clacky::Knowledge::Normalizer.reflow(para) if para.length > FORMAT_PIECE
+      if !buf.empty? && buf.length + para.length > FORMAT_PIECE
+        pieces << buf
+        buf = +""
+      end
+      buf = buf.empty? ? para.dup : "#{buf}\n\n#{para}"
+    end
+    pieces << buf unless buf.strip.empty?
+    pieces
+  end
+
+  # The model's text when it reproduced the input character for character apart
+  # from whitespace, nil when it changed the wording, and :failed when the call
+  # itself did not produce anything — the panel tells the user apart.
+  private def tidy_piece(piece, lang)
+    result = call_llm(format_prompt(piece, lang), max_tokens: format_token_budget)
+    return :failed unless result["success"]
+
+    text = result["text"].to_s.strip
+    return :failed if text.empty?
+    return nil unless Clacky::Knowledge::Normalizer.same_text?(piece, text)
+
+    text
+  end
+
+  # Reasoning models spend an unpredictable share of the budget before the first
+  # output token: a 4 000-token cap came back empty on a 1 200-character page.
+  private def format_token_budget
+    ceiling = Clacky::Providers.max_output_for(agent_config && agent_config.model_name) || 16_384
+    [ceiling, 16_384].min
+  end
+
+  private def format_prompt(text, lang)
+    if lang.to_s.start_with?("en")
+      <<~PROMPT
+        The text below was extracted from a PDF or Word file, so its paragraph breaks were lost. Restore the layout:
+        - Put a blank line between paragraphs. Join lines that were split in the middle of a sentence.
+        - Do not rewrite, reword, shorten, extend or reorder anything. Every character and every punctuation mark must stay exactly as it is.
+        - Do not add headings, numbering, Markdown markers or any explanation.
+        - Output only the text itself.
+
+        Text:
+        #{text}
+      PROMPT
+    else
+      <<~PROMPT
+        下面这段文字是从 PDF / Word 里提取出来的，段落的换行已经丢失。请只做排版恢复：
+        - 在段落之间插入空行；一句话被硬换行截断的，接回同一行。
+        - 不要改写、润色、删减、补充或调整任何文字，一个字都不要变，标点也不要改。
+        - 不要添加标题、编号、Markdown 标记，也不要写任何说明文字。
+        - 直接输出整理后的文字本身。
+
+        原文：
         #{text}
       PROMPT
     end

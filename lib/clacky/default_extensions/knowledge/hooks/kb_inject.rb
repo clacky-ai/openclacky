@@ -34,7 +34,7 @@ Clacky::ExtensionHookRegistry.add do |user_input, agent, context|
 
     agent.history.append(
       role: "user",
-      content: Clacky::Knowledge.reminder(hits),
+      content: Clacky::Knowledge.reminder(hits, question),
       system_injected: true,
       knowledge_recall: true,
       task_id: context&.dig(:run_id).to_i

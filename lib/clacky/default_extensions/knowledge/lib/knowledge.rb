@@ -3,6 +3,7 @@
 require_relative "store"
 require_relative "index"
 require_relative "stats"
+require_relative "normalizer"
 
 module Clacky
   # Shared entry point for the knowledge extension's hook and tools.
@@ -10,6 +11,10 @@ module Clacky
     DEFAULT_ROOT = "~/.clacky/knowledge"
     DEFAULT_TOP_K = 10
     SNIPPET_CHARS = 400
+    # Chunks run to 600 chars, so a 400-char window can cut the one sentence
+    # that answers the question. When the matched term sits past the window,
+    # slide it right instead of widening it — same token cost either way.
+    SNIPPET_LEAD = 80
     @mutex = Mutex.new
 
     class << self
@@ -66,26 +71,41 @@ module Clacky
       end
 
       # "[K1] title · folder: 书/章 · source: … (id: …)\nsnippet"
-      def format_hits(hits)
+      def format_hits(hits, question = nil)
         hits.each_with_index.map do |h, i|
           e = h.entry
           head = ["[K#{i + 1}] #{e.title}", (e.folder.to_s.empty? ? nil : "folder: #{e.folder}"), e.source && "source: #{e.source}"].compact.join(" · ")
-          "#{head} (id: #{e.id})\n#{snippet(h.text)}"
+          "#{head} (id: #{e.id})\n#{snippet(h.text, question)}"
         end.join("\n\n")
       end
 
-      def snippet(text)
-        text.length > SNIPPET_CHARS ? "#{text[0, SNIPPET_CHARS]}…" : text
+      def snippet(text, question = nil)
+        text = text.to_s
+        return text if text.length <= SNIPPET_CHARS
+
+        at = match_offset(text, question)
+        from = at && at >= SNIPPET_CHARS ? [at - SNIPPET_LEAD, text.length - SNIPPET_CHARS].min : 0
+        body = text[from, SNIPPET_CHARS]
+        body = "#{body}…" if from + SNIPPET_CHARS < text.length
+        from > 0 ? "…#{body}" : body
       end
 
-      def reminder(hits)
+      private def match_offset(text, question)
+        terms = Index.tokenize(question.to_s.gsub(Index::QUESTION_FILLERS, " ")).uniq
+        return nil if terms.empty?
+
+        haystack = T2S.convert(text).downcase
+        terms.map { |t| haystack.index(t) }.compact.min
+      end
+
+      def reminder(hits, question = nil)
         <<~MD.strip
           <knowledge_base>
           Passages auto-retrieved from the user's knowledge base for this question (may be partial or irrelevant).
           Ground your answer in them; the [K1] labels are for your reference only — never write them in the reply. If they are not enough, call kb_search with other keywords or kb_read for the full document.
           Do not invent facts the knowledge base does not support; say so when nothing relevant is found.
 
-          #{format_hits(hits)}
+          #{format_hits(hits, question)}
           </knowledge_base>
         MD
       end

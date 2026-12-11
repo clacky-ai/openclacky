@@ -31,7 +31,7 @@ module Clacky
         hits = Clacky::Knowledge.index.search(query, limit: limit.to_i.clamp(1, 20))
         return { count: 0, results: "No matching passages. Try other keywords; do not invent an answer." } if hits.empty?
 
-        { count: hits.size, results: Clacky::Knowledge.format_hits(hits) }
+        { count: hits.size, results: Clacky::Knowledge.format_hits(hits, query) }
       end
     end
   end
