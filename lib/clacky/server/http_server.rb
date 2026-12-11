@@ -5204,7 +5204,15 @@ module Clacky
           if target_id.empty? || !@registry.ensure(target_id)
             return json_response(res, 422, { ok: false, error: "Binding session not found" })
           end
-          fields[:bind_session_id] = target_id
+          # Setup sessions are disposable shells the Web UI opens to run a skill
+          # (channels panel, /onboard). Bonding a chat to one would drop every
+          # later message into the setup transcript, so ignore the request and
+          # let the first inbound message start a fresh session.
+          if setup_session?(target_id)
+            fields.delete(:bind_session_id)
+          else
+            fields[:bind_session_id] = target_id
+          end
         end
 
         # Record when the token was last updated so clients can detect re-login
@@ -5241,6 +5249,13 @@ module Clacky
         json_response(res, 200, { ok: true, instance_id: resolved_id })
       rescue StandardError => e
         json_response(res, 422, { ok: false, error: e.message })
+      end
+
+      # Setup sessions are throwaway shells opened by the Web UI, never a
+      # conversation the user picked to keep.
+      private def setup_session?(session_id)
+        session = @registry.get(session_id)
+        session && session[:agent]&.source.to_s == "setup"
       end
 
       # POST /api/channels/qq/qr/start

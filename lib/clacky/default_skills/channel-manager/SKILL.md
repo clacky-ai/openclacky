@@ -58,6 +58,11 @@ disable or credential-only maintenance. When explicitly configuring an account
 without binding this conversation, omit `bind_session_id` and run scripts with
 `CLACKY_SESSION_ID` unset. Outside a session, omit the field.
 
+Sessions with `source=setup` (the throwaway conversation the Web UI opens from
+the channels panel) are never bondable: the server drops `bind_session_id` for
+them and the chat's first message starts a fresh session. That is expected —
+don't retry the bind.
+
 ---
 
 ## Multiple instances per platform
