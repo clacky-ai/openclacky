@@ -676,38 +676,51 @@ RSpec.describe Clacky::Providers do
       end
     end
 
-    context "Kimi Code (Coding Plan) — separate from PAYG Kimi" do
-      # The subscription-billed Coding Plan endpoint is its own preset, not
-      # an endpoint_variant of "kimi" — different domain (api.kimi.com vs
-      # api.moonshot.{cn,ai}), different model alias (kimi-for-coding vs
-      # kimi-k3/k2.7-code/k2.6), different transport (anthropic-messages vs
-      # openai-completions). These tests guard that the routing actually
-      # discriminates instead of folding into the PAYG preset.
-      it "recognises the canonical /coding base URL" do
+    context "Kimi Code subscription endpoint — second endpoint of the PAYG preset" do
+      # The subscription endpoint is declared in the "kimi" preset's oauth
+      # block rather than as its own preset: same vendor, and a saved row must
+      # still resolve to a single provider card. What differs is the base URL,
+      # the model alias and the transport — these tests guard that the routing
+      # discriminates on those.
+      it "maps the canonical /coding base URL back to the kimi preset" do
         expect(described_class.find_by_base_url("https://api.kimi.com/coding"))
-          .to eq("kimi-coding")
+          .to eq("kimi")
       end
 
-      it "recognises the OpenAI-compat /coding/v1 sub-path" do
+      it "maps the OpenAI-compat /coding/v1 sub-path to the same preset" do
         # find_by_base_url uses prefix matching, so the OpenAI-compat URL
         # documented for Roo Code et al. resolves to the same preset.
         expect(described_class.find_by_base_url("https://api.kimi.com/coding/v1"))
-          .to eq("kimi-coding")
+          .to eq("kimi")
       end
 
-      it "is anthropic-messages — not openai-completions like PAYG kimi" do
-        expect(described_class.api_type("kimi-coding")).to eq("anthropic-messages")
-        expect(described_class.api_type("kimi"))
-          .to eq("openai-completions") # sanity: PAYG preset stays as it was
+      it "routes the subscription alias to anthropic-messages" do
+        expect(described_class.api_type_for_model("kimi", "kimi-for-coding"))
+          .to eq("anthropic-messages")
       end
 
-      it "uses the kimi-for-coding model alias as the only registered model" do
-        expect(described_class.models("kimi-coding")).to eq(["kimi-for-coding"])
-        expect(described_class.default_model("kimi-coding")).to eq("kimi-for-coding")
+      it "keeps PAYG aliases on openai-completions" do
+        expect(described_class.api_type_for_model("kimi", "kimi-k3"))
+          .to eq("openai-completions")
+      end
+
+      it "keeps the subscription model list on the oauth block" do
+        oauth = described_class.oauth_config("kimi")
+
+        expect(oauth["models"]).to eq(["kimi-for-coding"])
+        expect(oauth["default_model"]).to eq("kimi-for-coding")
+        expect(oauth["base_url"]).to eq("https://api.kimi.com/coding")
+      end
+
+      it "resolves the subscription endpoint to its oauth config" do
+        expect(described_class.oauth_config_for_base_url("https://api.kimi.com/coding")["api"])
+          .to eq("anthropic-messages")
+        expect(described_class.oauth_config_for_base_url("https://api.moonshot.cn/v1")).to be_nil
+        expect(described_class.oauth_config_for_base_url(nil)).to be_nil
       end
 
       it "supports vision (K2.6 backend handles image input)" do
-        expect(described_class.supports?("kimi-coding", :vision)).to be true
+        expect(described_class.supports?("kimi", :vision)).to be(true)
       end
     end
 
@@ -919,6 +932,54 @@ RSpec.describe Clacky::Providers do
     it "returns nil for nil or empty model name" do
       expect(described_class.max_output_for(nil)).to be_nil
       expect(described_class.max_output_for("")).to be_nil
+    end
+  end
+
+  describe ".oauth?" do
+    it "is true for providers that ship a device-code login" do
+      expect(described_class.oauth?("kimi")).to be(true)
+    end
+
+    it "is false for API-key providers" do
+      expect(described_class.oauth?("anthropic")).to be(false)
+      expect(described_class.oauth?("openai")).to be(false)
+    end
+
+    it "is false for unknown or nil ids" do
+      expect(described_class.oauth?("nope")).to be(false)
+      expect(described_class.oauth?(nil)).to be(false)
+    end
+  end
+
+  describe ".oauth_config" do
+    it "returns the device-code block for a subscription provider" do
+      config = described_class.oauth_config("kimi")
+
+      expect(config["flow"]).to eq("device_code")
+      expect(config["client_id"]).not_to be_empty
+      expect(config["storage"]).to eq("kimi-code")
+      expect(config["subscription_probe"]).to include("/me")
+      expect(config["subscription_inactive"]).to eq("user_level_name" => ["Free"])
+      expect(config["plan_url"]).to eq("https://www.kimi.com/membership/pricing")
+    end
+
+    it "returns nil for providers without a login block" do
+      expect(described_class.oauth_config("anthropic")).to be_nil
+    end
+
+    it "lets the environment override the auth host" do
+      stub_const("ENV", ENV.to_h.merge("KIMI_CODE_OAUTH_HOST" => "https://auth.staging.example.com"))
+      allow(ENV).to receive(:[]).and_call_original
+      allow(ENV).to receive(:[]).with("KIMI_CODE_OAUTH_HOST").and_return("https://auth.staging.example.com")
+      allow(ENV).to receive(:[]).with("KIMI_OAUTH_HOST").and_return(nil)
+
+      expect(described_class.oauth_config("kimi")["auth_host"]).to eq("https://auth.staging.example.com")
+    end
+
+    it "does not mutate the frozen preset" do
+      described_class.oauth_config("kimi")["client_id"] = "tampered"
+
+      expect(described_class::PRESETS["kimi"]["oauth"]["client_id"]).not_to eq("tampered")
     end
   end
 end

@@ -1809,7 +1809,16 @@
             <div id="model-modal-promo-hint" class="provider-promo-hint" data-index="modal"></div>
           </div>
 
-          <label class="model-field">
+          <div class="model-auth-tabs" id="model-modal-auth-tabs" style="display:none">
+            <div class="segmented-control">
+              <button class="segmented-control__btn" type="button" data-auth-tab="subscription" data-i18n="settings.models.auth.tab.subscription">Subscription</button>
+              <button class="segmented-control__btn" type="button" data-auth-tab="key" data-i18n="settings.models.auth.tab.key">API Key</button>
+            </div>
+          </div>
+
+          <div class="model-field model-oauth-panel" id="model-modal-oauth-panel" style="display:none"></div>
+
+          <label class="model-field" id="model-modal-baseurl-field">
             <span class="field-label" data-i18n="settings.models.field.baseurl">Base URL</span>
             <div class="base-url-combobox" id="model-modal-baseurl-combobox">
               <input type="text" id="model-modal-baseurl" class="field-input base-url-input" placeholder="https://api.openai.com/v1" autocomplete="off">
@@ -1822,7 +1831,7 @@
             </div>
           </label>
 
-          <label class="model-field">
+          <label class="model-field" id="model-modal-apikey-field">
             <span class="field-label">
               <span data-i18n="settings.models.field.apikey">API Key</span>
               <a class="get-apikey-link" id="model-modal-apikey-link" href="#" target="_blank" rel="noopener" style="display:none">
@@ -1851,7 +1860,7 @@
             </span>
           </label>
 
-          <label class="model-field">
+          <label class="model-field" id="model-modal-model-field">
             <span class="field-label" data-i18n="settings.models.field.model">Model</span>
             <div class="model-name-combobox" id="model-modal-model-combobox">
               <input type="text" id="model-modal-model" class="field-input model-name-input" data-i18n-placeholder="settings.models.field.modelPlaceholder" placeholder="Type or pick a model" autocomplete="off">
@@ -2178,6 +2187,8 @@
 <script src="/features/new-session/view.js"></script>
 <script src="/features/model-tester/store.js"></script>
 <script src="/features/model-tester/view.js"></script>
+<script src="/features/model-oauth/store.js"></script>
+<script src="/features/model-oauth/view.js"></script>
 <script src="/settings.js"></script>
 <script src="/features/billing/store.js"></script>
 <script src="/features/billing/view.js"></script>

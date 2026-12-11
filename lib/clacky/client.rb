@@ -823,10 +823,17 @@ module Clacky
           if @provider_id == Clacky::Providers::OPENROUTER_ID
             conn.headers["Authorization"] = "Bearer #{@api_key}"
           end
-          # Moonshot's Kimi Code (Coding Plan) endpoint enforces a User-Agent
-          # prefix whitelist limited to first-party coding agents.
-          if @provider_id == Clacky::Providers::KIMI_CODING_ID
-            conn.headers["User-Agent"] = "claude-cli/1.0.51 (external, cli)"
+          # Subscription endpoints may demand a first-party coding-agent
+          # User-Agent and take the token as a Bearer credential. Both come
+          # from the provider's oauth block rather than the provider identity:
+          # the same provider can serve key mode on one domain and
+          # subscription mode on another.
+          oauth = Clacky::Providers.oauth_config_for_base_url(@base_url)
+          if oauth
+            conn.headers["User-Agent"] = oauth["user_agent"] if oauth["user_agent"]
+            # OAuth subscription tokens are Bearer credentials; the api_key
+            # header stays populated so static API-key setups keep working.
+            conn.headers["Authorization"] = "Bearer #{@api_key}"
           end
           conn.options.timeout      = @read_timeout || 300
           conn.options.open_timeout = 10

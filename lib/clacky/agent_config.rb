@@ -749,7 +749,7 @@ module Clacky
     def client_options
       entry = current_model
       {
-        api_key: api_key,
+        api_key: resolved_api_key(entry),
         base_url: base_url,
         model: model_name,
         anthropic_format: anthropic_format?,
@@ -757,6 +757,27 @@ module Clacky
         provider_id: provider_id_for(entry),
         capabilities: entry && entry["capabilities"]
       }
+    end
+
+    # OAuth-backed entries persist an empty api_key — the access token lives in
+    # the credential store, not the YAML. Resolving it here keeps agent, CLI and
+    # the web connection test on one path. A missing or unreadable grant falls
+    # back to the stored key so the caller surfaces the upstream 401 instead of
+    # silently sending an empty credential.
+    #
+    # The entry's own base_url decides whether it is subscription-backed: the
+    # provider id cannot tell the two modes apart once a provider offers both
+    # (Kimi serves key mode and subscription mode on different domains).
+    def resolved_api_key(entry)
+      if entry && Clacky::Providers.oauth_config_for_base_url(entry["base_url"])
+        provider_id = provider_id_for(entry)
+        if provider_id
+          token = Clacky::OAuth::Registry.token_manager(provider_id).access_token
+          return token unless token.to_s.empty?
+        end
+      end
+
+      api_key
     end
 
     # Resolve the provider id for a model entry. An explicit `provider_id`

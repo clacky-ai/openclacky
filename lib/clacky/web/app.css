@@ -9811,6 +9811,175 @@ a.msg-mention-badge:hover { text-decoration: underline; }
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* ── Provider OAuth login (subscription sign-in) ─────────────────────────── */
+/* Not a form field: the panel is a surface, so it must read as a different
+   way in than the API Key input above. */
+.model-oauth-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5625rem;
+}
+.model-oauth-card {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.6875rem;
+  min-width: 0;
+  min-height: 6.5rem;
+  padding: 0.8125rem 0.875rem;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--color-bg-hover) 55%, var(--color-bg-secondary));
+  animation: oauth-fade 0.16s ease;
+}
+@keyframes oauth-fade {
+  from { opacity: 0; transform: translateY(-2px); }
+  to   { opacity: 1; transform: none; }
+}
+.model-oauth-head {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+}
+.model-oauth-icon {
+  flex-shrink: 0;
+  width: 0.9375rem;
+  height: 0.9375rem;
+  margin-top: 0.125rem;
+  color: var(--color-text-secondary);
+}
+.model-oauth-icon.model-oauth-icon-warn { color: var(--color-warning-text); }
+.model-oauth-badge-ok {
+  flex-shrink: 0;
+  width: 1rem;
+  height: 1rem;
+  margin-top: 0.0625rem;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--color-success);
+  color: #fff;
+}
+.model-oauth-badge-ok svg { width: 0.625rem; height: 0.625rem; }
+.model-oauth-title {
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--color-text-primary);
+  line-height: 1.45;
+}
+.model-oauth-desc {
+  margin-top: 0.125rem;
+  font-size: 0.75rem;
+  line-height: 1.55;
+  color: var(--color-text-tertiary);
+}
+/* Method selector for providers that offer both a subscription login and an
+   API key. Centred and slightly tighter than the shared control so it reads as
+   a switch between two modes rather than a page-level filter. */
+.model-auth-tabs {
+  display: flex;
+  justify-content: center;
+  margin-top: -0.25rem;
+}
+.model-auth-tabs .segmented-control {
+  padding: 2px;
+  border-radius: 7px;
+}
+.model-oauth-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 0.375rem 0.75rem;
+  min-height: 1.125rem;
+  margin-top: auto;
+}
+.model-oauth-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  color: var(--color-text-secondary);
+}
+.model-oauth-spinner {
+  width: 0.6875rem;
+  height: 0.6875rem;
+  flex-shrink: 0;
+  border: 1.5px solid color-mix(in srgb, var(--color-text-tertiary) 30%, transparent);
+  border-top-color: var(--color-accent-primary);
+  border-radius: 50%;
+  animation: oauth-spin 0.7s linear infinite;
+}
+@keyframes oauth-spin { to { transform: rotate(360deg); } }
+.model-oauth-links { display: inline-flex; align-items: center; gap: 0.875rem; }
+.model-oauth-meta {
+  font-size: 0.6875rem;
+  color: var(--color-text-tertiary);
+  font-variant-numeric: tabular-nums;
+}
+/* A warning weight needs both classes: the bare meta rule above would win. */
+.model-oauth-meta.model-oauth-meta-warn { color: var(--color-warning-text); font-weight: 500; }
+.model-oauth-link {
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: none;
+}
+.model-oauth-link:hover {
+  color: var(--color-text-primary);
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+.btn-oauth {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  width: 100%;
+  background: var(--color-button-primary);
+  color: #fff;
+  border: none;
+  border-radius: var(--radius-sm);
+  padding: 0.4375rem 0.875rem;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: var(--shadow-xs);
+  transition: background var(--transition-fast), box-shadow var(--transition-fast);
+}
+.btn-oauth:hover { background: var(--color-button-primary-hover); box-shadow: var(--shadow-md); }
+.btn-oauth-soft {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.1875rem 0.625rem;
+  border-radius: 6px;
+  background: color-mix(in srgb, var(--color-warning-text) 10%, transparent);
+  color: var(--color-warning-text);
+  border: none;
+  font-size: 0.75rem;
+  font-weight: 500;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background var(--transition-fast);
+}
+.btn-oauth-soft:hover { background: color-mix(in srgb, var(--color-warning-text) 18%, transparent); }
+.model-card-grid-model-oauth {
+  font-family: inherit;
+  align-items: center;
+  gap: 0.25rem;
+}
+.model-card-grid-model-oauth svg { flex-shrink: 0; opacity: 0.7; }
+/* Explains why the footer's Save button is inert while login is pending. */
+.modal-footer-hint {
+  margin-right: auto;
+  font-size: 0.75rem;
+  color: var(--color-text-tertiary);
+}
+
 .model-card-grid-remark {
   display: flex;
   align-items: baseline;
