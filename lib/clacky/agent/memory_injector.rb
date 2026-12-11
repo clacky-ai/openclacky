@@ -106,7 +106,7 @@ module Clacky
         lite = @config.lite_model_config_for_current
         if lite
           Clacky::Client.new(
-            lite["api_key"],
+            @config.resolved_api_key(lite),
             base_url: lite["base_url"],
             model: model,
             anthropic_format: lite["anthropic_format"] == true,
@@ -114,7 +114,7 @@ module Clacky
           )
         else
           Clacky::Client.new(
-            @config.api_key,
+            @config.resolved_api_key(@config.current_model),
             base_url: @config.base_url,
             model: model,
             anthropic_format: @config.anthropic_format?,

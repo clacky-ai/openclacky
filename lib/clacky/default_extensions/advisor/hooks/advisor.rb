@@ -221,7 +221,7 @@ module Clacky
           entry = @agent.config.find_model_by_name_and_url(name)
           if entry
             Clacky::Client.new(
-              entry["api_key"],
+              @agent.config.resolved_api_key(entry),
               base_url: entry["base_url"],
               model: entry["model"],
               anthropic_format: entry["anthropic_format"] == true

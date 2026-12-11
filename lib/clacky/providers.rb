@@ -320,11 +320,11 @@ module Clacky
         "models" => ["kimi-k3.1-pro", "kimi-k3.1-pro-highspeed", "kimi-k3", "kimi-k2.7-code", "kimi-k2.7-code-highspeed", "kimi-k2.6"],
         # Moonshot operates two regional endpoints with identical APIs & model
         # lineup — mainland China (.cn) and international (.ai). These are the
-        # pay-as-you-go Open Platform endpoints; the subscription-billed
-        # Coding Plan lives at api.kimi.com/coding with the unified
-        # `kimi-for-coding` model alias and is exposed as a separate
-        # top-level "kimi-coding" preset (different domain, distinct billing
-        # model, marketed by Moonshot as the standalone Kimi Code product).
+        # pay-as-you-go Open Platform endpoints. The subscription-billed
+        # Coding Plan is the same vendor under a different domain, protocol
+        # and model alias, so it is declared as the `oauth` block below
+        # rather than a second preset — one "Kimi" entry in the picker,
+        # auth method chosen by a tab.
         # Listing both PAYG variants here lets find_by_base_url identify
         # either one as provider "kimi", so downstream capability checks,
         # fallback chains, and provider-specific behaviours work regardless
@@ -336,16 +336,21 @@ module Clacky
         # k3.1-pro / k3 / k2.7-code / k2.6 are multimodal; legacy k2 text-only models need model_capabilities override if added.
         "capabilities" => { "vision" => true }.freeze,
         "default_ocr_model" => "kimi-k3",
-        "website_url" => "https://platform.moonshot.cn/console/api-keys"
-      }.freeze,
-
-      "kimi-coding" => {
-        "name" => "Kimi Code (Coding Plan)",
-        # Subscription-billed Kimi Code endpoint — separate product from the
-        # PAYG Moonshot Open Platform (api.moonshot.cn/v1 / .ai/v1). Uses the
-        # unified `kimi-for-coding` model alias which the Coding Plan backend
-        # routes to the appropriate K2 variant (Kimi-k2.6 today; 262K context,
-        # 32K max output, supports vision/video/reasoning).
+        "website_url" => "https://platform.moonshot.cn/console/api-keys",
+        # Subscription login (OAuth device authorization grant) as an
+        # alternative to an API key. Credentials live in
+        # ~/.clacky/oauth/kimi-code.json, never in config.yml; a stored entry
+        # only carries `api_key: ""` as a placeholder plus `oauth: true`.
+        # Endpoint contract verified against Moonshot's own kimi-cli
+        # (KLIP-14): public client, no secret, and every token request must
+        # identify the calling device or the backend rejects it.
+        #
+        # The connection keys describe what a subscription row talks to.
+        # Kimi Code is a separate product from the PAYG Open Platform: its
+        # own domain, its own protocol, one unified model alias
+        # (`kimi-for-coding`, routed by the backend to the current K2
+        # variant — 262K context, 32K output, vision/video/reasoning), and
+        # subscription billing instead of per-token.
         #
         # Why anthropic-messages: Moonshot exposes the Coding Plan via two
         # URLs on the same domain — an Anthropic-format endpoint at
@@ -353,28 +358,38 @@ module Clacky
         # and an OpenAI-compatible endpoint at api.kimi.com/coding/v1 (used
         # by Roo Code etc.). We route through anthropic-messages so
         # cache_control fields round-trip byte-for-byte (the OpenAI shim is
-        # lossy for cache_control semantics — see OpenRouter preset below
-        # for the same reason). Verified against the live endpoint: response
-        # payload includes cache_creation_input_tokens / cache_read_input_tokens,
-        # so the cache layer is real on this backend.
-        #
-        # User-Agent gate: this endpoint enforces a UA-prefix whitelist
-        # limited to first-party coding agents (Kimi CLI, Claude Code, Roo
-        # Code, Kilo Code, ...). Requests carrying openclacky's default
-        # Faraday UA are rejected with HTTP 403 access_terminated_error.
-        # Client#anthropic_connection injects a Claude Code-shaped UA when
-        # @provider_id == "kimi-coding" — see the comment in client.rb for
-        # the policy rationale.
+        # lossy for cache_control semantics — see the OpenRouter preset for
+        # the same reason). Verified against the live endpoint: the response
+        # payload includes cache_creation_input_tokens /
+        # cache_read_input_tokens, so the cache layer is real on this backend.
         #
         # Source: https://www.kimi.com/code/docs/third-party-tools/other-coding-agents.html
-        "base_url" => "https://api.kimi.com/coding",
-        "api" => "anthropic-messages",
-        "default_model" => "kimi-for-coding",
-        "models" => ["kimi-for-coding"],
-        # K2.6 backend behind the alias is multimodal (image + video input,
-        # reasoning). Same vision capability as the PAYG kimi preset.
-        "capabilities" => { "vision" => true }.freeze,
-        "website_url" => "https://www.kimi.com/code"
+        "oauth" => {
+          "flow"                  => "device_code",
+          "client_id"             => "17e5f671-d194-4dfb-9706-5516cb48c098",
+          "auth_host"             => "https://auth.kimi.com",
+          "auth_host_env"         => %w[KIMI_CODE_OAUTH_HOST KIMI_OAUTH_HOST].freeze,
+          "storage"               => "kimi-code",
+          "device_headers"        => { "X-Msh-Platform" => "kimi_cli" }.freeze,
+          # /models answers 200 to free accounts too, so it cannot tell a
+          # subscription apart from a bare login. /me carries the account
+          # level, and "Free" is the only value observed on unsubscribed
+          # accounts. Verified against the live endpoint.
+          "subscription_probe"    => "https://api.kimi.com/coding/v1/me",
+          "subscription_inactive" => { "user_level_name" => %w[Free] }.freeze,
+          # Plans are sold on the website account, not on the API platform the
+          # base_url points at — the two are separate accounts entirely.
+          "plan_url"              => "https://www.kimi.com/membership/pricing",
+          "base_url"              => "https://api.kimi.com/coding",
+          "api"                   => "anthropic-messages",
+          "default_model"         => "kimi-for-coding",
+          "models"                => ["kimi-for-coding"].freeze,
+          # This endpoint enforces a UA-prefix whitelist limited to
+          # first-party coding agents (Kimi CLI, Claude Code, Roo Code,
+          # Kilo Code, ...). Requests carrying openclacky's default Faraday
+          # UA are rejected with HTTP 403 access_terminated_error.
+          "user_agent"            => "claude-cli/1.0.51 (external, cli)"
+        }.freeze
       }.freeze,
 
       "minimax" => {
@@ -747,7 +762,6 @@ module Clacky
     DEEPSEEKV4_ID     = "deepseekv4"
     GLM_ID            = "glm"
     KIMI_ID           = "kimi"
-    KIMI_CODING_ID    = "kimi-coding"
     MINIMAX_ID        = "minimax"
     ANTHROPIC_ID      = "anthropic"
     OPENAI_ID         = "openai"
@@ -791,6 +805,34 @@ module Clacky
       # @return [String] The name with any routing alias removed
       def upstream_model_name(model)
         model.to_s.sub(ALIAS_PREFIX, "")
+      end
+
+      # Whether a provider authenticates through an OAuth subscription login
+      # rather than an API key. Entries for such providers persist with an empty
+      # api_key; the access token is resolved at request time.
+      # @param provider_id [String] The provider identifier
+      # @return [Boolean]
+      def oauth?(provider_id)
+        preset = PRESETS[provider_id.to_s]
+        !!(preset && preset["oauth"])
+      end
+
+      # OAuth parameters for a provider, environment overrides applied.
+      # @param provider_id [String] The provider identifier
+      # @return [Hash, nil] OAuth config, or nil when the provider has no OAuth flow
+      def oauth_config(provider_id)
+        preset = PRESETS[provider_id.to_s]
+        config = preset && preset["oauth"]
+        return nil unless config
+
+        resolved = config.dup
+        Array(config["auth_host_env"]).each do |name|
+          value = ENV[name].to_s.strip
+          next if value.empty?
+          resolved["auth_host"] = value
+          break
+        end
+        resolved
       end
 
       # Check if a provider preset exists
@@ -879,6 +921,14 @@ module Clacky
             end
           end
           return matched[1] if matched
+        end
+
+        # A subscription endpoint speaks a different protocol than the same
+        # vendor's pay-per-token endpoint, and its model aliases exist only
+        # there — so the alias alone identifies the route.
+        oauth = preset["oauth"]
+        if oauth.is_a?(Hash) && model_name && Array(oauth["models"]).include?(model_name.to_s)
+          return oauth["api"] || preset["api"]
         end
 
         preset["api"]
@@ -1081,6 +1131,28 @@ module Clacky
         preset&.dig("fallback_models", model)
       end
 
+      # OAuth config of the provider that owns this base_url, if any.
+      #
+      # Subscription and key modes of the same provider can live on different
+      # domains with different protocols (Kimi: api.moonshot.cn/v1 vs
+      # api.kimi.com/coding), so a stored row cannot recover the mode from the
+      # provider id alone — the URL is the only surviving evidence.
+      # @param base_url [String, nil] the configured base_url
+      # @return [Hash, nil] the raw oauth block, or nil when the URL is not a
+      #   subscription endpoint
+      def oauth_config_for_base_url(base_url)
+        return nil if base_url.nil? || base_url.to_s.empty?
+        normalized = base_url.to_s.chomp("/")
+        PRESETS.each_value do |preset|
+          oauth = preset["oauth"]
+          next unless oauth.is_a?(Hash)
+          endpoint = oauth["base_url"].to_s.chomp("/")
+          next if endpoint.empty?
+          return oauth if normalized == endpoint || normalized.start_with?("#{endpoint}/")
+        end
+        nil
+      end
+
       # Find provider ID by base URL.
       # Matches if the given URL starts with the provider's base_url (after normalisation),
       # so both exact matches and sub-path variants (e.g. "/v1") are recognised.
@@ -1092,6 +1164,10 @@ module Clacky
       # N entry URLs. Without this, users configured with a non-default
       # variant fall back to the "unknown provider" path and miss capability
       # enforcement (see C-5563).
+      #
+      # An `oauth` block declares a second connection for the same provider
+      # (subscription login), so its base_url is matched too — otherwise a
+      # subscription row would resolve to no provider at all.
       # @param base_url [String] The base URL to look up
       # @return [String, nil] The provider ID or nil if not found
       def find_by_base_url(base_url)
@@ -1106,6 +1182,7 @@ module Clacky
           if variants.is_a?(Array)
             variants.each { |v| candidates << v["base_url"] if v.is_a?(Hash) }
           end
+          candidates << preset["oauth"]["base_url"] if preset["oauth"].is_a?(Hash)
           candidates.compact.uniq.any? do |candidate|
             preset_base = candidate.to_s.chomp("/")
             next false if preset_base.empty?

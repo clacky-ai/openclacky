@@ -1400,9 +1400,11 @@ module Clacky
 
     private def think
       # Check API key before starting progress indicator
-      if @client.instance_variable_get(:@api_key).nil? || @client.instance_variable_get(:@api_key).empty?
-        @ui&.show_error("API key is not configured! Please run /config to set up your API key.")
-        raise AgentError, "API key is not configured"
+      api_key = @client.instance_variable_get(:@api_key)
+      if api_key.nil? || api_key.empty?
+        hint = @config.missing_credential_hint
+        @ui&.show_error(hint)
+        raise AgentError, hint
       end
 
       # Ensure a thinking progress indicator is live for the duration of this
@@ -2413,8 +2415,11 @@ module Clacky
 
       # Create new client for subagent
       subagent_entry = subagent_config.current_model
+      # Subscription rows persist an empty api_key; resolved_api_key() pulls the
+      # access token from the credential store so the subagent is not born
+      # credential-less.
       subagent_client = Clacky::Client.new(
-        subagent_config.api_key,
+        subagent_config.resolved_api_key(subagent_entry),
         base_url: subagent_config.base_url,
         model: subagent_config.model_name,
         anthropic_format: subagent_config.anthropic_format?,

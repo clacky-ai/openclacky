@@ -1635,8 +1635,9 @@ module Clacky
 
         if !config.models_configured?
           show_warning("No models configured! Please run /config to set up your models and API keys.")
-        elsif config.api_key.nil? || config.api_key.empty?
-          show_warning("API key is not configured! Please run /config to set up your API key.")
+        else
+          credential = config.resolved_api_key(config.current_model)
+          show_warning(config.missing_credential_hint) if credential.nil? || credential.empty?
         end
       end
 

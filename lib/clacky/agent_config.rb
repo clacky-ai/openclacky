@@ -749,7 +749,7 @@ module Clacky
     def client_options
       entry = current_model
       {
-        api_key: api_key,
+        api_key: resolved_api_key(entry),
         base_url: base_url,
         model: model_name,
         anthropic_format: anthropic_format?,
@@ -757,6 +757,42 @@ module Clacky
         provider_id: provider_id_for(entry),
         capabilities: entry && entry["capabilities"]
       }
+    end
+
+    # OAuth-backed entries persist an empty api_key — the access token lives in
+    # the credential store, not the YAML. Resolving it here keeps agent, CLI and
+    # the web connection test on one path. A missing or unreadable grant falls
+    # back to the stored key so the caller surfaces the upstream 401 instead of
+    # silently sending an empty credential.
+    #
+    # The entry's own base_url decides whether it is subscription-backed: the
+    # provider id cannot tell the two modes apart once a provider offers both
+    # (Kimi serves key mode and subscription mode on different domains).
+    def resolved_api_key(entry)
+      if entry && Clacky::Providers.oauth_config_for_base_url(entry["base_url"])
+        provider_id = provider_id_for(entry)
+        if provider_id
+          token = Clacky::OAuth::Registry.token_manager(provider_id).access_token
+          return token unless token.to_s.empty?
+        end
+      end
+
+      entry_key = entry && entry["api_key"]
+      return entry_key unless entry_key.to_s.empty?
+
+      # Virtual lite rows carry no key of their own; the primary's key is theirs to borrow.
+      api_key
+    end
+
+    # Why a row can end up credential-less, in the user's own terms: a
+    # subscription row keeps its token in the OAuth store, so pointing that user
+    # at /config sends them somewhere that cannot fix it.
+    def missing_credential_hint
+      if Clacky::Providers.oauth_config_for_base_url(base_url)
+        "Subscription login expired. Re-authorize this provider under Settings → Models."
+      else
+        "API key is not configured! Please run /config to set up your API key."
+      end
     end
 
     # Resolve the provider id for a model entry. An explicit `provider_id`

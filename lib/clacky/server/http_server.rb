@@ -291,6 +291,9 @@ module Clacky
         @ws_clients      = {}   # session_id => [WebSocketConnection, ...]
         @all_ws_conns    = []   # every connected WS client, regardless of session subscription
         @ws_mutex        = Mutex.new
+        # In-flight OAuth device authorizations: flow_id => device code + deadline.
+        @oauth_flows     = {}
+        @oauth_mutex     = Mutex.new
         @task_admission_mutex = Mutex.new
         # Version cache: { latest: "x.y.z", checked_at: Time }
         @version_cache   = nil
@@ -757,6 +760,11 @@ module Clacky
         when ["POST",   "/api/config/models"] then api_add_model(req, res)
         when ["POST",   "/api/config/test"]   then api_test_config(req, res)
         when ["POST",   "/api/config/models/list"] then api_list_models(req, res)
+        when ["GET",    "/api/config/oauth"]  then api_oauth_status(req, res)
+        when ["POST",   "/api/config/oauth/start"] then api_oauth_start(req, res)
+        when ["POST",   "/api/config/oauth/poll"]  then api_oauth_poll(req, res)
+        when ["POST",   "/api/config/oauth/probe"] then api_oauth_probe(req, res)
+        when ["DELETE", "/api/config/oauth"]  then api_oauth_logout(req, res)
         when ["POST",   "/api/config/reload"] then api_config_reload(req, res)
         when ["POST",   "/api/access_key/reload"] then api_access_key_reload(req, res)
         when ["POST",   "/api/config/media/test"] then api_test_media_config(req, res)
@@ -7089,8 +7097,9 @@ module Clacky
           # Provider is resolved (stored id → base_url → api_key hint) so the
           # model picker can label every row with the service it actually runs
           # through; provider_id alone is absent on most stored entries.
-          provider_id = @agent_config.provider_id_for(m)
-          provider    = provider_id && Clacky::Providers.get(provider_id)
+          provider_id  = @agent_config.provider_id_for(m)
+          provider     = provider_id && Clacky::Providers.get(provider_id)
+          subscription = subscription_row?(m)
           {
             id:                m["id"],   # Stable runtime id — use this for switching
             index:             i,
@@ -7101,6 +7110,13 @@ module Clacky
             api_format:        m["api_format"],
             provider_id:       m["provider_id"],
             provider_name:     provider && provider["name"],
+            # Rows backed by a subscription login carry no real api_key; the
+            # modal swaps the key field for the OAuth panel. The flag is
+            # per-row, not per-provider: one provider can offer both a key
+            # endpoint and a subscription endpoint.
+            oauth:             subscription,
+            oauth_connected:   subscription && !provider_id.nil? &&
+                                 Clacky::OAuth::Registry.token_manager(provider_id).status[:connected],
             provider_name_key: provider && provider["name_key"],
             # Where the row's provider manages keys / billing — the picker
             # links to it from the per-row top-up shortcut.
@@ -7431,6 +7447,16 @@ module Clacky
         :invalid
       end
 
+      # Whether a stored row is backed by a subscription login. The endpoint is
+      # the durable evidence: rows saved before the flag existed still carry a
+      # subscription base_url, while the provider id cannot tell the two modes
+      # apart once a provider offers both.
+      private def subscription_row?(entry)
+        return false unless entry
+        return true if entry["oauth"]
+        !Clacky::Providers.oauth_config_for_base_url(entry["base_url"]).nil?
+      end
+
       # POST /api/config/models
       # Body: { model, base_url, api_key, anthropic_format, api_format?, type? }
       # Creates a new model entry, returns { ok:true, id, index } so the
@@ -7442,6 +7468,8 @@ module Clacky
         api_format = normalize_api_format(body["api_format"])
         return json_response(res, 422, { error: "invalid api_format" }) if api_format == :invalid
 
+        provider_id = body["provider_id"].to_s.strip
+        provider_id = nil if provider_id.empty?
         model    = body["model"].to_s.strip
         base_url = body["base_url"].to_s.strip
         api_key  = body["api_key"].to_s
@@ -7454,7 +7482,16 @@ module Clacky
             api_key = source["api_key"].to_s if source
           end
         end
-        if api_key.empty? || api_key.include?("****")
+        # A subscription login authenticates with an OAuth token stored outside
+        # config.yml, so an empty key is valid once the account is linked. The
+        # request says which mode it is: a provider can offer both a key
+        # endpoint and a subscription endpoint, and only the modal knows which
+        # tab the user is on.
+        subscription = body["oauth"] == true ||
+                       !Clacky::Providers.oauth_config_for_base_url(base_url).nil?
+        oauth_login = subscription && !provider_id.nil? &&
+                      Clacky::OAuth::Registry.token_manager(provider_id).present?
+        if (api_key.empty? || api_key.include?("****")) && !oauth_login
           return json_response(res, 422, { error: "api_key is required" })
         end
 
@@ -7464,8 +7501,9 @@ module Clacky
           "base_url"         => base_url,
           "api_key"          => api_key,
           "anthropic_format" => body["anthropic_format"] || false,
-          "provider_id"      => body["provider_id"].to_s.strip.then { |v| v.empty? ? nil : v }
+          "provider_id"      => provider_id
         }
+        entry["oauth"] = true if subscription
         caps = body["capabilities"]
         if caps.is_a?(Hash) && !caps.empty?
           entry["capabilities"] = caps.each_with_object({}) { |(k, v), h| h[k.to_s] = v == true }
@@ -7560,6 +7598,16 @@ module Clacky
             target["provider_id"] = v
           end
         end
+        # The modal reports which auth tab the row was saved from; a row that
+        # moved off the subscription endpoint must drop the flag, otherwise the
+        # card would keep claiming an account login it no longer uses.
+        if body.key?("oauth")
+          if body["oauth"]
+            target["oauth"] = true
+          else
+            target.delete("oauth")
+          end
+        end
         if body.key?("capabilities")
           caps = body["capabilities"]
           if caps.is_a?(Hash) && !caps.empty?
@@ -7633,6 +7681,10 @@ module Clacky
         end
 
         @agent_config.save
+        # A subscription login has no api_key to forget, so the credential file
+        # would outlive the row that references it. Treat removing the last row
+        # of a provider as logging out.
+        purge_orphan_oauth_credentials(removed)
         json_response(res, 200, { ok: true })
       rescue => e
         json_response(res, 422, { error: e.message })
@@ -7730,6 +7782,176 @@ module Clacky
         json_response(res, 200, { ok: false, message: e.message })
       end
 
+      # ── Provider OAuth (subscription login) ─────────────────────────────────
+      #
+      # The device grant is driven in two steps so a browser round trip never
+      # blocks a server thread: `start` opens a flow, the frontend polls `poll`
+      # at the server-advertised interval. Tokens land in the credential store,
+      # never in config.yml.
+
+      # GET /api/config/oauth?provider_id=kimi
+      # Local state only — no network call, so the settings modal can render
+      # instantly. Subscription validity is a separate `probe`.
+      def api_oauth_status(req, res)
+        provider_id = req.query["provider_id"].to_s
+        return json_response(res, 422, { ok: false, error: "provider_id is required" }) if provider_id.empty?
+        return json_response(res, 422, { ok: false, error: "provider does not support OAuth login" }) unless Clacky::Providers.oauth?(provider_id)
+
+        state = Clacky::OAuth::Registry.token_manager(provider_id).status
+        json_response(res, 200, { ok: true, provider_id: provider_id, connected: state[:connected], expires_at: state[:expires_at] })
+      end
+
+      # POST /api/config/oauth/start  { provider_id }
+      def api_oauth_start(req, res)
+        body = parse_json_body(req) || {}
+        provider_id = body["provider_id"].to_s
+        return json_response(res, 422, { ok: false, error: "provider_id is required" }) if provider_id.empty?
+        return json_response(res, 422, { ok: false, error: "provider does not support OAuth login" }) unless Clacky::Providers.oauth?(provider_id)
+
+        begin
+          start = Clacky::OAuth::Registry.device_flow(provider_id).start
+        rescue Clacky::OAuth::DeviceFlow::Error, Clacky::OAuth::Http::Error => e
+          return json_response(res, 502, { ok: false, error: e.message })
+        end
+
+        flow_id  = SecureRandom.hex(8)
+        lifetime = start.expires_in.positive? ? start.expires_in : 600
+        @oauth_mutex.synchronize do
+          @oauth_flows[flow_id] = {
+            provider_id: provider_id,
+            device_code: start.device_code,
+            interval:    start.interval,
+            deadline:    Time.now.to_i + lifetime
+          }
+        end
+
+        json_response(res, 200, {
+          ok:                        true,
+          flow_id:                   flow_id,
+          provider_id:               provider_id,
+          user_code:                 start.user_code,
+          verification_uri:          start.verification_uri,
+          verification_uri_complete: start.verification_uri_complete,
+          interval:                  start.interval,
+          expires_in:                lifetime
+        })
+      end
+
+      # POST /api/config/oauth/poll  { flow_id }
+      def api_oauth_poll(req, res)
+        body    = parse_json_body(req) || {}
+        flow_id = body["flow_id"].to_s
+        flow    = @oauth_mutex.synchronize { @oauth_flows[flow_id] }
+        return json_response(res, 200, { ok: false, status: "expired" }) if flow.nil?
+
+        if Time.now.to_i > flow[:deadline]
+          @oauth_mutex.synchronize { @oauth_flows.delete(flow_id) }
+          return json_response(res, 200, { ok: false, status: "expired" })
+        end
+
+        begin
+          result = Clacky::OAuth::Registry.device_flow(flow[:provider_id]).poll(flow[:device_code])
+        rescue Clacky::OAuth::DeviceFlow::Error, Clacky::OAuth::Http::Error => e
+          return json_response(res, 502, { ok: false, status: "error", error: e.message })
+        end
+
+        case result.status
+        when :success
+          @oauth_mutex.synchronize { @oauth_flows.delete(flow_id) }
+          Clacky::OAuth::Registry.token_manager(flow[:provider_id]).save(result.token)
+          json_response(res, 200, { ok: true, status: "success", provider_id: flow[:provider_id] })
+        when :expired
+          @oauth_mutex.synchronize { @oauth_flows.delete(flow_id) }
+          json_response(res, 200, { ok: false, status: "expired" })
+        else
+          json_response(res, 200, { ok: true, status: "pending", interval: flow[:interval] })
+        end
+      end
+
+      # POST /api/config/oauth/probe  { provider_id }
+      # Whether the logged-in account actually holds a subscription: the coding
+      # endpoint answers /models only for entitled accounts.
+      def api_oauth_probe(req, res)
+        body = parse_json_body(req) || {}
+        provider_id = body["provider_id"].to_s
+        return json_response(res, 422, { ok: false, error: "provider_id is required" }) if provider_id.empty?
+
+        config = Clacky::Providers.oauth_config(provider_id)
+        url    = config && config["subscription_probe"]
+        return json_response(res, 200, { ok: true, subscription: "unknown" }) if url.to_s.empty?
+
+        token = Clacky::OAuth::Registry.token_manager(provider_id).access_token
+        return json_response(res, 200, { ok: true, subscription: "none" }) if token.to_s.empty?
+
+        begin
+          response = Clacky::OAuth::Http.request(
+            "GET", url,
+            "Authorization" => "Bearer #{token}",
+            "Accept"        => "application/json"
+          )
+        rescue Clacky::OAuth::Http::Error => e
+          return json_response(res, 200, { ok: false, subscription: "unknown", error: e.message })
+        end
+
+        json_response(res, 200, { ok: true, subscription: subscription_state(response, config) })
+      end
+
+      # DELETE /api/config/oauth  { provider_id }
+      def api_oauth_logout(req, res)
+        body = parse_json_body(req) || {}
+        provider_id = body["provider_id"].to_s
+        return json_response(res, 422, { ok: false, error: "provider_id is required" }) if provider_id.empty?
+
+        Clacky::OAuth::Registry.token_manager(provider_id).delete
+        Clacky::OAuth::Registry.forget(provider_id)
+        json_response(res, 200, { ok: true })
+      end
+
+      private def purge_orphan_oauth_credentials(removed)
+        provider_id = @agent_config.provider_id_for(removed)
+        return unless provider_id && Clacky::Providers.oauth?(provider_id)
+        return if @agent_config.models.any? { |m| @agent_config.provider_id_for(m) == provider_id }
+
+        Clacky::OAuth::Registry.token_manager(provider_id).delete
+        Clacky::OAuth::Registry.forget(provider_id)
+      end
+
+      # Probe endpoints report either "this endpoint is reachable" or an
+      # account field, depending on the provider. A provider that declares
+      # `subscription_inactive` (field path -> values that mean "not
+      # subscribed") is judged on that field, because reachability alone
+      # says nothing: Kimi's /models answers 200 for free accounts.
+      private def subscription_state(response, config)
+        inactive = config.is_a?(Hash) ? config["subscription_inactive"] : nil
+        return subscription_state_by_status(response) unless inactive.is_a?(Hash) && !inactive.empty?
+        return "none" if [401, 403, 404].include?(response.status)
+        return "unknown" unless response.status == 200
+
+        body = begin
+          JSON.parse(response.body.to_s)
+        rescue JSON::ParserError
+          nil
+        end
+        return "active" unless body.is_a?(Hash)
+
+        inactive.each do |path, values|
+          value = path.to_s.split(".").reduce(body) do |node, key|
+            node.is_a?(Hash) ? node[key] : nil
+          end
+          next if value.nil?
+          return "none" if Array(values).any? { |v| v.to_s.casecmp(value.to_s).zero? }
+        end
+
+        "active"
+      end
+
+      private def subscription_state_by_status(response)
+        return "active" if response.status == 200 && !response.body.to_s.strip.empty?
+        return "none" if [401, 403, 404].include?(response.status)
+
+        "unknown"
+      end
+
       private def try_test_with_base_url(api_key, base_url, model, anthropic_format, api_format)
         result = run_test_connection(api_key, base_url, model, anthropic_format, api_format)
         return [result, base_url] if result[:success]
@@ -7761,6 +7983,21 @@ module Clacky
       end
 
       # GET /api/providers — return built-in provider presets for quick setup
+      # Connection parameters of a provider's subscription mode. Only the
+      # fields the modal needs to build a row — the OAuth client id, auth host
+      # and device headers stay server-side.
+      private def oauth_connection_for(preset)
+        oauth = preset["oauth"]
+        return nil unless oauth.is_a?(Hash)
+        {
+          base_url:      oauth["base_url"],
+          api:           oauth["api"],
+          default_model: oauth["default_model"],
+          models:        oauth["models"] || [],
+          plan_url:      oauth["plan_url"]
+        }
+      end
+
       def api_list_providers(res)
         providers = Clacky::Providers::PRESETS.map do |id, preset|
           {
@@ -7780,6 +8017,13 @@ module Clacky
             # providers — UI renders a plain text input in that case.
             endpoint_variants: preset["endpoint_variants"],
             website_url:       preset["website_url"],
+            # Providers with an OAuth block can be linked by subscription login
+            # instead of pasting an API key.
+            oauth:             preset.key?("oauth"),
+            # Subscription mode talks to its own endpoint, protocol and model
+            # alias — the modal swaps the whole connection triple when the user
+            # flips to that tab, so it needs the values up front.
+            oauth_connection:  oauth_connection_for(preset),
             # Lets the custom-provider form infer capabilities from a typed model name.
             model_capabilities: preset_model_capabilities(id, preset)
           }
@@ -9391,8 +9635,10 @@ module Clacky
 
         # Build client from the (possibly overridden) config so api format
         # detection (Bedrock vs OpenAI vs Anthropic) uses the correct model.
+        # resolved_api_key keeps subscription sessions working: their rows
+        # persist an empty api_key and the token lives in the credential store.
         client = Clacky::Client.new(
-          config.api_key,
+          config.resolved_api_key(config.current_model),
           base_url: config.base_url,
           model: config.model_name,
           anthropic_format: config.anthropic_format?,

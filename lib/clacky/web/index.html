@@ -1809,7 +1809,16 @@
             <div id="model-modal-promo-hint" class="provider-promo-hint" data-index="modal"></div>
           </div>
 
-          <label class="model-field">
+          <div class="model-auth-tabs" id="model-modal-auth-tabs" style="display:none">
+            <div class="segmented-control">
+              <button class="segmented-control__btn" type="button" data-auth-tab="subscription" data-i18n="settings.models.auth.tab.subscription">Subscription</button>
+              <button class="segmented-control__btn" type="button" data-auth-tab="key" data-i18n="settings.models.auth.tab.key">API Key</button>
+            </div>
+          </div>
+
+          <div class="model-field model-oauth-panel" id="model-modal-oauth-panel" style="display:none"></div>
+
+          <label class="model-field" id="model-modal-baseurl-field">
             <span class="field-label" data-i18n="settings.models.field.baseurl">Base URL</span>
             <div class="base-url-combobox" id="model-modal-baseurl-combobox">
               <input type="text" id="model-modal-baseurl" class="field-input base-url-input" placeholder="https://api.openai.com/v1" autocomplete="off">
@@ -1822,7 +1831,7 @@
             </div>
           </label>
 
-          <label class="model-field">
+          <label class="model-field" id="model-modal-apikey-field">
             <span class="field-label">
               <span data-i18n="settings.models.field.apikey">API Key</span>
               <a class="get-apikey-link" id="model-modal-apikey-link" href="#" target="_blank" rel="noopener" style="display:none">
@@ -1851,7 +1860,7 @@
             </span>
           </label>
 
-          <label class="model-field">
+          <label class="model-field" id="model-modal-model-field">
             <span class="field-label" data-i18n="settings.models.field.model">Model</span>
             <div class="model-name-combobox" id="model-modal-model-combobox">
               <input type="text" id="model-modal-model" class="field-input model-name-input" data-i18n-placeholder="settings.models.field.modelPlaceholder" placeholder="Type or pick a model" autocomplete="off">
@@ -2023,7 +2032,17 @@
         </div>
       </div>
 
-      <div class="setup-field">
+      <!-- Subscription vs API key: only shown for providers that offer both -->
+      <div id="setup-auth-tabs" class="model-auth-tabs" style="display:none">
+        <div class="segmented-control">
+          <button class="segmented-control__btn" type="button" data-auth-tab="subscription" data-i18n="settings.models.auth.tab.subscription">Subscription</button>
+          <button class="segmented-control__btn" type="button" data-auth-tab="key" data-i18n="settings.models.auth.tab.key">API Key</button>
+        </div>
+      </div>
+
+      <div id="setup-oauth-panel" class="setup-oauth-panel" style="display:none"></div>
+
+      <div class="setup-field" id="setup-model-field">
         <label class="setup-label" data-i18n="onboard.key.model">Model</label>
         <div class="model-name-combobox">
           <input id="setup-model" type="text" class="setup-input model-name-input" data-i18n-placeholder="settings.models.placeholder.model" placeholder="e.g. claude-sonnet-5-5">
@@ -2034,7 +2053,7 @@
         </div>
       </div>
 
-      <div class="setup-field">
+      <div class="setup-field" id="setup-base-url-field">
         <label class="setup-label" data-i18n="onboard.key.baseurl">Base URL</label>
         <div class="base-url-combobox">
           <input id="setup-base-url" type="text" class="setup-input base-url-input" data-i18n-placeholder="settings.models.placeholder.baseurl" placeholder="https://api.anthropic.com">
@@ -2045,7 +2064,7 @@
         </div>
       </div>
 
-      <div class="setup-field">
+      <div class="setup-field" id="setup-api-key-field">
         <label class="setup-label">
           <span data-i18n="onboard.key.apikey">API Key</span>
           <a id="setup-get-apikey-link" class="setup-inline-link" href="#" target="_blank" rel="noopener" style="display:none;margin-left:0.5rem;"><span data-i18n="onboard.key.getApiKey">How to get</span><svg class="setup-btn-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a>
@@ -2061,7 +2080,7 @@
         </div>
       </div>
 
-      <div class="setup-docs-hint" style="font-size:0.75rem;margin-top:8px;margin-bottom:10px;text-align:left;">
+      <div id="setup-docs-hint" class="setup-docs-hint" style="font-size:0.75rem;margin-top:8px;margin-bottom:10px;text-align:left;">
         <span style="color:var(--color-text-secondary);" data-i18n="onboard.key.docsGuide.question">New to AI keys?</span>
         <a id="setup-docs-link" class="setup-inline-link" href="https://www.openclacky.com/docs/ai-key-guide" target="_blank" rel="noopener" style="margin-left:0.25rem;"><span data-i18n="onboard.key.docsGuide.cta">See the guide</span><svg class="setup-btn-icon" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="M13 6l6 6-6 6"/></svg></a>
       </div>
@@ -2179,6 +2198,8 @@
 <script src="/features/new-session/view.js"></script>
 <script src="/features/model-tester/store.js"></script>
 <script src="/features/model-tester/view.js"></script>
+<script src="/features/model-oauth/store.js"></script>
+<script src="/features/model-oauth/view.js"></script>
 <script src="/settings.js"></script>
 <script src="/features/billing/store.js"></script>
 <script src="/features/billing/view.js"></script>
