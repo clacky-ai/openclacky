@@ -19568,6 +19568,7 @@ body.setup-mode {
   font-size: 12px;
   font-weight: 500;
   line-height: 1.5;
+  white-space: nowrap;
   color: #fff;
   background: transparent;
   border: 0;
