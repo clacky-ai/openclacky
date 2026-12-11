@@ -9620,8 +9620,10 @@ module Clacky
 
         # Build client from the (possibly overridden) config so api format
         # detection (Bedrock vs OpenAI vs Anthropic) uses the correct model.
+        # resolved_api_key keeps subscription sessions working: their rows
+        # persist an empty api_key and the token lives in the credential store.
         client = Clacky::Client.new(
-          config.api_key,
+          config.resolved_api_key(config.current_model),
           base_url: config.base_url,
           model: config.model_name,
           anthropic_format: config.anthropic_format?,

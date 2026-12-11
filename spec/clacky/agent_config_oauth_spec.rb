@@ -52,6 +52,34 @@ RSpec.describe Clacky::AgentConfig, "OAuth subscription credentials" do
     it "reports the provider so the client can pick the right transport" do
       expect(config.client_options[:provider_id]).to eq("kimi")
     end
+
+    it "prefers the entry's own key over the current model's" do
+      models.replace([
+        { "id" => "m1", "model" => "claude-sonnet-4-5", "base_url" => "https://api.anthropic.com", "api_key" => "sk-main", "type" => "default" },
+        { "id" => "m2", "model" => "claude-haiku-4-5", "base_url" => "https://api.anthropic.com", "api_key" => "sk-lite", "type" => "lite" }
+      ])
+
+      expect(config.resolved_api_key(models.last)).to eq("sk-lite")
+    end
+
+    it "borrows the current key when a virtual row carries none" do
+      models.first["api_key"] = "sk-main"
+      virtual_lite = { "api_key" => "", "base_url" => "https://api.kimi.com/coding", "provider_id" => "kimi" }
+
+      expect(config.resolved_api_key(virtual_lite)).to eq("sk-main")
+    end
+  end
+
+  describe "#missing_credential_hint" do
+    it "points a subscription user at re-authorizing" do
+      expect(config.missing_credential_hint).to include("Re-authorize")
+    end
+
+    it "keeps the /config hint for key-based providers" do
+      models.replace([{ "id" => "m1", "model" => "claude-sonnet-4-5", "base_url" => "https://api.anthropic.com", "api_key" => "sk-ant", "type" => "default" }])
+
+      expect(config.missing_credential_hint).to include("/config")
+    end
   end
 end
 

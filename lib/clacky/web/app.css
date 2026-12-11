@@ -13712,6 +13712,15 @@ body.setup-mode {
   padding-top: 0.75rem;
   border-top: 1px solid var(--color-border-primary);
 }
+/* The modal gives this switch the shared centred placement; the setup form
+   only needs the vertical rhythm tightened to its field stack. */
+#setup-auth-tabs {
+  margin-top: 0;
+  margin-bottom: 0.875rem;
+}
+.setup-oauth-panel {
+  margin-bottom: 0.875rem;
+}
 
 /* Bottom action row: [← Back]  [Test & Continue →] */
 .setup-key-actions {

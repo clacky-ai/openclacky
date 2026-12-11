@@ -777,7 +777,22 @@ module Clacky
         end
       end
 
+      entry_key = entry && entry["api_key"]
+      return entry_key unless entry_key.to_s.empty?
+
+      # Virtual lite rows carry no key of their own; the primary's key is theirs to borrow.
       api_key
+    end
+
+    # Why a row can end up credential-less, in the user's own terms: a
+    # subscription row keeps its token in the OAuth store, so pointing that user
+    # at /config sends them somewhere that cannot fix it.
+    def missing_credential_hint
+      if Clacky::Providers.oauth_config_for_base_url(base_url)
+        "Subscription login expired. Re-authorize this provider under Settings → Models."
+      else
+        "API key is not configured! Please run /config to set up your API key."
+      end
     end
 
     # Resolve the provider id for a model entry. An explicit `provider_id`

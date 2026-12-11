@@ -123,7 +123,7 @@ module Clacky
       client_factory = lambda do
         entry = agent_config.current_model
         Clacky::Client.new(
-          agent_config.api_key,
+          agent_config.resolved_api_key(entry),
           base_url: agent_config.base_url,
           model: agent_config.model_name,
           anthropic_format: agent_config.anthropic_format?,
@@ -1514,7 +1514,7 @@ module Clacky
         client_factory = lambda do
           entry = agent_config.current_model
           Clacky::Client.new(
-            agent_config.api_key,
+            agent_config.resolved_api_key(entry),
             base_url: agent_config.base_url,
             model: agent_config.model_name,
             anthropic_format: agent_config.anthropic_format?,

@@ -196,16 +196,20 @@ RSpec.describe "Advisor default extension" do
         "model" => "flash-model", "anthropic_format" => false
       }
       allow(config).to receive(:find_model_by_name_and_url).with("flash-model").and_return(entry)
+      allow(config).to receive(:resolved_api_key).with(entry).and_return("resolved-k")
 
       captured = nil
-      allow_any_instance_of(Clacky::Client).to receive(:send_messages) do |_client, _messages, **opts|
+      captured_key = nil
+      allow_any_instance_of(Clacky::Client).to receive(:send_messages) do |client, _messages, **opts|
         captured = opts[:model]
+        captured_key = client.instance_variable_get(:@api_key)
         advice
       end
 
       worker.finish_run
 
       expect(captured).to eq("flash-model")
+      expect(captured_key).to eq("resolved-k")
     end
 
     it "includes the recent conversation in the brief" do
