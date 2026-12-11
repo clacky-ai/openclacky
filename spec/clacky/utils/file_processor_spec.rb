@@ -536,6 +536,33 @@ RSpec.describe Clacky::Utils::FileProcessor do
         expect(image.width).to eq(1200)
       end
     end
+
+    it "caps the height of a tall image even when its width is within the limit" do
+      Dir.mktmpdir do |dir|
+        f = File.join(dir, "tall.png")
+        require "chunky_png"
+        require "base64"
+        ChunkyPNG::Image.new(100, described_class::IMAGE_MAX_EDGE + 200).save(f)
+
+        result = described_class.file_to_base64(f)
+        image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(result[:base64_data]))
+        expect(image.height).to be <= described_class::IMAGE_MAX_EDGE
+        expect(image.width).to be <= 100
+      end
+    end
+
+    it "clamps the absolute edge when full resolution is requested" do
+      Dir.mktmpdir do |dir|
+        f = File.join(dir, "tall.png")
+        require "chunky_png"
+        require "base64"
+        ChunkyPNG::Image.new(400, described_class::IMAGE_MAX_EDGE + 200).save(f)
+
+        result = described_class.file_to_base64(f, max_width: 0)
+        image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(result[:base64_data]))
+        expect(image.height).to be <= described_class::IMAGE_MAX_EDGE
+      end
+    end
   end
 
   describe ".rewrite_local_image_urls" do

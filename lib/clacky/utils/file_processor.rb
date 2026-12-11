@@ -33,6 +33,10 @@ module Clacky
 
     # Images wider than this will be downscaled before sending to LLM (pixels)
     IMAGE_MAX_WIDTH = 800
+    # Vision APIs reject any image whose width OR height exceeds 8192. A
+    # width-only rule lets tall images (strips, stitched page scans) through
+    # untouched and the whole request fails, so cap both edges.
+    IMAGE_MAX_EDGE = 8000
     # Hard limit for images that can't be resized: Anthropic/Bedrock vision API supports up to 5MB
     IMAGE_MAX_BASE64_BYTES = 5_000_000
 
@@ -287,7 +291,7 @@ module Clacky
       b64
     end
 
-    # Downscale a base64-encoded image so its width is at most max_width pixels.
+    # Downscale a base64-encoded image so it fits inside max_width × IMAGE_MAX_EDGE.
     #
     # Strategy:
     #   PNG  → chunky_png (pure Ruby, always available as gem dependency)
@@ -331,24 +335,14 @@ module Clacky
       mime = ext_mime.start_with?("image/") ? detect_image_mime_type(raw_data, ext_mime) : ext_mime
       data = Base64.strict_encode64(raw_data)
       # Downscale images before sending to LLM to reduce token cost.
-      # max_width 0 opts out (full resolution); the API hard size limit still applies.
+      # max_width 0 opts out (full resolution) but still clamps the absolute
+      # edge, since the vision API rejects anything above 8192 outright.
       if mime.start_with?("image/")
         width = max_width.nil? ? IMAGE_MAX_WIDTH : max_width.to_i
-        data = width > 0 ? downscale_image_base64(data, mime, max_width: width) : enforce_image_size_limit(data)
+        width = IMAGE_MAX_EDGE if width <= 0
+        data = downscale_image_base64(data, mime, max_width: width)
       end
       { format: ext[1..], mime_type: mime, size_bytes: size, base64_data: data }
-    end
-
-    # Full-resolution pass-through is bounded by the vision API payload cap;
-    # raise with a actionable message instead of letting the API reject it.
-    def self.enforce_image_size_limit(b64)
-      return b64 if b64.bytesize <= IMAGE_MAX_BASE64_BYTES
-
-      size_kb = b64.bytesize / 1024
-      limit_mb = IMAGE_MAX_BASE64_BYTES / 1_000_000
-      raise ArgumentError,
-        "Image too large to send at full resolution (#{size_kb}KB > #{limit_mb}MB). " \
-        "Downscale it first, or read a cropped region."
     end
 
     def self.image_path_to_data_url(path)
@@ -567,22 +561,29 @@ module Clacky
       require "chunky_png"
       require "base64"
       image = ChunkyPNG::Image.from_blob(Base64.strict_decode64(b64))
-      return b64 if image.width <= max_width
-
       src_w, src_h = image.width, image.height
-      dst_h = (src_h * max_width.to_f / src_w).round
-      image.resample_nearest_neighbor!(max_width, dst_h)
+      dst_w, dst_h = target_image_dimensions(src_w, src_h, max_width)
+      return b64 if dst_w == src_w && dst_h == src_h
+
+      image.resample_nearest_neighbor!(dst_w, dst_h)
       before_kb = b64.bytesize / 1024
       result    = Base64.strict_encode64(image.to_blob)
       after_kb  = result.bytesize / 1024
       Clacky::Logger.debug("image_downscaled",
         format: "png",
         from: "#{src_w}x#{src_h} (#{before_kb}KB)",
-        to:   "#{max_width}x#{dst_h} (#{after_kb}KB)")
+        to:   "#{dst_w}x#{dst_h} (#{after_kb}KB)")
       result
     rescue => e
       Clacky::Logger.debug("image_downscale_skipped", format: "png", reason: e.message)
       nil
+    end
+
+    # Largest size that fits inside max_width × IMAGE_MAX_EDGE without
+    # distorting the aspect ratio. Never upscales.
+    def self.target_image_dimensions(width, height, max_width)
+      scale = [max_width.to_f / width, IMAGE_MAX_EDGE.to_f / height, 1.0].min
+      [width * scale, height * scale].map { |v| [v.round, 1].max }
     end
 
     # Downscale a non-PNG image using CLI tools:
@@ -604,17 +605,25 @@ module Clacky
 
         before_kb = b64.bytesize / 1024
         success = false
+        target  = nil
 
         if RUBY_PLATFORM.include?("darwin")
-          # macOS: sips is always available
-          success = system("sips", "-Z", max_width.to_s, input, "--out", output,
-                           out: File::NULL, err: File::NULL)
-        else
-          # Linux/other: try ImageMagick convert
-          if system("which convert > /dev/null 2>&1")
-            success = system("convert", input, "-resize", "#{max_width}x>",
-                             output, out: File::NULL, err: File::NULL)
+          # macOS: sips is always available, but -Z caps the LONGEST edge, which
+          # would squash a tall image into an unreadable sliver. Read the size
+          # first, then resize to the exact box.
+          dims = sips_dimensions(input)
+          if dims
+            dst_w, dst_h = target_image_dimensions(dims[0], dims[1], max_width)
+            return b64 if dst_w == dims[0] && dst_h == dims[1]
+            target  = "#{dst_w}x#{dst_h}"
+            success = system("sips", "-z", dst_h.to_s, dst_w.to_s, input, "--out", output,
+                             out: File::NULL, err: File::NULL)
           end
+        elsif system("which convert > /dev/null 2>&1")
+          # Linux/other: ImageMagick. "WxH>" shrinks to fit the box, keeping ratio.
+          target  = "#{max_width}x#{IMAGE_MAX_EDGE}"
+          success = system("convert", input, "-resize", "#{target}>",
+                           output, out: File::NULL, err: File::NULL)
         end
 
         return nil unless success && File.exist?(output) && File.size(output) > 0
@@ -624,12 +633,23 @@ module Clacky
         Clacky::Logger.debug("image_downscaled",
           format: ext,
           from: "#{before_kb}KB",
-          to:   "#{after_kb}KB (max #{max_width}px wide)")
+          to:   "#{after_kb}KB (max #{target})")
         result
       end
     rescue => e
       Clacky::Logger.debug("image_downscale_skipped", mime: mime_type, reason: e.message)
       nil
+    end
+
+    # [width, height] read via sips, or nil if it can't be parsed.
+    def self.sips_dimensions(path)
+      require "shellwords"
+      out = Clacky::Utils::Encoding.cmd_to_utf8(
+        `sips -g pixelWidth -g pixelHeight #{Shellwords.escape(path)} 2>/dev/null`)
+      w = out[/pixelWidth:\s*(\d+)/, 1].to_i
+      h = out[/pixelHeight:\s*(\d+)/, 1].to_i
+      return nil if w.zero? || h.zero?
+      [w, h]
     end
 
     # Image extensions that can be inlined as data URLs in markdown content.
@@ -679,7 +699,8 @@ module Clacky
     end
 
     private_class_method :parse_zip_listing, :parse_tar_listing, :save_preview, :sanitize_filename,
-                         :downscale_png_chunky, :downscale_via_cli
+                         :downscale_png_chunky, :downscale_via_cli, :target_image_dimensions,
+                         :sips_dimensions
 
     # -------------------------------------------------------------------------
     # Local image URL rewriting
