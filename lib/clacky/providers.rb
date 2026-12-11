@@ -865,7 +865,8 @@ module Clacky
       # Get the API type for a provider
       # @param provider_id [String] The provider identifier
       # @return [String, nil] The API type or nil if provider not found
-      def api_type(provider_id)        preset = PRESETS[provider_id]
+      def api_type(provider_id)
+        preset = PRESETS[provider_id]
         preset&.dig("api")
       end
 
