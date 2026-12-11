@@ -4,6 +4,35 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.30] - 2026-12-11
+
+### Added
+- Sign in to Kimi Code with a subscription: the add-model dialog walks through a device-code login and renews the token on its own
+- Keep a question set in the knowledge panel and run it as a plain recall against the local index or as an answer-grade check against facts an answer must and must not contain
+- Generate images with Gemini Nano Banana 3, now the default image model
+- Serve qwen4-max and qwen3.8-flash, and add the Token Plan endpoint
+
+### Improved
+- Reason with MiniMax M4 and replay its signed reasoning across tool turns (#764 - @octo-patch)
+- Offer only the reasoning levels a model actually accepts, spelled the way each vendor spells them, and follow a model's family through its platform alias
+- Show long task durations as hours and minutes instead of a raw second count
+- Cut two 5-second timeouts from a domestic install, and fall through to the global path when the CDN is unreachable
+- Give the question-mode menu icons and plainer wording
+
+### Fixed
+- Keep the quote pill on one line after it had last appeared near the right edge
+- Keep the model edit dialog open when the mouse is released just outside it (#782 - @chengoak)
+- Check the access key inside the dialog, with no cancel button, so a wrong key is caught before the dialog closes
+- Let the browser screenshot quality setting change the image width instead of only the compression
+- Hide hint bubbles while a modal is open
+- Scale a tall image's height as well, so it is no longer rejected upstream
+- Keep a channel's first message from landing in the Web UI setup transcript
+- Send the last seconds of a meeting transcript before the summary
+- Keep box-diagram connectors and labelled close rows aligned
+- Let a duplicate start step aside instead of killing the running service
+- Recover from a DNS failure that outlives a network change, without altering the normal path
+- Reclaim terminals left idle when file handles run low, so long sessions stop failing to open new shells
+
 ## [1.5.29] - 2026-12-07
 
 ### Added
