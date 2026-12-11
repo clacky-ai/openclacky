@@ -288,6 +288,11 @@ RSpec.describe Clacky::UI2::MarkdownRenderer do
 
     def render_with_colour(columns)
       allow(TTY::Screen).to receive(:width).and_return(columns + 4)
+      # TTY::Color.mode is 0 when stdout is a pipe (CI) and 256 on a real
+      # terminal, and tty-markdown colours inline code differently in each:
+      # the 256 path runs it through rouge. Pin the real-terminal mode so the
+      # expectations below do not depend on how the suite was started.
+      allow(TTY::Color).to receive(:mode).and_return(256)
       allow(TTY::Markdown).to receive(:parse).and_wrap_original do |original, *args, **kwargs|
         original.call(*args, **kwargs, color: :always)
       end
@@ -305,7 +310,10 @@ RSpec.describe Clacky::UI2::MarkdownRenderer do
         end
         expect(Strings::ANSI.sanitize(rendered)).not_to match(/(?<![0-9;])\d{1,3}m/)
         # The inline code run keeps its colour attached to the whole token.
-        expect(rendered).to include("\e[33mWebSocketConnection#send_json\e[0m")
+        # The colour itself depends on the terminal's colour depth (8-colour
+        # fallback vs rouge's 256-colour palette), so only its placement is
+        # asserted here.
+        expect(rendered).to match(/\e\[[\d;]*mWebSocketConnection#send_json\e\[[\d;]*m/)
 
         rows = Strings::ANSI.sanitize(rendered).lines.map(&:rstrip).select do |line|
           line.strip.start_with?("│", "┌", "├", "└")
@@ -426,13 +434,17 @@ RSpec.describe Clacky::UI2::MarkdownRenderer do
   describe "box diagrams in fenced code" do
     before do
       allow(TTY::Screen).to receive(:width).and_return(120)
+      # Same terminal-colour-depth trap as the table group above: a fenced
+      # block is rouge-highlighted only in 256-colour mode, and that path
+      # appends a colour-only line after the block.
+      allow(TTY::Color).to receive(:mode).and_return(256)
       allow(TTY::Markdown).to receive(:parse).and_wrap_original do |original, *args, **kwargs|
         original.call(*args, **kwargs, color: :always)
       end
     end
 
     def plain_lines(rendered)
-      rendered.lines.map { |line| Strings::ANSI.sanitize(line.chomp) }
+      rendered.lines.map { |line| Strings::ANSI.sanitize(line.chomp) }.reject(&:empty?)
     end
 
     def right_edges(lines)
