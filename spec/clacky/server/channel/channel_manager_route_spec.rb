@@ -39,7 +39,7 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
 
   it "interrupts the running task instead of queueing the message" do
     expect(agent).not_to receive(:enqueue_input)
-    expect(agent).to receive(:run).with("prompt", files: [], display_text: "hello")
+    expect(agent).to receive(:run).with("prompt", hash_including(files: [], display_text: "hello", created_at: Float))
 
     manager.send(:route_message, adapter, event)
 
@@ -102,7 +102,7 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     it "runs the first ordinary message in the original session without a pairing command" do
       expect(manager).not_to receive(:auto_create_session)
       expect(agent).to receive(:channel_info=).with(hash_including(chat_id: "chat-1")).at_least(:once)
-      expect(agent).to receive(:run).with("prompt", files: [], display_text: "hello")
+      expect(agent).to receive(:run).with("prompt", hash_including(files: [], display_text: "hello", created_at: Float))
       manager.route_message(adapter, event)
       expect(manager.resolve_session(event)).to eq("original")
       expect(channel_config.instance(:feishu)["bind_session_id"]).to be_nil
