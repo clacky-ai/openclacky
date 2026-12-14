@@ -40,6 +40,7 @@ class KnowledgeExt < Clacky::ApiExtension
       enabled: store.enabled?,
       switched_off: store.config["enabled"] == false,
       folders: store.folders,
+      folder_order: store.folder_order,
       entries: entries
     )
   end
@@ -80,6 +81,17 @@ class KnowledgeExt < Clacky::ApiExtension
     b = json_body
     rel = with_store { |s| s.rename_folder(b["folder"], b["name"]) }
     json(ok: true, folder: rel)
+  end
+
+  # POST /api/ext/knowledge/order  body: { parent, order: [name, …] }
+  # Dragging folders in the panel sends the whole level it just showed, so the
+  # write is a plain replace and never depends on the previous file contents.
+  post "/order" do
+    b = json_body
+    list = b["order"]
+    error!("order must be an array", status: 422) unless list.is_a?(Array)
+    with_store { |s| s.save_folder_order(b["parent"].to_s, list) }
+    json(ok: true)
   end
 
   # DELETE /api/ext/knowledge/folder?folder=   (whole folder → ~/.clacky/trash)

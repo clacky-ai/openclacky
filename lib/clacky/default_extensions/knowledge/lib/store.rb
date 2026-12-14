@@ -23,6 +23,9 @@ module Clacky
     class Store
       Entry = Struct.new(:id, :title, :folder, :source, :path, :body, keyword_init: true)
 
+      # Key for the top level in order.json; folders use their relative path.
+      ROOT_ORDER_KEY = "/"
+
       attr_reader :root
 
       def initialize(root)
@@ -71,10 +74,103 @@ module Clacky
         Dir.glob(File.join(entries_dir, "**", "*.md")).sort
       end
 
-      # Every folder under entries/ (empty ones included), relative, sorted.
+      # Every folder under entries/ (empty ones included), relative, in the
+      # order the owner dragged them; folders never dragged stay in name order.
+      # Parents always come before their children (depth-first).
       def folders
-        Dir.glob(File.join(entries_dir, "**", "*/")).map { |d| relative(d.chomp("/")) }
-           .reject { |d| d.split("/").any? { |s| s.start_with?(".") } }.sort
+        order = folder_order
+        children = Hash.new { |h, k| h[k] = [] }
+        Dir.glob(File.join(entries_dir, "**", "*/")).each do |d|
+          rel = relative(d.chomp("/"))
+          next if rel.split("/").any? { |s| s.start_with?(".") }
+          children[folder_parent(rel)] << rel
+        end
+        out = []
+        walk = lambda do |parent|
+          names = order[folder_order_key(parent)] || []
+          children[parent]
+            .sort_by { |rel| [names.index(folder_name(rel)) || names.size, rel] }
+            .each do |rel|
+              out << rel
+              walk.call(rel)
+            end
+        end
+        walk.call("")
+        out
+      end
+
+      # ── Folder order (management panel) ────────────────────────────────
+      # Dragging folders in the panel saves their order beside recall_cases.json:
+      #   { "/": ["top-level folder", …], "客家文化": ["chapter", …] }
+      # The key is the parent folder's relative path ("/" for the top level) and
+      # the value is that level's children in display order. Only the levels the
+      # owner rearranged appear; anything unlisted keeps the name order, so a
+      # new or hand-made folder needs no entry.
+      def order_path
+        File.join(@root, "order.json")
+      end
+
+      def folder_order
+        return {} unless File.file?(order_path)
+
+        data = JSON.parse(File.read(order_path, encoding: "UTF-8"))
+        return {} unless data.is_a?(Hash)
+
+        data.each_with_object({}) do |(parent, names), out|
+          list = clean_folder_names(names)
+          next if list.empty?
+
+          # "" was the top-level key in earlier versions; "/" wins if both exist.
+          key = folder_order_key(parent)
+          out[key] = list if !out.key?(key) || parent.to_s == ROOT_ORDER_KEY
+        end
+      rescue JSON::ParserError, SystemCallError
+        {}
+      end
+
+      # Whole-list replace for one level. The panel sends every child it shows,
+      # so a renamed / deleted folder drops out of the file on its own. Written
+      # atomically: a half-written order.json would silently fall back to name
+      # order on every reload.
+      def save_folder_order(parent, names)
+        map = folder_order
+        key = folder_order_key(parent)
+        list = clean_folder_names(names)
+        if list.empty?
+          map.delete(key)
+        else
+          map[key] = list
+        end
+        write_order(map)
+        map
+      end
+
+      private def clean_folder_names(names)
+        Array(names).map { |n| n.to_s.strip }.reject(&:empty?).uniq
+      end
+
+      private def folder_order_key(parent)
+        rel = parent.to_s
+        rel.empty? ? ROOT_ORDER_KEY : rel
+      end
+
+      private def write_order(map)
+        FileUtils.mkdir_p(@root)
+        tmp = "#{order_path}.tmp-#{Process.pid}"
+        File.write(tmp, JSON.pretty_generate(map))
+        File.rename(tmp, order_path)
+      ensure
+        File.delete(tmp) if tmp && File.exist?(tmp)
+      end
+
+      private def folder_name(rel)
+        i = rel.rindex("/")
+        i ? rel[(i + 1)..] : rel
+      end
+
+      private def folder_parent(rel)
+        i = rel.rindex("/")
+        i ? rel[0...i] : ""
       end
 
       # Cheap fingerprint used to decide whether the index must be rebuilt.

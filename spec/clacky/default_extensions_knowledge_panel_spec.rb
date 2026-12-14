@@ -107,6 +107,59 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(JSON.parse(File.read("#{dest}.metadata.json"))).to include("file_type" => "directory")
       expect { store.trash_folder("", trash_dir: trash) }.to raise_error(Clacky::Knowledge::Store::PathError)
     end
+
+    it "keeps the dragged order per level and sorts whatever was never dragged by name" do
+      %w[甲 乙 丙].each { |f| store.create_folder("", f) }
+      store.create_folder("甲", "第一章")
+      store.create_folder("甲", "第二章")
+
+      expect(store.folder_order).to eq({})
+      store.save_folder_order("", %w[丙 甲])
+      expect(store.order_path).to eq(File.join(File.expand_path(root), "order.json"))
+      expect(store.folders).to eq(%w[丙 甲 甲/第一章 甲/第二章 乙])
+
+      # One level only: dragging the roots must not touch the chapters inside.
+      store.save_folder_order("甲", %w[第二章 第一章])
+      expect(store.folders).to eq(%w[丙 甲 甲/第二章 甲/第一章 乙])
+      expect(store.folder_order).to eq("/" => %w[丙 甲], "甲" => %w[第二章 第一章])
+
+      # The temp file used for the atomic write is gone.
+      expect(Dir.glob(File.join(root, "order.json*"))).to eq([store.order_path])
+      expect(store.entries).to be_empty
+    end
+
+    it "ignores a corrupt order file instead of raising" do
+      store.create_folder("", "甲")
+      store.create_folder("", "乙")
+      FileUtils.mkdir_p(root)
+      File.write(store.order_path, "{not json")
+      expect(store.folder_order).to eq({})
+      expect(store.folders).to eq(%w[乙 甲])
+
+      File.write(store.order_path, JSON.generate(["甲", "乙"]))
+      expect(store.folder_order).to eq({})
+
+      File.write(store.order_path, JSON.generate("" => ["乙", " 乙 ", "", nil, "甲"]))
+      expect(store.folder_order).to eq("/" => %w[乙 甲])
+    end
+
+    it "reads the old top-level \"\" key and prefers \"/\" when both are present" do
+      store.create_folder("", "甲")
+      store.create_folder("", "乙")
+      FileUtils.mkdir_p(root)
+
+      File.write(store.order_path, JSON.generate("" => %w[乙 甲]))
+      expect(store.folder_order).to eq("/" => %w[乙 甲])
+      expect(store.folders).to eq(%w[乙 甲])
+
+      File.write(store.order_path, JSON.generate("" => %w[乙 甲], "/" => %w[甲 乙]))
+      expect(store.folder_order).to eq("/" => %w[甲 乙])
+      expect(store.folders).to eq(%w[甲 乙])
+
+      # Saving rewrites the file under "/" only, dropping the legacy key.
+      store.save_folder_order("", %w[甲 乙])
+      expect(JSON.parse(File.read(store.order_path))).to eq("/" => %w[甲 乙])
+    end
   end
 
   describe "recall test cases" do
@@ -363,6 +416,18 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(call(:delete, "/folder", query: {}, query_string: qs).first).to eq(200)
       expect(store.entries).to be_empty
       expect(call(:delete, "/folder", query: {}, query_string: "folder=").first).to eq(422)
+    end
+
+    it "saves the dragged folder order and returns it with the listing" do
+      store.create_folder("", "甲")
+      store.create_folder("", "乙")
+      expect(call(:post, "/order", body: { parent: "", order: %w[乙 甲] })).to eq([200, { "ok" => true }])
+
+      _, list = call(:get, "/entries")
+      expect(list["folders"]).to eq(%w[乙 甲])
+      expect(list["folder_order"]).to eq("/" => %w[乙 甲])
+      expect(call(:post, "/order", body: { parent: "", order: "nope" }))
+        .to eq([422, { "error" => "order must be an array" }])
     end
 
     it "rejects paths outside entries/ with 422" do
@@ -811,6 +876,23 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).to include(".kb-btn.is-open .kb-chevron { transform: rotate(180deg); }")
       expect(view).to include('btn.classList.add("is-open")')
       expect(view).to include('openMenuBtn.classList.remove("is-open")')
+    end
+  end
+
+  describe "panel folder reordering" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "reorders sibling folders by dragging and saves the level server-side" do
+      expect(view).to include('call("POST", "/order"')
+      expect(view).to include("kb-dragging", "kb-drop-before", "kb-drop-after")
+      # The saved order has to beat the name order, and only inside the level
+      # it was dragged in.
+      expect(view).to include("state.data.folder_order")
+      # "Last updated" sorts by file times, so dragging is off in that mode.
+      expect(view).to include('if (state.sort !== "time") sortableRow(row, d, list)')
+      script = File.expand_path("../support/knowledge_folder_order_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
     end
   end
 
