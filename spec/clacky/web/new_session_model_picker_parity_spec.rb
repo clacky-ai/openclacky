@@ -54,4 +54,30 @@ RSpec.describe "Web model picker parity" do
     expect(i18n).to include('"sib.reasoning.off":       "Default"')
     expect(i18n).to include('"sib.reasoning.off":       "默认"')
   end
+
+  # The session page pins a variant under the card; the draft page has no
+  # session yet, so the pick rides the create request instead.
+  it "offers every row's variant switcher from the draft popover" do
+    expect(view).to include("const subInfo = currentRow")
+    expect(view).to match(/onSwitchSubModel: \(name\) => _applyModelChoice\(/)
+    expect(view).to match(/onSwitchRowSubModel: \(m, name\) => _applyModelChoice\(m, name\)/)
+  end
+
+  it "drops the pinned variant when the card changes" do
+    expect(view).to match(/onSelect: \(m\) => _applyModelChoice\(m, ""\)/)
+  end
+
+  it "remembers the pinned variant on the draft and sends it with the create" do
+    expect(store).to include("subModel:")
+    expect(store).to include("payload.sub_model = adv.subModel")
+  end
+
+  it "names the pinned variant on the model chip" do
+    expect(view).to include("modelRaw = adv.subModel || found.model || found.id || modelId;")
+  end
+
+  it "keeps the variant panel clicks from dismissing the popover" do
+    expect(view).to include('e.target.closest(".sib-submodel-panel")')
+    expect(view).to include("ModelPicker.closeSubmodelPanel()")
+  end
 end

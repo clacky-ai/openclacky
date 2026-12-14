@@ -1165,6 +1165,23 @@ module Clacky
         # Clamped below like the switch endpoint — a draft outlives model changes.
         reasoning_raw = body["reasoning_effort"].to_s.strip
 
+        # Optional sub-model pin under the chosen card (same name the session
+        # page sends to PATCH /api/sessions/:id/submodel). Checked before the
+        # session exists so a bad pick can't leave a stray session behind.
+        sub_model = body["sub_model"].to_s.strip
+        sub_model = nil if sub_model.empty?
+        if sub_model
+          card = model_id_override ? @agent_config.models.find { |m| m["id"] == model_id_override } : @agent_config.current_model
+          provider_id = @agent_config.provider_id_for(card)
+          allowed = provider_id ? Clacky::Providers.models(provider_id) : []
+          if allowed.empty?
+            return json_response(res, 400, { error: "Current model has no provider preset; sub-model switching unavailable" })
+          end
+          unless allowed.include?(sub_model)
+            return json_response(res, 400, { error: "Sub-model '#{sub_model}' not listed under provider '#{provider_id}'" })
+          end
+        end
+
         # Optional project association — validate the project exists if provided
         project_id_override = body["project_id"].to_s.strip
         project_id_override = nil if project_id_override.empty?
@@ -1195,12 +1212,18 @@ module Clacky
             agent.project_id = project_id_override
             dirty = true
           end
+          if sub_model
+            agent.set_session_sub_model(sub_model)
+            dirty = true
+          end
           unless reasoning_raw.empty?
             agent.reasoning_effort = reasoning_raw
+            dirty = true
+          end
+          if sub_model || !reasoning_raw.empty?
             # Unreachable stops collapse to a neighbour; unknown input to the default.
             carried = Clacky::ReasoningLevels.clamp(agent.current_model_info&.dig(:model), agent.reasoning_effort)
             agent.reasoning_effort = carried || Clacky::Agent::REASONING_DEFAULT
-            dirty = true
           end
           @session_manager.save(agent.to_session_data(updated_at: Time.now)) if dirty
         end
