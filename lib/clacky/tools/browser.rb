@@ -18,7 +18,7 @@ module Clacky
     #
     # Architecture: uses the existing-session driver (Chrome MCP).
     #   chrome-devtools-mcp --autoConnect --experimentalStructuredContent
-    #       --experimental-page-id-routing
+    #       --pageIdRouting   (--experimental-page-id-routing before 1.8)
     #
     # Communication: MCP stdio JSON-RPC 2.0 over a *persistent* (daemon) process.
     # The MCP server process is started once, kept alive across all tool calls,

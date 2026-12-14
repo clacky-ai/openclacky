@@ -368,6 +368,35 @@ RSpec.describe Clacky::BrowserManager do
   # ---------------------------------------------------------------------------
   # Private: #ensure_process!
   # ---------------------------------------------------------------------------
+  describe "#build_mcp_command (private)" do
+    let(:detected) { { mode: :ws_endpoint, value: "ws://127.0.0.1:9222/devtools/browser/test" } }
+
+    it "picks --pageIdRouting for chrome-devtools-mcp 1.8 and newer" do
+      allow(manager).to receive(:chrome_mcp_version).and_return("1.16.0")
+      cmd = manager.send(:build_mcp_command, detected)
+
+      expect(cmd).to include("--pageIdRouting")
+      expect(cmd).not_to include("--experimental-page-id-routing")
+    end
+
+    it "keeps the legacy spelling for builds before 1.8" do
+      # 1.7 silently ignores --pageIdRouting, stops exposing pageId on tool
+      # schemas, and then rejects every call that carries a pageId.
+      allow(manager).to receive(:chrome_mcp_version).and_return("1.7.0")
+      cmd = manager.send(:build_mcp_command, detected)
+
+      expect(cmd).to include("--experimental-page-id-routing")
+      expect(cmd).not_to include("--pageIdRouting")
+    end
+
+    it "keeps the legacy spelling when the version cannot be detected" do
+      allow(manager).to receive(:chrome_mcp_version).and_return(nil)
+      cmd = manager.send(:build_mcp_command, detected)
+
+      expect(cmd).to include("--experimental-page-id-routing")
+    end
+  end
+
   describe "#ensure_process! (private)" do
     it "does nothing if process is already alive" do
       inject_process

@@ -375,13 +375,33 @@ module Clacky
       Shellwords.escape(token.to_s)
     end
 
-    # Feature flags for chrome-devtools-mcp
+    # Feature flags for chrome-devtools-mcp.
     def chrome_mcp_feature_flags
-      %w[
-        --experimentalStructuredContent
-        --experimental-page-id-routing
-        --experimentalVision
+      [
+        "--experimentalStructuredContent",
+        page_routing_flag,
+        "--experimentalVision",
       ]
+    end
+
+    # Page-ID routing was renamed in chrome-devtools-mcp 1.8.0. Older builds
+    # silently ignore the new spelling (yargs is not strict) and stop exposing
+    # pageId on tool schemas, which makes every call carrying a pageId fail with
+    # "Unknown argument" — so pick the spelling that matches the binary.
+    def page_routing_flag
+      parts = chrome_mcp_version.to_s.split(".").map(&:to_i)
+      major = parts[0].to_i
+      minor = parts[1].to_i
+      (major > 1 || (major == 1 && minor >= 8)) ? "--pageIdRouting" : "--experimental-page-id-routing"
+    end
+
+    def chrome_mcp_version
+      out, _err, status = Open3.capture3(
+        *Clacky::Utils::LoginShell.login_shell_command("chrome-devtools-mcp --version")
+      )
+      status.success? ? out[/\d+\.\d+\.\d+/] : nil
+    rescue StandardError
+      nil
     end
 
     # Must be called inside @mutex.
