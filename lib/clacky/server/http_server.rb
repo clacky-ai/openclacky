@@ -9145,7 +9145,7 @@ module Clacky
         # "need to refresh several times before the image appears" bug).
         # No `steering` flag: a message reaching this point was never enqueued,
         # so the frontend already rendered its bubble optimistically and only
-        # needs the authoritative created_at stamp (stampLastUserBubble).
+        # optimistic bubble queued for its created_at stamp.
         web_ui&.show_user_message(content, created_at: msg_created_at, source: :web, files: Array(files),
                                   references: Array(references),
                                   skill_command: skill_command[:found] ? skill_command[:skill_name] : nil,

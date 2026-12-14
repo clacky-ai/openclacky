@@ -1,12 +1,7 @@
 "use strict";
 
-// Regression harness for live history_user_message rendering in ws-dispatcher.js.
-//
-// Messages arriving from IM channels (Feishu, WeChat, etc.) have no optimistic
-// bubble in the browser, so the dispatcher must render them immediately even
-// when prior history bubbles already carry created_at timestamps. WebUI sends
-// already rendered an optimistic bubble and must only receive the created_at
-// stamp without duplicating the bubble.
+// Live IM messages must append even when prior history bubbles have created_at;
+// WebUI sends only stamp/retract their own queued optimistic bubble.
 
 const assert = require("node:assert/strict");
 const fs = require("node:fs");
@@ -14,18 +9,13 @@ const path = require("node:path");
 const vm = require("node:vm");
 
 const sourcePath = name => path.resolve(__dirname, "../../lib/clacky/web", name);
+const noop = () => {};
 
 class Element {
   constructor(tag = "div") {
     this.tagName = tag;
-    this.style = { setProperty() {} };
-    const data = {};
-    this.dataset = new Proxy(data, {
-      set(target, key, value) {
-        target[key] = String(value);
-        return true;
-      },
-    });
+    this.style = { setProperty: noop };
+    this.dataset = new Proxy({}, { set: (t, k, v) => (t[k] = String(v), true) });
     this.attrs = {};
     this.children = [];
     this.handlers = {};
@@ -33,10 +23,6 @@ class Element {
     this._className = "";
     this.textContent = "";
     this.innerHTML = "";
-    this.hidden = false;
-    this.disabled = false;
-    this.scrollTop = 0;
-    this.scrollHeight = 0;
     this.classList = {
       add: n => this.classes.add(n),
       remove: n => this.classes.delete(n),
@@ -52,11 +38,17 @@ class Element {
   removeEventListener() {}
   appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
   append(...kids) { kids.forEach(k => this.appendChild(k)); }
-  prepend(child) { this.children.unshift(child); return child; }
-  remove() {}
+  prepend(child) { this.children.unshift(child); child.parentNode = this; return child; }
+  remove() {
+    if (!this.parentNode) return;
+    const siblings = this.parentNode.children;
+    const idx = siblings.indexOf(this);
+    if (idx >= 0) siblings.splice(idx, 1);
+    this.parentNode = null;
+  }
   replaceChildren(...kids) { this.children = kids; }
   replaceWith() {}
-  insertBefore(child) { this.children.unshift(child); return child; }
+  insertBefore(child) { return this.prepend(child); }
   querySelector(sel) {
     if (sel === ".msg-user") return this.children.find(c => c.classes.has("msg-user")) || null;
     if (sel === ".msg-user-wrap") return this.classes.has("msg-user-wrap") ? this : null;
@@ -86,98 +78,77 @@ function boot() {
     createDocumentFragment: () => new Element("fragment"),
     createTextNode: text => ({ nodeType: 3, textContent: text }),
     getElementById: id => nodes[id] || (nodes[id] = new Element()),
-    addEventListener() {},
+    addEventListener: noop,
     querySelector: () => null,
     querySelectorAll: () => [],
     body: new Element(),
   };
-
+  const autoStub = (extra = {}) => new Proxy(extra, { get: (t, k) => (k in t ? t[k] : noop) });
   const context = {
-    console, Date, Map, Set, Math, JSON, Promise, URLSearchParams,
-    setTimeout, clearTimeout,
+    console, Date, Map, Set, Math, JSON, Promise, URLSearchParams, setTimeout, clearTimeout,
     document,
     fetch: async () => ({ ok: false, json: async () => ({}) }),
-    marked: { parse: s => String(s) },
-    I18n: { t: key => key, lang: () => "en" },
-    WS: {
-      ready: true,
-      onEvent: fn => { context.__dispatcher = fn; },
-      setSubscribedSession() {},
-      send() {},
-    },
+    marked: { parse: String },
+    I18n: { t: k => k, lang: () => "en" },
+    WS: { ready: true, onEvent: fn => { context.__dispatcher = fn; }, setSubscribedSession: noop, send: noop },
     Clacky: {},
     $: id => document.getElementById(id),
-    escapeHtml: s => String(s === undefined || s === null ? "" : s),
-    localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
-    Router: { navigate() {} },
-    Projects: { renderSection() {} },
-    Tasks: { load() {} },
-    Skills: { load() {} },
-    Composer: { setText() {} },
+    escapeHtml: s => String(s ?? ""),
+    localStorage: { getItem: () => null, setItem: noop, removeItem: noop },
+    Router: autoStub(), Projects: autoStub(), Tasks: autoStub(), Skills: autoStub(),
+    Composer: autoStub(), ChatNavigator: autoStub(),
     RenderTarget: { outer: () => document.getElementById("messages") },
-    SkillAC: { renderUserMessageHtml: (content) => String(content || "") },
-    IME: { track: () => ({ isComposing: () => false, dispose() {} }) },
-    ChatNavigator: { refresh() {} },
-    alert() {},
+    SkillAC: { renderUserMessageHtml: s => String(s || "") },
+    IME: { track: () => ({ isComposing: () => false, dispose: noop }) },
+    alert: noop,
   };
   context.window = context;
   context.globalThis = context;
   vm.createContext(context);
-
-  vm.runInContext(fs.readFileSync(sourcePath("utils.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(sourcePath("sessions.js"), "utf8"), context);
-  vm.runInContext(fs.readFileSync(sourcePath("ws-dispatcher.js"), "utf8"), context);
+  for (const file of ["utils.js", "sessions.js", "ws-dispatcher.js"]) {
+    vm.runInContext(fs.readFileSync(sourcePath(file), "utf8"), context);
+  }
 
   const Sessions = vm.runInContext("Clacky.Sessions", context);
   Sessions._setActiveId("s");
-  const messages = document.getElementById("messages");
-  const userWraps = () => messages.querySelectorAll(".msg-user-wrap");
-  return { Sessions, messages, userWraps, dispatch: context.__dispatcher };
+  const wraps = () => document.getElementById("messages").querySelectorAll(".msg-user-wrap");
+  const send = text => Sessions.noteOptimisticUserBubble(Sessions.appendMsg("user", text, { time: new Date() }));
+  return { Sessions, wraps, send, dispatch: context.__dispatcher };
 }
 
-function tests() {
-  // 1. Existing history bubbles have created_at. A live Feishu message must
-  //    still append a new bubble instead of stamping the previous history one.
-  {
-    const { messages, userWraps, dispatch } = boot();
-    const oldWrap = new Element("div");
-    oldWrap.className = "msg-user-wrap";
-    const oldBubble = new Element("div");
-    oldBubble.className = "msg msg-user";
-    oldBubble.dataset.createdAt = "1000.5";
-    oldWrap.appendChild(oldBubble);
-    messages.appendChild(oldWrap);
-
-    dispatch({ type: "history_user_message", session_id: "s", content: "来自飞书", created_at: 2000.25 });
-
-    assert.equal(userWraps().length, 2, "channel message appends a second user bubble");
-    assert.equal(oldBubble.dataset.createdAt, "1000.5", "previous history bubble timestamp is untouched");
-    const newBubble = userWraps()[1].querySelector(".msg-user");
-    assert.equal(newBubble.innerHTML, "来自飞书");
-    assert.equal(newBubble.dataset.createdAt, "2000.25");
-  }
-
-  // 2. WebUI send path renders an optimistic bubble first; the WS broadcast
-  //    only stamps created_at and does not duplicate the bubble.
-  {
-    const { Sessions, userWraps, dispatch } = boot();
-    Sessions.appendMsg("user", "来自网页", { time: new Date() });
-    Sessions.noteOptimisticUserBubble();
-    assert.equal(userWraps().length, 1);
-
-    dispatch({ type: "history_user_message", session_id: "s", content: "来自网页", created_at: 3000.5 });
-
-    assert.equal(userWraps().length, 1, "optimistic bubble is reused");
-    assert.equal(userWraps()[0].querySelector(".msg-user").dataset.createdAt, "3000.5");
-  }
-
-  // 3. Events for inactive sessions must not touch the active session DOM.
-  {
-    const { userWraps, dispatch } = boot();
-    dispatch({ type: "history_user_message", session_id: "other", content: "后台会话", created_at: 4000 });
-    assert.equal(userWraps().length, 0);
-  }
+{
+  // Live channel message appends without overwriting prior history bubbles.
+  const { wraps, dispatch } = boot();
+  dispatch({ type: "history_user_message", session_id: "s", content: "旧消息", created_at: 1000.5 });
+  dispatch({ type: "history_user_message", session_id: "s", content: "来自飞书", created_at: 2000.25 });
+  assert.equal(wraps().length, 2);
+  assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "1000.5");
+  assert.equal(wraps()[1].querySelector(".msg-user").innerHTML, "来自飞书");
+  assert.equal(wraps()[1].querySelector(".msg-user").dataset.createdAt, "2000.25");
 }
 
-tests();
+{
+  // Optimistic WebUI bubble is stamped in place; two in-flight sends stamp in FIFO order.
+  const { wraps, send, dispatch } = boot();
+  send("第一条");
+  send("第二条");
+  dispatch({ type: "history_user_message", session_id: "s", content: "第一条", created_at: 3100 });
+  dispatch({ type: "history_user_message", session_id: "s", content: "第二条", created_at: 3200 });
+  assert.equal(wraps().length, 2);
+  assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "3100");
+  assert.equal(wraps()[1].querySelector(".msg-user").dataset.createdAt, "3200");
+}
+
+{
+  // Enqueued send retracts both bubble and queue entry; next IM message still renders.
+  const { wraps, send, dispatch } = boot();
+  send("排队消息");
+  dispatch({ type: "input_enqueued", session_id: "s", id: "q1" });
+  assert.equal(wraps().length, 0);
+  dispatch({ type: "history_user_message", session_id: "s", content: "飞书新消息", created_at: 3300 });
+  dispatch({ type: "history_user_message", session_id: "other", content: "后台会话", created_at: 3400 });
+  assert.equal(wraps().length, 1);
+  assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "3300");
+}
+
 console.log("channel_user_message_live_test: ok");

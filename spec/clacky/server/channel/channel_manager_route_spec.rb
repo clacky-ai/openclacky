@@ -83,6 +83,21 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     expect(interrupts).to eq(["s"])
     expect(runs).to be_empty
   end
+  it "broadcasts channel text and files with the same created_at passed to agent.run" do
+    events = []
+    web_ui = Clacky::Server::WebUIController.new("s", ->(_sid, ev) { events << ev })
+    registry.with_session("s") { |s| s[:ui] = web_ui }
+    files = [{ name: "a.jpg", path: "/tmp/a.jpg", type: "image", data_url: "data:image/jpeg;base64,AAAA" }]
+
+    manager.send(:route_message, adapter, event.merge(text: "", files: files))
+
+    user_ev = events.find { |e| e[:type] == "history_user_message" }
+    expect(user_ev[:images]).to eq(["data:image/jpeg;base64,AAAA"])
+    expect(user_ev[:created_at]).to be_a(Float)
+    expect(agent).to have_received(:run)
+      .with("prompt", hash_including(files: files, created_at: user_ev[:created_at]))
+  end
+
   describe "setup from the current conversation" do
     let(:channel_config) do
       Clacky::ChannelConfig.new(channels: {
