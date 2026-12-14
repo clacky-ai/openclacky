@@ -398,7 +398,12 @@ module Clacky
 
         # Sync the inbound message to WebUI so it shows up in the browser session.
         # source: :channel prevents the message from being echoed back to the IM channel.
-        web_ui&.show_user_message(text, source: :channel) unless text.nil? || text.empty?
+        # created_at is shared with agent.run so the live bubble, the history
+        # entry, and the frontend dedup set all key off the same timestamp.
+        msg_created_at = Time.now.to_f
+        unless (text.nil? || text.empty?) && files.empty?
+          web_ui&.show_user_message(text, created_at: msg_created_at, source: :channel, files: files)
+        end
 
         # Prepend buffered group history so the agent knows what was discussed
         # before it was @-mentioned. Buffer is cleared atomically on take.
@@ -424,7 +429,7 @@ module Clacky
         @run_agent_task.call(session_id, agent) do
           begin
             Clacky::Logger.info("[ChannelManager] agent.run START session=#{session_id[0, 8]} text=#{text.inspect}")
-            agent.run(prompt, files: files, display_text: text)
+            agent.run(prompt, files: files, display_text: text, created_at: msg_created_at)
             Clacky::Logger.info("[ChannelManager] agent.run END   session=#{session_id[0, 8]} text=#{text.inspect}")
           rescue StandardError => e
             Clacky::Logger.error("[ChannelManager] agent.run RAISED session=#{session_id[0, 8]} #{e.class}: #{e.message}\n#{e.backtrace.first(8).join("\n")}")

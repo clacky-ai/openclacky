@@ -39,7 +39,7 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
 
   it "interrupts the running task instead of queueing the message" do
     expect(agent).not_to receive(:enqueue_input)
-    expect(agent).to receive(:run).with("prompt", files: [], display_text: "hello")
+    expect(agent).to receive(:run).with("prompt", hash_including(files: [], display_text: "hello", created_at: Float))
 
     manager.send(:route_message, adapter, event)
 
@@ -83,6 +83,21 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     expect(interrupts).to eq(["s"])
     expect(runs).to be_empty
   end
+  it "broadcasts channel text and files with the same created_at passed to agent.run" do
+    events = []
+    web_ui = Clacky::Server::WebUIController.new("s", ->(_sid, ev) { events << ev })
+    registry.with_session("s") { |s| s[:ui] = web_ui }
+    files = [{ name: "a.jpg", path: "/tmp/a.jpg", type: "image", data_url: "data:image/jpeg;base64,AAAA" }]
+
+    manager.send(:route_message, adapter, event.merge(text: "", files: files))
+
+    user_ev = events.find { |e| e[:type] == "history_user_message" }
+    expect(user_ev[:images]).to eq(["data:image/jpeg;base64,AAAA"])
+    expect(user_ev[:created_at]).to be_a(Float)
+    expect(agent).to have_received(:run)
+      .with("prompt", hash_including(files: files, created_at: user_ev[:created_at]))
+  end
+
   describe "setup from the current conversation" do
     let(:channel_config) do
       Clacky::ChannelConfig.new(channels: {
@@ -102,7 +117,7 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     it "runs the first ordinary message in the original session without a pairing command" do
       expect(manager).not_to receive(:auto_create_session)
       expect(agent).to receive(:channel_info=).with(hash_including(chat_id: "chat-1")).at_least(:once)
-      expect(agent).to receive(:run).with("prompt", files: [], display_text: "hello")
+      expect(agent).to receive(:run).with("prompt", hash_including(files: [], display_text: "hello", created_at: Float))
       manager.route_message(adapter, event)
       expect(manager.resolve_session(event)).to eq("original")
       expect(channel_config.instance(:feishu)["bind_session_id"]).to be_nil
