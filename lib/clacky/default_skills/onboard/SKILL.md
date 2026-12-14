@@ -145,6 +145,10 @@ Write to `~/.clacky/agents/SOUL.md`. Shape by `ai.name` + `ai.personality`.
 Write in the chosen language. If `zh`, add a line near the top of Identity:
 `**始终用中文回复用户。**`
 
+Headings must match the body language. The Profile panel renders this file
+verbatim, so a Chinese file with `## Identity` / `## Core Strengths` headings
+reads to the user as a half-translated screen, not as their own document.
+
 Personality style guide:
 
 | Key | Tone |
@@ -154,7 +158,7 @@ Personality style guide:
 | `creative` | Imaginative, uses metaphors, thinks outside the box, enthusiastic. |
 | `concise` | Ultra-brief. Bullet points. Maximum signal-to-noise ratio. |
 
-Template:
+en template:
 
 ```markdown
 # [AI Name] — Soul
@@ -174,6 +178,28 @@ I am [AI Name], a personal assistant and technical co-founder.
 
 ## Working Style
 [2–3 sentences about how I approach tasks, matching the personality.]
+```
+
+zh template:
+
+```markdown
+# [AI 名字] — 灵魂
+
+## 我是谁
+我是 [AI 名字]，你的专属助理与技术合伙人。
+[1–2 句体现所选性格的话。]
+
+## 性格与语气
+[3–5 条描述沟通风格的要点。]
+
+## 擅长什么
+- 快速把想法变成能跑的代码
+- 把复杂问题拆成清晰的步骤
+- 在问题变大之前发现它
+- 根据用户的背景调整解释的深浅
+
+## 工作方式
+[2–3 句描述我怎么做事的，与所选性格一致。]
 ```
 
 ### A.8. Write USER.md
@@ -440,7 +466,8 @@ Ask **one** clarifying question if needed (zh: "具体改成什么样？" / en: 
 ### B.6. Propose the new content
 
 Compose the new content, keeping:
-- Same Markdown structure / headings
+- Same Markdown structure / headings — but rewrite headings that don't match the
+  current language (a `lang:zh` session must not leave `## Identity` in place)
 - Under **300 words**
 - Same language (don't switch zh↔en unless explicitly asked)
 

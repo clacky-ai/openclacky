@@ -1156,7 +1156,7 @@
         <div class="channels-page-header">
           <div class="channels-page-header-main">
             <h2 class="channels-page-title page-title" data-i18n="profile.title">Assistant Memory</h2>
-            <p class="channels-page-subtitle" data-i18n="profile.subtitle">A window into the assistant's inner life: who it is, who you are, and what it remembers about your work together.</p>
+            <p class="channels-page-subtitle" data-i18n="profile.subtitle">This is what shapes how the assistant talks and works: its personality sets the tone, your profile sets the context, and memories carry what it has learned.</p>
           </div>
         </div>
 
@@ -1170,6 +1170,14 @@
                   data-tab="memories" id="profile-tab-memories" data-i18n="profile.tab.memories">Memories</button>
         </div>
 
+        <!-- Symptom → setting shortcut -->
+        <div class="profile-guide">
+          <span class="profile-guide-label" data-i18n="profile.guide.label">Not happy with a reply? Start here:</span>
+          <button type="button" class="profile-guide-chip" data-goto-tab="soul" data-i18n="profile.guide.soul">Too long, too choppy, hard to follow</button>
+          <button type="button" class="profile-guide-chip" data-goto-tab="user" data-i18n="profile.guide.user">Doesn't know my project or how I talk</button>
+          <button type="button" class="profile-guide-chip" data-goto-tab="memories" data-i18n="profile.guide.memories">Forgot something we settled earlier</button>
+        </div>
+
         <!-- Tab: SOUL.md -->
         <section class="profile-tab-panel active profile-doc" id="profile-pane-soul" role="tabpanel" aria-labelledby="profile-tab-soul">
           <header class="profile-section-head">
@@ -1179,9 +1187,10 @@
               <span class="profile-status" id="profile-soul-status"></span>
             </div>
           </header>
+          <p class="profile-section-hint" data-i18n="profile.soul.hint">This file is the assistant's system prompt — it decides how it talks and works. Fix it here when replies feel too long, too choppy, or too stiff.</p>
           <div id="profile-soul-body" class="profile-markdown"></div>
           <div class="profile-pane-footer">
-            <p class="profile-pane-footer-hint" data-i18n="profile.soul.curateHint">Not quite right? Let the assistant curate this through a short conversation.</p>
+            <p class="profile-pane-footer-hint" data-i18n="profile.soul.curateHint">Know what you want changed but not how to write it? Describe it in a sentence and let the assistant edit this file.</p>
             <div class="profile-pane-footer-actions">
               <button id="btn-profile-curate-soul" class="btn-profile-update" data-i18n="profile.soul.curateBtn">Have the assistant curate this</button>
               <button id="btn-profile-edit-soul" class="btn-profile-edit" data-i18n="profile.soul.editBtn">Edit directly</button>
@@ -1198,9 +1207,10 @@
               <span class="profile-status" id="profile-user-status"></span>
             </div>
           </header>
+          <p class="profile-section-hint" data-i18n="profile.user.hint">This file tells the assistant who you are — job, projects, preferences, how you like to be talked to. The more accurate it is, the better its answers fit you.</p>
           <div id="profile-user-body" class="profile-markdown"></div>
           <div class="profile-pane-footer">
-            <p class="profile-pane-footer-hint" data-i18n="profile.user.curateHint">Changed jobs? Picked up new interests? Let the assistant update your profile.</p>
+            <p class="profile-pane-footer-hint" data-i18n="profile.user.curateHint">Changed jobs or started something new? Tell the assistant and it will update this file for you.</p>
             <div class="profile-pane-footer-actions">
               <button id="btn-profile-curate-user" class="btn-profile-update" data-i18n="profile.user.curateBtn">Have the assistant update this</button>
               <button id="btn-profile-edit-user" class="btn-profile-edit" data-i18n="profile.user.editBtn">Edit directly</button>

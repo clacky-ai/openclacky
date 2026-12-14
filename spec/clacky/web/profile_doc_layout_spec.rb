@@ -38,4 +38,19 @@ RSpec.describe "Assistant Memory document layout" do
   it "shows the full memory path on hover" do
     expect(view).to include("pathEl.title")
   end
+
+  it "explains what each tab controls and routes a symptom to its tab" do
+    # The panel renders raw prompt files, so without a one-line description the
+    # user has no way to tell which file governs which behaviour.
+    expect(html).to include('data-i18n="profile.soul.hint"')
+    expect(html).to include('data-i18n="profile.user.hint"')
+
+    chips = html.scan(/class="profile-guide-chip" data-goto-tab="(\w+)"/).flatten
+    expect(chips).to eq(%w[soul user memories])
+    expect(html).to include('data-i18n="profile.guide.soul"')
+    expect(html).to include('data-i18n="profile.guide.user"')
+    expect(html).to include('data-i18n="profile.guide.memories"')
+
+    expect(view).to include("dataset.gotoTab")
+  end
 end
