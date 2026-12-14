@@ -47,6 +47,7 @@ module Clacky
           "abs-claude-sonnet-5-5",
           "abs-claude-sonnet-5",
           "abs-claude-haiku-5-5",
+          "oc-gpt-6.3-astra",
           "oc-gpt-6.2-astra",
           "oc-gpt-6.2-sol",
           "oc-gpt-6-luna",
@@ -182,7 +183,8 @@ module Clacky
         # oc-glm-5.3 is likewise text-only: its upstream rejects any content
         # block other than `type: "text"`, so images must never be sent
         # inline. oc-kimi-k3 and oc-grok-4.7 are natively multimodal and keep
-        # vision=true; oc-gpt-6.2-astra, oc-gpt-6.2-sol and oc-gpt-6-luna do too.
+        # vision=true; oc-gpt-6.3-astra, oc-gpt-6.2-astra, oc-gpt-6.2-sol and
+        # oc-gpt-6-luna do too.
         "model_capabilities" => {
           "dsk-deepseek-v4.1-flash" => { "vision" => true }.freeze,
           # Legacy alias still sent by sessions created before the rename.
@@ -215,6 +217,7 @@ module Clacky
           "abs-claude-sonnet-5"   => "abs-claude-haiku-5-5",
           "abs-gpt-6.2-astra"     => "abs-gpt-6-luna",
           "abs-gpt-6.2-sol"       => "abs-gpt-6-luna",
+          "oc-gpt-6.3-astra"      => "oc-gpt-6-luna",
           "oc-gpt-6.2-astra"      => "oc-gpt-6-luna",
           "oc-gpt-6.2-sol"        => "oc-gpt-6-luna",
           "dsk-deepseek-v4-pro"   => "dsk-deepseek-v4.1-flash",

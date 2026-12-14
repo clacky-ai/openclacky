@@ -455,6 +455,27 @@ module Clacky
         }
       },
 
+      # GPT-6.3 Astra rides the same ciyuan gpt group and 272K breakpoint as
+      # 6.2 Astra with an unchanged card: $8/$40 sub-272K, all four buckets
+      # doubling above it.
+      "oc-gpt-6.3-astra" => {
+        input: {
+          default: 8.00,                   # $8.00/MTok
+          over_272k: 16.00                 # $16.00/MTok
+        },
+        output: {
+          default: 40.00,                  # $40.00/MTok
+          over_272k: 60.00                 # $60.00/MTok
+        },
+        cache: {
+          write_default: 10.00,            # $10.00/MTok cache write
+          write_over_272k: 20.00,
+          read_default: 0.40,              # $0.40/MTok cache hit
+          read_over_272k: 0.80
+        },
+        tier_threshold: 272_000
+      },
+
       # GPT-6.2 Astra shares the 272K breakpoint and the oc-gpt- series discount
       # but carries a much higher card: $8/$40 sub-272K, doubling above it.
       "oc-gpt-6.2-astra" => {

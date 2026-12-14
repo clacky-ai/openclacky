@@ -1093,6 +1093,16 @@ RSpec.describe Clacky::ModelPricing do
         .to be_within(0.001).of(10.80 * 0.3)
     end
 
+    it "bills GPT-6.3 Astra on the same card as 6.2" do
+      short = { prompt_tokens: 200_000, completion_tokens: 100_000 }
+      long = { prompt_tokens: 300_000, completion_tokens: 100_000 }
+
+      expect(described_class.calculate_cost(model: "oc-gpt-6.3-astra", usage: short)[:cost])
+        .to be_within(0.001).of(5.60 * 0.3)
+      expect(described_class.calculate_cost(model: "oc-gpt-6.3-astra", usage: long)[:cost])
+        .to be_within(0.001).of(10.80 * 0.3)
+    end
+
     it "bills GPT-6 Luna at the cheap end of the same 272K tier" do
       # Luna lists at $0.10 in / $0.50 out below 272K and $0.20 / $0.75 above
       # it, on the same oc-gpt- 0.3 series discount.

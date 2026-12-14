@@ -53,6 +53,7 @@ module Clacky
         # GPT / GLM / Kimi / Grok via TokHub (oc-). The gateway books these under the
         # alias itself, so the mapping is an identity — it exists so the billing UI
         # can resolve the alias instead of dropping the record as unknown.
+        "oc-gpt-6.3-astra"      => "oc-gpt-6.3-astra",
         "oc-gpt-6.2-astra"      => "oc-gpt-6.2-astra",
         "oc-gpt-6.2-sol"        => "oc-gpt-6.2-sol",
         "oc-gpt-6-luna"         => "oc-gpt-6-luna",
