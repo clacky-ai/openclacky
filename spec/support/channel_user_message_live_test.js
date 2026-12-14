@@ -46,7 +46,11 @@ class Element {
     if (idx >= 0) siblings.splice(idx, 1);
     this.parentNode = null;
   }
-  replaceChildren(...kids) { this.children = kids; }
+  replaceChildren(...kids) {
+    this.children.forEach(c => { c.parentNode = null; });
+    kids.forEach(k => { k.parentNode = this; });
+    this.children = kids;
+  }
   replaceWith() {}
   insertBefore(child) { return this.prepend(child); }
   querySelector(sel) {
@@ -112,8 +116,9 @@ function boot() {
   const Sessions = vm.runInContext("Clacky.Sessions", context);
   Sessions._setActiveId("s");
   const wraps = () => document.getElementById("messages").querySelectorAll(".msg-user-wrap");
+  const clearView = () => document.getElementById("messages").replaceChildren();
   const send = text => Sessions.noteOptimisticUserBubble(Sessions.appendMsg("user", text, { time: new Date() }));
-  return { Sessions, wraps, send, dispatch: context.__dispatcher };
+  return { Sessions, wraps, send, clearView, dispatch: context.__dispatcher };
 }
 
 {
@@ -149,6 +154,42 @@ function boot() {
   dispatch({ type: "history_user_message", session_id: "other", content: "后台会话", created_at: 3400 });
   assert.equal(wraps().length, 1);
   assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "3300");
+}
+
+{
+  // Switching sessions clears #messages, detaching the queued wrap. A send
+  // made after coming back must still render — the ghost must not swallow it.
+  const { wraps, send, dispatch, clearView } = boot();
+  send("切走前发的");
+  clearView();
+  dispatch({ type: "history_user_message", session_id: "s", content: "回来后的新消息", created_at: 4100 });
+  assert.equal(wraps().length, 1);
+  assert.equal(wraps()[0].querySelector(".msg-user").innerHTML, "回来后的新消息");
+  assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "4100");
+}
+
+{
+  // Same ghost, but a new optimistic bubble is queued behind it: the stamp
+  // must land on the visible bubble, not vanish into the detached one.
+  const { wraps, send, dispatch, clearView } = boot();
+  send("切走前发的");
+  clearView();
+  send("回来后的第一条");
+  dispatch({ type: "history_user_message", session_id: "s", content: "回来后的第一条", created_at: 4200 });
+  assert.equal(wraps().length, 1);
+  assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "4200");
+}
+
+{
+  // Steering input renders once and enters dedup, so a history replay skips it.
+  const { Sessions, wraps, dispatch } = boot();
+  const marks = [];
+  const realMark = Sessions.markRendered;
+  Sessions.markRendered = (id, ts) => { marks.push([id, ts]); realMark(id, ts); };
+  dispatch({ type: "history_user_message", session_id: "s", content: "插话", created_at: 5100, steering: true });
+  assert.equal(wraps().length, 1);
+  assert.equal(wraps()[0].querySelector(".msg-user").dataset.createdAt, "5100");
+  assert.deepEqual(marks, [["s", 5100]]);
 }
 
 console.log("channel_user_message_live_test: ok");
