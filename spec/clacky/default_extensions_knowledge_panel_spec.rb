@@ -231,6 +231,9 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
     def call(method, pattern, body: nil, query: {}, query_string: nil, http_server: nil)
       route = handler_class.routes.find { |r| r.method == method && r.pattern == pattern }
+      # WEBrick always carries the raw query string; derive it from `query` when
+      # a test only passes the parsed hash.
+      query_string = URI.encode_www_form(query) if query_string.nil? && query.any?
       req = double("request", body: body && JSON.generate(body), query: query, query_string: query_string)
       handler_class.new(req: req, res: nil, route: route, params: {}, http_server: http_server).invoke
       raise "handler did not respond"
@@ -896,6 +899,29 @@ RSpec.describe "Knowledge management (store writes + API)" do
           expect(body["filters"]["sessions"].first["name"]).to eq("微信 | 黄土标")
           expect(body["trend"]["buckets"]).to be_an(Array)
           expect(body["top"].first["q"]).to eq("门票多少钱")
+        end
+      ensure
+        Clacky::ApiExtension.reset_registry!
+      end
+
+      it "filters by a percent-encoded non-ASCII topic" do
+        ask("燕麦拿铁怎么做", hits: [{ score: 3.0, folder: "咖啡/饮品" }], at: Time.now)
+        ask("门票多少钱", hits: [{ score: 3.0, folder: "门票·开放/价格" }], at: Time.now)
+        Clacky::ApiExtension.reset_registry!
+        load(File.join(KB_PANEL_EXT_DIR, "api/handler.rb"), true)
+        klass = Clacky::ApiExtension.pending_subclasses.last
+        route = klass.routes.find { |r| r.method == :get && r.pattern == "/stats" }
+        # WEBrick hands percent-decoded query values back tagged ASCII-8BIT.
+        req = double("request", body: nil,
+                     query: { "range" => "week", "theme" => "咖啡".b },
+                     query_string: "range=week&theme=%E5%92%96%E5%95%A1")
+        begin
+          klass.new(req: req, res: nil, route: route, params: {}, http_server: nil).invoke
+          raise "handler did not respond"
+        rescue Clacky::ApiExtension::Halt => halt
+          body = JSON.parse(halt.payload)
+          expect(body["kpi"]["total"]).to eq(1)
+          expect(body["top"].first["q"]).to eq("燕麦拿铁怎么做")
         end
       ensure
         Clacky::ApiExtension.reset_registry!
