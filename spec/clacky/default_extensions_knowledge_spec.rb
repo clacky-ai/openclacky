@@ -320,6 +320,17 @@ RSpec.describe "Knowledge default extension" do
       expect(joined).to include(body[0, 40].gsub(/\s+/, ""))
       expect(joined.length).to be >= body.gsub(/\s+/, "").length
     end
+
+    it "measures the paragraph separator against the chunk cap when merging" do
+      write_kb
+      # 200 + 200 passes a check that ignores the two-character separator and
+      # merges into 402 characters, so the snippet then cuts the merged tail.
+      para = "振成楼按八卦布局" * 25
+      expect(para.length).to eq(200)
+      write_entry("a.md", "#{para}\n\n#{para}", title: "长文")
+      chunks = Clacky::Knowledge.index.instance_variable_get(:@chunks)
+      expect(chunks.map { |c| c.text.length }.max).to be <= Clacky::Knowledge::Index::CHUNK_CHARS
+    end
   end
 
   describe "tuning config" do
@@ -563,6 +574,17 @@ RSpec.describe "Knowledge default extension" do
       result = Clacky::Tools::KbSearch.new.execute(query: "振成楼")
       expect(result[:count]).to eq(1)
       expect(result[:results]).to include("[K1] 振成楼概况", "(id: zcl)")
+    end
+
+    it "kb_search keeps two passages of one document, like the injected context" do
+      # Each paragraph alone fills more than half a chunk, so the body yields
+      # two chunks of the same document.
+      para = "振成楼按八卦布局内通廊式。" * 16
+      write_entry("b.md", "#{para}\n\n#{para}", { id: "bgl", title: "振成楼布局" })
+
+      result = Clacky::Tools::KbSearch.new.execute(query: "振成楼布局")
+
+      expect(result[:results].scan(/\[K\d\] 振成楼布局/).size).to eq(2)
     end
 
     it "kb_read returns the full body or greps within it" do

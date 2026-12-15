@@ -24,6 +24,10 @@ module Clacky
       # because BM25's length normalisation stops diluting a small chunk and
       # one chunk then covers roughly one topic.
       CHUNK_CHARS = 400
+      # What merged paragraphs are joined with. It counts against CHUNK_CHARS
+      # like any other character, or the chunk would be two characters longer
+      # than one snippet window and injection would cut the merged tail off.
+      CHUNK_SEP = "\n\n"
 
       def self.tokenize(text)
         T2S.convert(text).downcase.scan(/\p{Han}+|[a-z0-9]+/).flat_map do |run|
@@ -159,10 +163,11 @@ module Clacky
         texts = []
         paras.each do |p|
           split_oversize(p).each do |piece|
-            if texts.empty? || texts.last.length + piece.length > CHUNK_CHARS
+            # The separator the merge adds counts against the cap too.
+            if texts.empty? || texts.last.length + CHUNK_SEP.length + piece.length > CHUNK_CHARS
               texts << piece.dup
             else
-              texts.last << "\n\n" << piece
+              texts.last << CHUNK_SEP << piece
             end
           end
         end
