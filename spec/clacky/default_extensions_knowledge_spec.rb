@@ -269,6 +269,83 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
+  describe "per-entry quota" do
+    before do
+      write_kb
+      # Two chunks in one document: the paragraph holding the answer scores
+      # lower on the query terms than the opening one.
+      write_entry("a.md", ("振成楼建于1912年，是八卦形土楼。" * 20) + "\n\n" + ("振成楼的设计者是林鸿超。" * 15),
+                  title: "振成楼概况")
+      write_entry("b.md", "承启楼是圆形土楼，被称为土楼之王。", title: "承启楼")
+    end
+
+    it "keeps one chunk per document by default" do
+      hits = Clacky::Knowledge.index.search("振成楼 林鸿超")
+      expect(hits.count { |h| h.entry.title == "振成楼概况" }).to eq(1)
+    end
+
+    it "lets a second chunk of the same document compete" do
+      hits = Clacky::Knowledge.index.search("振成楼 林鸿超", per_entry: 2, ratio: 0.0)
+      expect(hits.count { |h| h.entry.title == "振成楼概况" }).to eq(2)
+      expect(hits.map(&:text).join).to include("林鸿超")
+    end
+
+    it "drops a second chunk that scores below the ratio" do
+      loose = Clacky::Knowledge.index.search("振成楼 林鸿超", per_entry: 2, ratio: 0.0)
+      strict = Clacky::Knowledge.index.search("振成楼 林鸿超", per_entry: 2, ratio: 1.0)
+      expect(strict.size).to be < loose.size
+    end
+
+    it "counts the limit in chunks, not documents" do
+      hits = Clacky::Knowledge.index.search("振成楼 林鸿超", limit: 1, per_entry: 2, ratio: 0.0)
+      expect(hits.size).to eq(1)
+    end
+  end
+
+  describe "oversize paragraphs" do
+    it "splits a paragraph with no blank lines into more than one chunk" do
+      write_kb
+      write_entry("a.md", "振成楼建于民国元年，楼内按八卦布局。" * 40, title: "长文")
+      chunks = Clacky::Knowledge.index.instance_variable_get(:@chunks)
+      expect(chunks.size).to be > 1
+      expect(chunks.map { |c| c.text.length }.max).to be <= Clacky::Knowledge::Index::CHUNK_CHARS
+    end
+
+    it "keeps every character of the body" do
+      write_kb
+      body = "振成楼建于民国元年，楼内按八卦布局。" * 40
+      write_entry("a.md", body, title: "长文")
+      chunks = Clacky::Knowledge.index.instance_variable_get(:@chunks)
+      joined = chunks.map { |c| c.text.gsub(/\s+/, "") }.join
+      expect(joined).to include(body[0, 40].gsub(/\s+/, ""))
+      expect(joined.length).to be >= body.gsub(/\s+/, "").length
+    end
+  end
+
+  describe "tuning config" do
+    before { write_kb }
+
+    it "falls back to the defaults when a value is missing" do
+      expect(Clacky::Knowledge.top_k({})).to eq(18)
+      expect(Clacky::Knowledge.per_entry({})).to eq(2)
+      expect(Clacky::Knowledge.ratio({})).to eq(0.7)
+    end
+
+    it "clamps values that would break the retriever" do
+      expect(Clacky::Knowledge.per_entry("inject_per_entry" => 0)).to eq(1)
+      expect(Clacky::Knowledge.per_entry("inject_per_entry" => -3)).to eq(1)
+      expect(Clacky::Knowledge.ratio("inject_ratio" => 1.5)).to eq(1.0)
+      expect(Clacky::Knowledge.ratio("inject_ratio" => -1)).to eq(0.0)
+    end
+
+    it "reads the values from kb.yml" do
+      write_kb(extra: "inject_top_k: 12\ninject_per_entry: 1\ninject_ratio: 0.5\n")
+      expect(Clacky::Knowledge.top_k).to eq(12)
+      expect(Clacky::Knowledge.per_entry).to eq(1)
+      expect(Clacky::Knowledge.ratio).to eq(0.5)
+    end
+  end
+
   describe "snippet window" do
     let(:filler) { "土楼营造技艺与客家民俗。" * 40 }
     let(:answer) { "四水归堂指的是天井四面屋顶向内倾斜，雨水汇入天井。" }

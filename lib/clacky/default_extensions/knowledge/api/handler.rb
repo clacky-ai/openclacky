@@ -188,13 +188,16 @@ class KnowledgeExt < Clacky::ApiExtension
   post "/cases/run", timeout: 60 do
     store = Clacky::Knowledge.store
     cases = store.recall_cases
-    top_k = Clacky::Knowledge.top_k
+    config = store.config
+    top_k = Clacky::Knowledge.top_k(config)
+    per_entry = Clacky::Knowledge.per_entry(config)
+    ratio = Clacky::Knowledge.ratio(config)
     index = Clacky::Knowledge.index
 
     results = picked_indexes(json_body["indexes"], cases.size).map do |i|
       item = cases[i]
       expect = Array(item["expect"])
-      hits = index.search(item["q"].to_s, limit: top_k)
+      hits = index.search(item["q"].to_s, limit: top_k, per_entry: per_entry, ratio: ratio)
       matched = expect.select { |want| hits.any? { |hit| entry_matches?(want, hit, store) } }
       status = if expect.empty? then "unchecked"
                elsif matched.size == expect.size then "pass"
@@ -242,8 +245,11 @@ class KnowledgeExt < Clacky::ApiExtension
   post "/cases/grade", timeout: 120 do
     store = Clacky::Knowledge.store
     cases = store.recall_cases
+    config = store.config
     index = Clacky::Knowledge.index
-    top_k = Clacky::Knowledge.top_k
+    top_k = Clacky::Knowledge.top_k(config)
+    per_entry = Clacky::Knowledge.per_entry(config)
+    ratio = Clacky::Knowledge.ratio(config)
 
     results = picked_indexes(json_body["indexes"], cases.size).map do |i|
       item = cases[i]
@@ -257,7 +263,7 @@ class KnowledgeExt < Clacky::ApiExtension
         next { index: i, q: q, verdict: "unchecked", missing: [], violated: [] }
       end
 
-      hits = index.search(q, limit: top_k)
+      hits = index.search(q, limit: top_k, per_entry: per_entry, ratio: ratio)
       result = call_llm(grading_prompt(hits, q), max_tokens: 2500)
       unless result["success"]
         if result["error_type"] == "not_configured"
@@ -425,7 +431,7 @@ class KnowledgeExt < Clacky::ApiExtension
     limit = json_body["limit"].to_i
     limit = Clacky::Knowledge.top_k if limit <= 0
     store = Clacky::Knowledge.store
-    hits = Clacky::Knowledge.index.search(q, limit: [limit, 20].min)
+    hits = Clacky::Knowledge.search(q, limit: [limit, 20].min)
     json(
       top_k: Clacky::Knowledge.top_k,
       hits: hits.map do |h|

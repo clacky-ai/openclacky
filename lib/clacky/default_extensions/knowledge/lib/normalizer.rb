@@ -13,11 +13,11 @@ module Clacky
     # dropped — and the result is checked against the input before it is
     # returned, so a bug here can never damage an entry.
     module Normalizer
-      # Same 600 as Index::CHUNK_CHARS: a paragraph longer than one chunk is
+      # Same 400 as Index::CHUNK_CHARS: a paragraph longer than one chunk is
       # cut. TARGET keeps the pieces from coming out as a long one plus a
       # scrap.
-      CHUNK = 600
-      TARGET = 420
+      CHUNK = 400
+      TARGET = 280
 
       # A line ending like this closes a paragraph, so the next line starts a
       # new one instead of continuing this sentence.

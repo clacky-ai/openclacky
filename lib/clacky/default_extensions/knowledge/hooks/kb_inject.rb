@@ -18,7 +18,7 @@ Clacky::ExtensionHookRegistry.add do |user_input, agent, context|
     next unless Clacky::Knowledge.inject_for?(agent)
     next unless Clacky::Knowledge.enabled?
 
-    hits = Clacky::Knowledge.index.search(question, limit: Clacky::Knowledge.top_k)
+    hits = Clacky::Knowledge.search(question)
     # Logged before the early return: an unanswered question is the most
     # useful row in the log — it is how the gap list gets filled. Only hits
     # that carry the question's terms count as grounding, and a hit that
