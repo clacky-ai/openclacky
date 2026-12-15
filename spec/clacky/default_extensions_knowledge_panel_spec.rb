@@ -285,10 +285,13 @@ RSpec.describe "Knowledge management (store writes + API)" do
         server = double("server")
         server.instance_variable_set(:@agent_config, config)
         client = double("client", send_message: "今天讲一下采摘。")
-        allow(Clacky::Client).to receive(:new).and_return(client)
+        client_opts = nil
+        allow(Clacky::Client).to receive(:new) { |_key, **kwargs| client_opts = kwargs; client }
 
         expect(call(:post, "/summarize", body: { text: "嗯那个 今天讲一下 就是 采摘" }, http_server: server))
           .to eq([200, { "text" => "今天讲一下采摘。" }])
+        # The summarize call never retries, so it must not get the retrying error copy.
+        expect(client_opts[:retry_hint]).to be(false)
         expect(client).to have_received(:send_message) do |prompt, model:, max_tokens:|
           expect(prompt).to include("嗯那个 今天讲一下 就是 采摘")
           expect(model).to eq("m")

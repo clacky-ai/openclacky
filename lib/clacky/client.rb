@@ -28,10 +28,14 @@ module Clacky
     #   model card (e.g. { "vision" => false }). These win over both provider_id
     #   and base_url inference, so a custom gateway can declare "text-only"
     #   without matching any preset.
-    def initialize(api_key, base_url:, model:, anthropic_format: false, api_format: nil, read_timeout: nil, provider_id: nil, capabilities: nil)
+    # @param retry_hint [Boolean] when false, the 5xx / HTML-gateway error copy
+    #   omits the "retrying..." suffix that only the agent retry loop can honour.
+    #   One-shot callers that never retry (the knowledge panel) pass false.
+    def initialize(api_key, base_url:, model:, anthropic_format: false, api_format: nil, read_timeout: nil, provider_id: nil, capabilities: nil, retry_hint: true)
       @api_key = api_key
       @base_url = base_url
       @model = model
+      @retry_hint = retry_hint
       @capabilities = capabilities.is_a?(Hash) ? capabilities : nil
       # Detect Bedrock: ABSK key prefix (native AWS) or abs- model prefix (Clacky AI proxy)
       @use_bedrock = MessageFormat::Bedrock.bedrock_api_key?(api_key, model)
@@ -878,7 +882,7 @@ module Clacky
       when 403       then I18n.t("llm.error.403.#{error_code || "default"}")
       when 404       then I18n.t("llm.error.endpoint_not_found")
       when 429       then error_code == "quota_exceeded" ? I18n.t("llm.error.quota_exhausted") : I18n.t("llm.error.rate_limit_429")
-      when 500..599  then I18n.t("llm.error.server_error", status: response.status)
+      when 500..599  then I18n.t("llm.error.server_error_no_retry", status: response.status)
       else                extract_error_message(error_body, response.body)
       end
 
@@ -944,7 +948,7 @@ module Clacky
           raise AgentError.new("#{I18n.t("llm.error.quota_exhausted")}", raw_message: error_message)
         end
         raise RetryableError.new("#{I18n.t("llm.error.rate_limit_429")}", routed_tier: routed_tier)
-      when 500..599 then raise RetryableError.new("#{I18n.t("llm.error.server_error", status: response.status)}", routed_tier: routed_tier)
+      when 500..599 then raise RetryableError.new("#{I18n.t(error_key("server_error"), status: response.status)}", routed_tier: routed_tier)
       else raise AgentError.new("#{I18n.t("llm.error.unexpected", status: response.status)}", raw_message: error_message)
       end
     end
@@ -953,8 +957,15 @@ module Clacky
     def check_html_response(response)
       body = response.body.to_s.lstrip
       if body.start_with?("<!DOCTYPE", "<!doctype", "<html", "<HTML")
-        raise RetryableError, "#{I18n.t("llm.error.html_response")}"
+        raise RetryableError, "#{I18n.t(error_key("html_response"))}"
       end
+    end
+
+    # The "retrying..." error copy is addressed to the agent retry loop, the
+    # only caller that can honour it. One-shot callers (the knowledge panel)
+    # build the client with retry_hint: false and use the plain variant.
+    private def error_key(base)
+      @retry_hint ? "llm.error.#{base}" : "llm.error.#{base}_no_retry"
     end
 
     private def extract_error_code(error_body)

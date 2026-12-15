@@ -39,6 +39,16 @@ RSpec.describe Clacky::Client do
         .to raise_error(Clacky::RetryableError, /HTML error page/)
     end
 
+    it "drops the retrying hint when the client is one-shot (retry_hint: false)" do
+      one_shot = described_class.new("test-key", base_url: "https://api.example.com", model: "gpt-4", retry_hint: false)
+      resp = fake_response(status: 200, body: "<!DOCTYPE html><html>502 Bad Gateway</html>")
+      expect { one_shot.send(:check_html_response, resp) }
+        .to raise_error(Clacky::RetryableError) { |e|
+          expect(e.message).to match(/HTML error page/)
+          expect(e.message).not_to include("retrying")
+        }
+    end
+
     it "does not raise for valid JSON body" do
       resp = fake_response(status: 200, body: '{"content":[]}')
       expect { client.send(:check_html_response, resp) }.not_to raise_error
@@ -50,13 +60,36 @@ RSpec.describe Clacky::Client do
     end
   end
 
+  # ── handle_test_response ──────────────────────────────────────────────────
+
+  describe "#handle_test_response" do
+    it "uses the plain copy on 500 because a connection test never retries" do
+      resp = fake_response(status: 500, body: '{"error":{"message":"boom"}}')
+      result = described_class.new("test-key", base_url: "https://api.example.com", model: "gpt-4")
+                                .handle_test_response(resp)
+
+      expect(result[:error]).to match(/temporarily unavailable/)
+      expect(result[:error]).not_to include("retrying")
+    end
+  end
+
   # ── raise_error ───────────────────────────────────────────────────────────
 
   describe "#raise_error (private)" do
     it "raises RetryableError on 500" do
       resp = fake_response(status: 500, body: '{"error":{"message":"Internal Server Error"}}')
       expect { client.send(:raise_error, resp) }
-        .to raise_error(Clacky::RetryableError, /temporarily unavailable/)
+        .to raise_error(Clacky::RetryableError, /temporarily unavailable.*retrying/)
+    end
+
+    it "drops the retrying hint on 500 when the client is one-shot (retry_hint: false)" do
+      one_shot = described_class.new("test-key", base_url: "https://api.example.com", model: "gpt-4", retry_hint: false)
+      resp = fake_response(status: 500, body: '{"error":{"message":"Internal Server Error"}}')
+      expect { one_shot.send(:raise_error, resp) }
+        .to raise_error(Clacky::RetryableError) { |e|
+          expect(e.message).to match(/temporarily unavailable/)
+          expect(e.message).not_to include("retrying")
+        }
     end
 
     it "raises RetryableError on 502" do

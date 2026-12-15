@@ -533,7 +533,9 @@ class KnowledgeExt < Clacky::ApiExtension
     return { "success" => false, "error_type" => "not_configured" } if api_key.empty?
 
     require_relative "../../../client"
-    client = Clacky::Client.new(api_key, **opts)
+    # This one-shot call never retries, so it opts out of the agent loop's
+    # "retrying..." error copy; the panel would otherwise promise a retry.
+    client = Clacky::Client.new(api_key, **opts.merge(retry_hint: false))
     text = client.send_message(prompt, model: config.model_name, max_tokens: max_tokens).to_s.strip
     return { "success" => false, "error" => "empty response" } if text.empty?
 
