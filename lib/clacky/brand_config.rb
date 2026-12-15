@@ -50,6 +50,14 @@ module Clacky
       @install_locks_guard.synchronize { @install_locks[slug] ||= Mutex.new }
     end
 
+    # Serializes read-modify-write cycles on brand_skills.json — an install
+    # (record_installed_skill) can race with the legacy frontmatter backfill.
+    @metadata_lock = Mutex.new
+
+    def self.metadata_lock
+      @metadata_lock
+    end
+
     attr_reader :product_name, :package_name, :license_key, :license_activated_at,
                 :license_expires_at, :license_last_heartbeat, :device_id,
                 :logo_url, :support_contact, :license_user_id,
@@ -1131,7 +1139,8 @@ module Clacky
           record_installed_skill(slug, version, skill_info["description"],
                                  encrypted: encrypted,
                                  description_zh: skill_info["description_zh"],
-                                 name_zh: skill_info["name_zh"])
+                                 name_zh: skill_info["name_zh"],
+                                 frontmatter: cached_skill_frontmatter(dest_dir))
 
           { success: true, name: slug, version: version }
         rescue StandardError, ScriptError => e
@@ -1201,7 +1210,10 @@ module Clacky
       File.binwrite(enc_path, mock_content.encode("UTF-8"))
 
       # encrypted: false — mock skills store plain bytes in .enc, no MANIFEST needed.
-      record_installed_skill(slug, version, description, encrypted: false, description_zh: description_zh, name_zh: skill_info["name_zh"])
+      record_installed_skill(slug, version, description, encrypted: false,
+                             description_zh: description_zh,
+                             name_zh: skill_info["name_zh"],
+                             frontmatter: cached_skill_frontmatter(dest_dir))
       { success: true, name: slug, version: version }
     rescue StandardError => e
       { success: false, error: e.message }
@@ -1672,6 +1684,11 @@ module Clacky
     # description is stored so it can be shown locally even when the remote API
     # is unreachable (e.g. offline or license server down).
     #
+    # frontmatter is the skill's parsed SKILL.md frontmatter (nil when it could
+    # not be read). It is cached so Skill#load_brand_skill's fast path can
+    # restore behavioral fields — agent, allowed-tools, user-invocable, ... —
+    # without decrypting the skill at load time.
+    #
     # The stored `name` must be a valid skill name (lowercase letters, numbers,
     # hyphens only; no leading/trailing hyphens) because it is used as the
     # slash command identifier (/name).  We sanitize aggressively here so that
@@ -1680,22 +1697,76 @@ module Clacky
     #   1. name already valid            → use name as-is
     #   2. name invalid — sanitize       → downcase, spaces→hyphens, strip illegal chars
     #   3. still invalid after sanitize  → raise, caller gets { success: false }
-    private def record_installed_skill(name, version, description = nil, encrypted: true, description_zh: nil, name_zh: nil)
+    private def record_installed_skill(name, version, description = nil, encrypted: true, description_zh: nil, name_zh: nil, frontmatter: nil)
       safe_name = sanitize_skill_name(name)
 
       FileUtils.mkdir_p(brand_skills_dir)
-      path      = File.join(brand_skills_dir, "brand_skills.json")
+      path = File.join(brand_skills_dir, "brand_skills.json")
+      self.class.metadata_lock.synchronize do
+        installed = installed_brand_skills
+        installed[safe_name] = {
+          "version"        => version,
+          "name"           => safe_name,
+          "name_zh"        => name_zh.to_s,
+          "description"    => description.to_s,
+          "description_zh" => description_zh.to_s,
+          "encrypted"      => encrypted,
+          "frontmatter"    => frontmatter,
+          "installed_at"   => Time.now.utc.iso8601
+        }
+        File.write(path, JSON.generate(installed))
+      end
+    end
+
+    # Read the frontmatter of an installed brand skill from disk (decrypting
+    # SKILL.md.enc when the skill is encrypted) so it can be cached in
+    # brand_skills.json. Reuses Skill's own frontmatter/decryption handling
+    # instead of duplicating the parsing here.
+    #
+    # Failures are swallowed: a missing license or unreachable key server must
+    # never break an install — the cache entry just stays without frontmatter.
+    #
+    # @param skill_dir [String] Installed skill directory
+    # @return [Hash, nil] Parsed frontmatter, or nil when it cannot be read
+    private def cached_skill_frontmatter(skill_dir)
+      dir       = Pathname.new(skill_dir)
+      encrypted = dir.join("SKILL.md.enc").exist?
+      skill = Clacky::Skill.new(
+        dir,
+        source_path:  dir,
+        brand_skill:  true,
+        brand_config: encrypted ? self : nil
+      )
+      skill.frontmatter
+    rescue StandardError, ScriptError
+      nil
+    end
+
+    # Fill in the cached frontmatter for brand skills installed by older
+    # versions that only cached name/description. Each legacy skill is decrypted
+    # at most once: the result — even nil on failure — is written back to
+    # brand_skills.json so repeated list calls stay decrypt-free.
+    #
+    # @return [void]
+    def backfill_installed_skill_frontmatter!
       installed = installed_brand_skills
-      installed[safe_name] = {
-        "version"        => version,
-        "name"           => safe_name,
-        "name_zh"        => name_zh.to_s,
-        "description"    => description.to_s,
-        "description_zh" => description_zh.to_s,
-        "encrypted"      => encrypted,
-        "installed_at"   => Time.now.utc.iso8601
-      }
-      File.write(path, JSON.generate(installed))
+      legacy    = installed.reject { |_name, meta| meta.key?("frontmatter") }
+      return if legacy.empty?
+
+      self.class.metadata_lock.synchronize do
+        # Re-read under the lock: an install may have written an entry between
+        # the first read and now.
+        installed = installed_brand_skills
+        legacy    = installed.reject { |_name, meta| meta.key?("frontmatter") }
+        return if legacy.empty?
+
+        legacy.each do |name, meta|
+          meta["frontmatter"] = cached_skill_frontmatter(File.join(brand_skills_dir, name))
+        end
+        File.write(File.join(brand_skills_dir, "brand_skills.json"), JSON.generate(installed))
+      end
+    rescue StandardError
+      nil
     end
 
     # Normalize a skill name to a valid identifier (lowercase letters, numbers, hyphens).
