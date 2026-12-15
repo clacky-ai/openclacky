@@ -417,18 +417,27 @@ class KnowledgeExt < Clacky::ApiExtension
          failed: failed, pieces: pieces.size)
   end
 
-  # POST /api/ext/knowledge/search  body: { query, limit? }
-  # Same BM25 index the agent uses — shows what a question would retrieve.
+  # POST /api/ext/knowledge/search  body: { query, limit?, mode? }
+  # Default is the same BM25 the agent uses — the recall test shows what a
+  # question would retrieve. The panel's full-text filter sends mode: "phrase"
+  # so only chunks holding the query verbatim match.
   post "/search" do
     q = json_body["query"].to_s.strip
     error!("query required", status: 422) if q.empty?
     limit = json_body["limit"].to_i
     limit = Clacky::Knowledge.top_k if limit <= 0
     store = Clacky::Knowledge.store
-    hits = Clacky::Knowledge.index.search(q, limit: [limit, 50].min)
+    index = Clacky::Knowledge.index
+    phrase = json_body["mode"].to_s == "phrase"
+    hits = if phrase
+             index.search_phrase(q, limit: [limit, 50].min)
+           else
+             index.search(q, limit: [limit, 20].min)
+           end
+    terms = phrase ? Clacky::Knowledge::Index.query_terms(q) : Clacky::Knowledge::Index.tokenize(q).uniq
     json(
       top_k: Clacky::Knowledge.top_k,
-      terms: Clacky::Knowledge::Index.query_terms(q),
+      terms: terms,
       hits: hits.map do |h|
         { path: store.relative(h.entry.path), title: h.entry.title, folder: h.entry.folder,
           source: h.entry.source, chars: h.entry.body.strip.length,
