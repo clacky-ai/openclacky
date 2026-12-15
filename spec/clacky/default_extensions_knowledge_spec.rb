@@ -152,23 +152,30 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
-  describe "tokenizer" do
-    it "splits Chinese into bigrams and Latin into lower-cased words" do
-      expect(Clacky::Knowledge::Index.tokenize("振成楼 Hakka 1912")).to eq(%w[振成 成楼 hakka 1912])
-      expect(Clacky::Knowledge::Index.tokenize("楼")).to eq(["楼"])
+  describe "query terms" do
+    let(:index) { Clacky::Knowledge::Index }
+
+    it "keeps the whole query as one phrase, splitting nothing off" do
+      expect(index.query_terms("振成楼在哪里？")).to eq(["振成楼在哪里？"])
+      expect(index.query_terms("振成楼 Hakka 1912")).to eq(["振成楼 hakka 1912"])
+      expect(index.query_terms("振成楼的建造，时间")).to eq(["振成楼的建造，时间"])
+      expect(index.query_terms("客家山歌")).to eq(["客家山歌"])
     end
 
-    it "folds traditional characters, so a simplified query tokenizes like the traditional text" do
-      expect(Clacky::Knowledge::Index.tokenize("客家語言的特徵"))
-        .to eq(Clacky::Knowledge::Index.tokenize("客家语言的特征"))
-      expect(Clacky::Knowledge::Index.tokenize("土客械鬥")).to eq(%w[土客 客械 械斗])
+    it "trims surrounding whitespace and returns nothing for a blank query" do
+      expect(index.query_terms("  振成楼  ")).to eq(["振成楼"])
+      expect(index.query_terms("   ")).to eq([])
+      expect(index.query_terms(nil)).to eq([])
+    end
+
+    it "folds traditional characters, so a simplified query matches like the traditional text" do
+      expect(index.query_terms("客家語言")).to eq(index.query_terms("客家语言"))
+      expect(index.query_terms("土客械鬥")).to eq(["土客械斗"])
     end
 
     it "folds the variant spellings Hakka sources use for She and Yao" do
-      expect(Clacky::Knowledge::Index.tokenize("畬族"))
-        .to eq(Clacky::Knowledge::Index.tokenize("畲族"))
-      expect(Clacky::Knowledge::Index.tokenize("猺民"))
-        .to eq(Clacky::Knowledge::Index.tokenize("瑶民"))
+      expect(index.query_terms("畬族")).to eq(index.query_terms("畲族"))
+      expect(index.query_terms("猺民")).to eq(index.query_terms("瑶民"))
     end
   end
 
@@ -235,10 +242,20 @@ RSpec.describe "Knowledge default extension" do
       write_entry("c.md", "客家擂茶的做法。", title: "擂茶")
     end
 
-    it "ranks the relevant entry first and drops unrelated ones" do
-      hits = Clacky::Knowledge.index.search("振成楼是哪一年建的", limit: 5)
-      expect(hits.first.entry.title).to eq("振成楼概况")
-      expect(hits.map { |h| h.entry.title }).not_to include("擂茶")
+    it "matches the whole query as one continuous run of characters" do
+      write_entry("d.md", "这里只写到振成，后面没有了。", title: "残句")
+      hits = Clacky::Knowledge.index.search("振成楼", limit: 5)
+      expect(hits.map { |h| h.entry.title }).to eq(["振成楼概况"])
+
+      expect(Clacky::Knowledge.index.search("客家擂茶").map { |h| h.entry.title }).to eq(["擂茶"])
+      expect(Clacky::Knowledge.index.search("振成楼在哪里")).to be_empty
+      expect(Clacky::Knowledge.index.search("在哪里")).to be_empty
+    end
+
+    it "ranks an entry that repeats the phrase above one that merely holds it" do
+      write_entry("d.md", "振成楼的门楼很高。振成楼的墙很厚。振成楼有百年历史。", title: "门楼")
+      hits = Clacky::Knowledge.index.search("振成楼", limit: 5)
+      expect(hits.map { |h| h.entry.title }).to eq(["门楼", "振成楼概况"])
     end
 
     it "rebuilds the index when an entry changes" do
@@ -247,25 +264,23 @@ RSpec.describe "Knowledge default extension" do
       expect(Clacky::Knowledge.index.search("福裕楼").first.entry.title).to eq("福裕楼")
     end
 
-    it "returns a traditional entry for a simplified question" do
+    it "returns a traditional entry for a simplified query" do
       write_entry("trad.md", "客家語言的特徵：保留中古音韻，土客械鬥頻繁。", title: "客家研究導論")
-      hits = Clacky::Knowledge.index.search("客家语言音韵")
+      hits = Clacky::Knowledge.index.search("客家语言")
+      expect(hits.first.entry.title).to eq("客家研究導論")
+
+      hits = Clacky::Knowledge.index.search("土客械斗")
       expect(hits.first.entry.title).to eq("客家研究導論")
     end
 
-    it "only counts a hit that carries the question's own terms" do
-      hits = Clacky::Knowledge.index.search("振成楼是哪一年建的", limit: 5)
-      expect(Clacky::Knowledge.grounding_hits("振成楼是哪一年建的", hits)).not_to be_empty
+    it "matches across the title and the body of the same chunk" do
+      expect(Clacky::Knowledge.index.search("林鸿超是什么人")).to be_empty
 
-      # "什么人" only shares the bigram "什么" with an unrelated paragraph: the
-      # snippet is still injected, but it never counts as grounding material.
-      write_entry("d.md", "这里写的是什么话都不重要。", title: "杂记")
-      weak = Clacky::Knowledge.index.search("林鸿超是什么人")
-      expect(weak).not_to be_empty
-      expect(Clacky::Knowledge.grounding_hits("林鸿超是什么人", weak)).to be_empty
-
-      single = Clacky::Knowledge.index.search("擂茶")
-      expect(Clacky::Knowledge.grounding_hits("擂茶", single).size).to eq(1)
+      write_entry("e.md", "林鸿超的弟弟是举人。", title: "林氏")
+      write_entry("f.md", "林鸿超曾任官职，留下不少记载。", title: "林鸿超传")
+      expect(Clacky::Knowledge.index.search("林鸿超曾任官职").map { |h| h.entry.title }).to eq(["林鸿超传"])
+      expect(Clacky::Knowledge.index.search("林鸿超 官职")).to be_empty
+      expect(Clacky::Knowledge.index.search("擂茶 做法")).to be_empty
     end
   end
 
@@ -278,7 +293,7 @@ RSpec.describe "Knowledge default extension" do
     end
 
     it "slides the window onto a match that would otherwise be cut off" do
-      out = Clacky::Knowledge.snippet("#{filler}#{answer}", "四水归堂是什么意思？")
+      out = Clacky::Knowledge.snippet("#{filler}#{answer}", "四水归堂")
       expect(out).to include("天井")
       expect(out).to start_with("…")
       expect(out.length).to be <= Clacky::Knowledge::SNIPPET_CHARS + 2
@@ -361,7 +376,7 @@ RSpec.describe "Knowledge default extension" do
     before { write_entry("a.md", "振成楼建于1912年。", title: "振成楼概况", source: "《楼志》") }
 
     it "injects cited passages without any kb.yml" do
-      hook.call("振成楼什么时候建的", agent, { run_id: "3" })
+      hook.call("振成楼", agent, { run_id: "3" })
 
       msg = history.to_a.last
       expect(msg).to include(role: "user", system_injected: true, task_id: 3)
@@ -381,15 +396,24 @@ RSpec.describe "Knowledge default extension" do
       expect(history.to_a.last[:content]).to include("[K1] 起源 · folder: 青岚茶志/第一章 (id: 青岚茶志/第一章/起源)")
     end
 
-    it "still injects a weak match but logs it as a gap" do
-      write_entry("d.md", "这里写的是什么话都不重要。", title: "杂记")
+    it "logs a gap and injects nothing when the question is not verbatim in any entry" do
+      write_entry("d.md", "林鸿超是清末举人。", title: "林氏")
       hook.call("林鸿超是什么人", agent, {})
 
-      expect(history.to_a.last[:content]).to include("杂记")
+      expect(history.to_a).to be_empty
       rows = Dir[File.join(root, "stats", "*.jsonl")].flat_map { |f| File.readlines(f) }.map { |l| JSON.parse(l) }
       expect(rows.size).to eq(1)
       expect(rows.first[Clacky::Knowledge::Stats::N]).to eq(0)
       expect(Clacky::Knowledge.stats.report(days: "all")[:kpi][:gaps]).to eq(1)
+    end
+
+    it "logs a verbatim question as answered" do
+      hook.call("振成楼", agent, {})
+
+      rows = Dir[File.join(root, "stats", "*.jsonl")].flat_map { |f| File.readlines(f) }.map { |l| JSON.parse(l) }
+      expect(rows.size).to eq(1)
+      expect(rows.first[Clacky::Knowledge::Stats::N]).to eq(1)
+      expect(Clacky::Knowledge.stats.report(days: "all")[:kpi][:gaps]).to eq(0)
     end
 
     it "does nothing when disabled, unmatched, or for subagents" do

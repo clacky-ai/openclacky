@@ -450,11 +450,25 @@ RSpec.describe "Knowledge management (store writes + API)" do
     it "returns ranked hits with the injected top_k for test search" do
       store.save(folder: "产品", title: "青岚茶", body: "冲泡水温 95 度。")
       store.save(title: "门楼", body: "振成楼门楼建于 1912 年。")
-      status, data = call(:post, "/search", body: { query: "水温多少" })
+      status, data = call(:post, "/search", body: { query: "水温" })
       expect(status).to eq(200)
       expect(data["top_k"]).to eq(10)
+      expect(data["terms"]).to eq(["水温"])
       expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
+      # The whole query is the phrase: "水温多少" does not fall back to "水温".
+      expect(call(:post, "/search", body: { query: "水温多少" }).last)
+        .to include("terms" => ["水温多少"], "hits" => [])
+      expect(call(:post, "/search", body: { query: "在哪里" }).last["terms"]).to eq(["在哪里"])
       expect(data["hits"].first).to include("path" => "产品/青岚茶.md", "folder" => "产品")
+      expect(data["hits"].first["chars"]).to be > 0
+      expect(data["hits"].first["updated_at"]).to match(/\A\d{4}-\d{2}-\d{2}T/)
+    end
+
+    it "caps a panel-sized search at 50 hits" do
+      60.times { |i| store.save(folder: "书", title: "篇#{i}", body: "客家土楼 第#{i} 段") }
+      status, data = call(:post, "/search", body: { query: "客家土楼", limit: 999 })
+      expect(status).to eq(200)
+      expect(data["hits"].size).to eq(50)
     end
 
     it "reads and replaces the recall test question list" do
@@ -479,8 +493,8 @@ RSpec.describe "Knowledge management (store writes + API)" do
       store.save(folder: "振成楼", title: "林鸿超", body: "林鸿超 曾任 中央众议院议员，1913 年当选。")
       store.save(folder: "客家", title: "酿豆腐", body: "客家酿豆腐 是传统菜，豆腐夹肉馅。")
       store.save_recall_cases([
-        { "q" => "林鸿超 官职", "expect" => ["林鸿超"], "must" => ["众议院议员"] },
-        { "q" => "酿豆腐 做法", "expect" => ["不存在的条目.md"] },
+        { "q" => "林鸿超 曾任", "expect" => ["林鸿超"], "must" => ["众议院议员"] },
+        { "q" => "客家酿豆腐", "expect" => ["不存在的条目.md"] },
         { "q" => "完全无关的问题 xyz" }
       ])
 
@@ -501,7 +515,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
     it "keeps a question that found nothing out of the grading counts" do
       store.save(title: "青岚茶", body: "冲泡水温 95 度。")
-      store.save_recall_cases([{ "q" => "zzz qqq" }, { "q" => "青岚茶 水温" }])
+      store.save_recall_cases([{ "q" => "zzz qqq" }, { "q" => "水温" }])
 
       _, data = call(:post, "/cases/run", body: {})
       expect(data["total"]).to eq(2)
@@ -907,8 +921,15 @@ RSpec.describe "Knowledge management (store writes + API)" do
                               '"filter.placeholderAll": "搜索全部资料"')
       expect(view).to include("drawCrumbs(crumbHost, q)", "kb-search-count", "newFolder.disabled = !!q")
       expect(view).not_to include('newFolder.style.display = q ? "none" : ""')
-      expect(view).to include('docs.forEach((e) => list.appendChild(docRow(e, f ? "" : null)));')
-      expect(view).not_to include('list.appendChild(docRow(e, !!f))')
+      expect(view).to include('docs.forEach((e) => list.appendChild(docRow(e, !!f)));')
+      expect(view).not_to include('docRow(e, f ? "" : null)')
+      expect(view).to include("function pathLabel(e)", "split(\"/\").join(\" / \")")
+      expect(view).to include(".kb-filter-input::-webkit-search-cancel-button", ".kb-filter-clear:hover", "clear.hidden = !input.value")
+      expect(view).to include('"search.mode.full": "Full text"', '"search.mode.full": "全文"',
+                              'call("POST", "/search", { query: q, limit: 50 })',
+                              "function drawFullRows(list, q)", "function highlight(text, term)",
+                              ".kb-filter-mode", ".kb-mode-menu", ".kb-mark")
+      expect(view).to include('state.searchMode === "full"')
       script = File.expand_path("../support/knowledge_global_search_test.js", __dir__)
       output, status = Open3.capture2e("node", script)
       expect(status.success?).to be(true), output

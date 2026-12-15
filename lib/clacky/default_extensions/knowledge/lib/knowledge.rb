@@ -12,9 +12,10 @@ module Clacky
     DEFAULT_TOP_K = 10
     SNIPPET_CHARS = 400
     # Chunks run to 600 chars, so a 400-char window can cut the one sentence
-    # that answers the question. When the matched term sits past the window,
-    # slide it right instead of widening it — same token cost either way.
-    SNIPPET_LEAD = 80
+    # that answers the question, and the panel only shows the first two lines
+    # of the snippet. Start just before the first matched phrase so the hit is
+    # visible in both the model's context and the result row.
+    SNIPPET_LEAD = 40
     @mutex = Mutex.new
 
     class << self
@@ -53,12 +54,6 @@ module Clacky
         k > 0 ? k : DEFAULT_TOP_K
       end
 
-      # Hits that can carry an answer. The rest are still injected (a weak
-      # snippet may help the model) but the log counts them as a gap.
-      def grounding_hits(question, hits)
-        Array(hits).select { |h| Index.relevant?(question, h) }
-      end
-
       AGENT_ID = "knowledge"
 
       # Only the knowledge agent recalls automatically; subagents never do.
@@ -84,18 +79,17 @@ module Clacky
         return text if text.length <= SNIPPET_CHARS
 
         at = match_offset(text, question)
-        from = at && at >= SNIPPET_CHARS ? [at - SNIPPET_LEAD, text.length - SNIPPET_CHARS].min : 0
+        from = at && at > SNIPPET_LEAD ? [at - SNIPPET_LEAD, text.length - SNIPPET_CHARS].min : 0
         body = text[from, SNIPPET_CHARS]
         body = "#{body}…" if from + SNIPPET_CHARS < text.length
         from > 0 ? "…#{body}" : body
       end
 
       private def match_offset(text, question)
-        terms = Index.tokenize(question.to_s.gsub(Index::QUESTION_FILLERS, " ")).uniq
-        return nil if terms.empty?
+        term = Index.query_terms(question).first
+        return nil unless term
 
-        haystack = T2S.convert(text).downcase
-        terms.map { |t| haystack.index(t) }.compact.min
+        Index.fold(text).index(term)
       end
 
       def reminder(hits, question = nil)
