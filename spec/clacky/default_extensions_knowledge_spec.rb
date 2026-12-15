@@ -368,6 +368,13 @@ RSpec.describe "Knowledge default extension" do
       expect(msg[:content]).to include("[K1] 振成楼概况", "source: 《楼志》", "<knowledge_base>")
     end
 
+    it "logs a channel question without the agent-only sender prefix" do
+      hook.call("[Sender: ou_9228caab]\n振成楼什么时候建的", agent, {})
+
+      rows = Dir[File.join(root, "stats", "*.jsonl")].flat_map { |f| File.readlines(f) }.map { |l| JSON.parse(l) }
+      expect(rows.first[Clacky::Knowledge::Stats::Q]).to eq("振成楼什么时候建的")
+    end
+
     it "cites the folder an entry lives in" do
       write_entry("青岚茶志/第一章/起源.md", "青岚茶起源于清代。", title: "起源")
       hook.call("青岚茶起源", agent, {})

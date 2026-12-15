@@ -738,6 +738,26 @@ RSpec.describe "Knowledge management (store writes + API)" do
         expect(File.exist?(log_path)).to be true
         expect(File.exist?(File.join(File.expand_path(root), "stats", "2026-10.jsonl"))).to be true
       end
+
+      it "strips the channel sender and group-history prefix before logging" do
+        ask("[Sender: ou_1]\n门票多少钱")
+        ask("[Group chat history (1 messages)]\nou_9: 在吗\n---\n[Sender: ou_1]\n能带宠物吗")
+
+        rows = File.readlines(log_path).map { |l| JSON.parse(l) }
+        expect(rows.map { |r| r[Clacky::Knowledge::Stats::Q] }).to eq(["门票多少钱", "能带宠物吗"])
+      end
+
+      it "strips the prefix from rows logged before the fix without rewriting the file" do
+        FileUtils.mkdir_p(File.dirname(log_path))
+        legacy = [
+          [(now - 60).to_i, "[Sender: ou_1]\n门票多少钱", "s1", "微信 | 黄土标", "channel", "weixin", "default", "ou_1", 1, 2.0, "门票·开放/价格"],
+          [(now - 30).to_i, "[Sender: ou_2]\n门票多少钱", "s2", "微信 | 老李", "channel", "weixin", "default", "ou_2", 1, 2.0, "门票·开放/价格"]
+        ]
+        File.write(log_path, legacy.map { |r| JSON.generate(r) }.join("\n") + "\n")
+
+        data = report(days: 7, now: now)
+        expect(data[:top].first).to include(q: "门票多少钱", count: 2)
+      end
     end
 
     describe "report" do

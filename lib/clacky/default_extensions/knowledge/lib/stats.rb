@@ -5,6 +5,7 @@ require "time"
 require "fileutils"
 require "date"
 require_relative "store"
+require_relative "../../../utils/channel_prompt"
 
 module Clacky
   module Knowledge
@@ -68,11 +69,12 @@ module Clacky
 
       # Never raises: a failed log line must not affect an answer.
       def record(question:, hits: [], session_id: nil, session_name: nil, channel_info: nil, now: Time.now)
-        q = question.to_s.strip
-        return if q.empty?
-
         info = channel_info || {}
         source = info[:platform].to_s.empty? ? "web" : "channel"
+        q = question.to_s.strip
+        q = Clacky::Utils::ChannelPrompt.strip(q).strip if source == "channel"
+        return if q.empty?
+
         best = best_hit(hits)
         row = [
           now.to_i,
@@ -168,6 +170,8 @@ module Clacky
           end
           next unless row.is_a?(Array) && row.size == COLUMNS
 
+          # Rows logged before the sender prefix was stripped at write time.
+          row[Q] = Clacky::Utils::ChannelPrompt.strip(row[Q]).strip if row[SRC].to_s == "channel"
           rows << row
         end
         self.class.mutex.synchronize { self.class.cache[path] = { signature: signature, rows: rows } }

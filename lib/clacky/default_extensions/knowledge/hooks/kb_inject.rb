@@ -13,7 +13,8 @@ Clacky::Knowledge.store.ensure_dirs!
 
 Clacky::ExtensionHookRegistry.add do |user_input, agent, context|
   begin
-    question = user_input.to_s.strip
+    # Channel messages arrive with the agent-only sender/group-history prefix.
+    question = Clacky::Utils::ChannelPrompt.strip(user_input.to_s).strip
     next if question.empty?
     next unless Clacky::Knowledge.inject_for?(agent)
     next unless Clacky::Knowledge.enabled?
