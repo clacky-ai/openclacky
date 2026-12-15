@@ -458,18 +458,31 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(data["top_k"]).to eq(Clacky::Knowledge::DEFAULT_TOP_K)
       expect(data["terms"]).to eq(["水温"])
       expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
-      # The whole query is the phrase: "水温多少" does not fall back to "水温".
-      expect(call(:post, "/search", body: { query: "水温多少" }).last)
-        .to include("terms" => ["水温多少"], "hits" => [])
-      expect(call(:post, "/search", body: { query: "在哪里" }).last["terms"]).to eq(["在哪里"])
+      # Default mode is the agent's bigram search, so the recall test finds a
+      # question's passage even though it is not verbatim in the text.
+      expect(call(:post, "/search", body: { query: "水温多少" }).last["hits"].map { |h| h["title"] })
+        .to eq(["青岚茶"])
       expect(data["hits"].first).to include("path" => "产品/青岚茶.md", "folder" => "产品")
       expect(data["hits"].first["chars"]).to be > 0
       expect(data["hits"].first["updated_at"]).to match(/\A\d{4}-\d{2}-\d{2}T/)
     end
 
+    it "matches the panel filter's phrase mode verbatim only" do
+      store.save(folder: "产品", title: "青岚茶", body: "冲泡水温 95 度。")
+
+      status, data = call(:post, "/search", body: { query: "水温", mode: "phrase" })
+      expect(status).to eq(200)
+      expect(data["terms"]).to eq(["水温"])
+      expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
+      # The whole query is the phrase: "水温多少" does not fall back to "水温".
+      expect(call(:post, "/search", body: { query: "水温多少", mode: "phrase" }).last)
+        .to include("terms" => ["水温多少"], "hits" => [])
+      expect(call(:post, "/search", body: { query: "在哪里", mode: "phrase" }).last["terms"]).to eq(["在哪里"])
+    end
+
     it "caps a panel-sized search at 50 hits" do
       60.times { |i| store.save(folder: "书", title: "篇#{i}", body: "客家土楼 第#{i} 段") }
-      status, data = call(:post, "/search", body: { query: "客家土楼", limit: 999 })
+      status, data = call(:post, "/search", body: { query: "客家土楼", limit: 999, mode: "phrase" })
       expect(status).to eq(200)
       expect(data["hits"].size).to eq(50)
     end
@@ -952,7 +965,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).to include("function pathLabel(e)", "split(\"/\").join(\" / \")")
       expect(view).to include(".kb-filter-input::-webkit-search-cancel-button", ".kb-filter-clear:hover", "clear.hidden = !input.value")
       expect(view).to include('"search.mode.full": "Full text"', '"search.mode.full": "全文"',
-                              'call("POST", "/search", { query: q, limit: 50 })',
+                              'call("POST", "/search", { query: q, limit: 50, mode: "phrase" })',
                               "function drawFullRows(list, q)", "function highlight(text, term)",
                               ".kb-filter-mode", ".kb-mode-menu", ".kb-mark")
       expect(view).to include('state.searchMode === "full"')

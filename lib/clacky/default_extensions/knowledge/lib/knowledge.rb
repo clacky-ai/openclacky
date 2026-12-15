@@ -98,6 +98,13 @@ module Clacky
           ratio: ratio(config)
         )
       end
+
+      # Hits that can carry an answer. The rest are still injected (a weak
+      # snippet may help the model) but the log counts them as a gap.
+      def grounding_hits(question, hits)
+        Array(hits).select { |h| Index.relevant?(question, h) }
+      end
+
       AGENT_ID = "knowledge"
 
       # Only the knowledge agent recalls automatically; subagents never do.
@@ -130,10 +137,11 @@ module Clacky
       end
 
       private def match_offset(text, question)
-        term = Index.query_terms(question).first
-        return nil unless term
+        terms = Index.tokenize(question.to_s.gsub(Index::QUESTION_FILLERS, " ")).uniq
+        return nil if terms.empty?
 
-        Index.fold(text).index(term)
+        haystack = T2S.convert(text).downcase
+        terms.map { |t| haystack.index(t) }.compact.min
       end
 
       def reminder(hits, question = nil)
