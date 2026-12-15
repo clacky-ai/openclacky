@@ -435,14 +435,15 @@ class KnowledgeExt < Clacky::ApiExtension
     )
   end
 
-  # WEBrick only parses the query string into req.query for GET/HEAD, so a
-  # DELETE ?path= arrives empty there; fall back to the raw query string.
   private def path_param
     query_value("path")
   end
 
+  # WEBrick's req.query is GET/HEAD-only and hands back percent-decoded values
+  # tagged ASCII-8BIT — a Chinese topic would never equal the UTF-8 folder name
+  # it names. Decode the raw query string instead, as the host's handlers do.
   private def query_value(name)
-    query[name] || URI.decode_www_form(req.query_string.to_s).to_h[name]
+    URI.decode_www_form(req.query_string.to_s).to_h[name]
   end
 
   private def with_store
