@@ -54,7 +54,10 @@ module Clacky
         sig = s.signature
         @mutex.synchronize do
           unless @cache && @cache[:root] == s.root && @cache[:sig] == sig
-            @cache = { root: s.root, sig: sig, index: Index.new(s.entries) }
+            # Pass the previous index so unchanged documents keep their
+            # chunks; tokenising them again is the bulk of a rebuild.
+            prior = @cache && @cache[:root] == s.root ? @cache[:index] : nil
+            @cache = { root: s.root, sig: sig, index: Index.new(s.entries, reuse: prior) }
           end
           @cache[:index]
         end

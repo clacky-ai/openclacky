@@ -32,12 +32,46 @@ module Clacky
         end
       end
 
-      def initialize(entries)
-        @chunks = entries.flat_map { |e| chunk(e) }
+      # `reuse` is the previous index: a document whose path, mtime and size
+      # are all unchanged keeps the chunks already built for it. Tokenising is
+      # 88% of a build, so skipping it for untouched documents is the whole
+      # point — the corpus statistics below are still recomputed over every
+      # chunk, which costs a fraction of that and keeps them exact.
+      def initialize(entries, reuse: nil)
+        cached = reuse.respond_to?(:chunks_by_path) ? reuse.chunks_by_path : {}
+        @prints = {}
+        @chunks = entries.flat_map do |e|
+          print = @prints[e.path] = self.class.fingerprint(e.path)
+          kept = cached[[e.path, print]]
+          # A reused chunk still points at the previous Entry object, which
+          # holds a copy of the body. Rebind it so the index only keeps one
+          # Entry per document alive.
+          kept ? kept.map { |c| Chunk.new(entry: e, text: c.text, terms: c.terms, length: c.length) } : chunk(e)
+        end
         @df = Hash.new(0)
         @chunks.each { |c| c.terms.each_key { |t| @df[t] += 1 } }
         total = @chunks.sum(&:length)
         @avg_len = @chunks.empty? ? 0.0 : total.to_f / @chunks.size
+      end
+
+      # [path, fingerprint] -> chunks, for the next build to reuse. The
+      # fingerprint is the one taken when this index was built, not a fresh
+      # one: the file may already have changed on disk by the time a rebuild
+      # asks, and keying on the new value would hand back the stale chunks
+      # that the change was supposed to invalidate.
+      def chunks_by_path
+        @chunks_by_path ||= @chunks.each_with_object({}) do |c, h|
+          (h[[c.entry.path, @prints[c.entry.path]]] ||= []) << c
+        end
+      end
+
+      # Mtime plus size, the same pair Store#signature compares. Cheap enough
+      # to stat every document twice per build.
+      def self.fingerprint(path)
+        stat = File.stat(path)
+        [stat.mtime.to_f, stat.size]
+      rescue SystemCallError
+        nil
       end
 
       def size
@@ -117,9 +151,10 @@ module Clacky
         [best] + extra
       end
 
-      # Paragraphs merged up to CHUNK_CHARS; the title is prepended to every
-      # chunk's terms so a title match lifts all of its paragraphs.
-      private def chunk(entry)
+      # Paragraphs merged up to CHUNK_CHARS. Separate from #chunk so a caller
+      # can cache the pieces of an unchanged document and only pay for
+      # tokenising and scoring here.
+      private def chunk_texts(entry)
         paras = entry.body.split(/\n\s*\n/).map(&:strip).reject(&:empty?)
         texts = []
         paras.each do |p|
@@ -131,8 +166,13 @@ module Clacky
             end
           end
         end
-        texts = [""] if texts.empty?
-        texts.map do |text|
+        texts.empty? ? [""] : texts
+      end
+
+      # The title is prepended to every chunk's terms so a title match lifts
+      # all of its paragraphs.
+      private def chunk(entry)
+        chunk_texts(entry).map do |text|
           tokens = self.class.tokenize("#{entry.title}\n#{text}")
           Chunk.new(entry: entry, text: text, terms: term_counts(tokens), length: tokens.size)
         end

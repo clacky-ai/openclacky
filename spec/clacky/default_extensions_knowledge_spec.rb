@@ -346,6 +346,69 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
+  describe "incremental rebuild" do
+    before do
+      write_kb
+      write_entry("a.md", "振成楼于1912年动工。", title: "振成楼")
+      write_entry("b.md", "承启楼是圆形土楼。", title: "承启楼")
+      Clacky::Knowledge.index
+    end
+
+    it "hands back the same index while nothing changed" do
+      expect(Clacky::Knowledge.index).to equal(Clacky::Knowledge.index)
+    end
+
+    it "reads the new body after an edit of the same length" do
+      path = File.join(root, "entries", "a.md")
+      File.write(path, File.read(path).sub("1912", "1915"))
+      FileUtils.touch(path, mtime: Time.now + 3)
+
+      hits = Clacky::Knowledge.index.search("动工")
+      expect(hits.map(&:text).join).to include("1915")
+      expect(hits.map(&:text).join).not_to include("1912")
+    end
+
+    it "drops a deleted document" do
+      File.delete(File.join(root, "entries", "b.md"))
+      titles = Clacky::Knowledge.index.search("土楼").map { |h| h.entry.title }
+      expect(titles).not_to include("承启楼")
+    end
+
+    it "picks up a document added after the first build" do
+      write_entry("c.md", "环兴楼是另一座土楼。", title: "环兴楼")
+      expect(Clacky::Knowledge.index.search("环兴楼").map { |h| h.entry.title }).to include("环兴楼")
+    end
+
+    it "does not reuse chunks across different roots" do
+      first = Clacky::Knowledge.index
+      other = Dir.mktmpdir
+      begin
+        Clacky::Knowledge.root = other
+        write_kb
+        write_entry("z.md", "环兴楼是另一座土楼。", title: "环兴楼")
+        titles = Clacky::Knowledge.index.search("振成楼").map { |h| h.entry.title }
+        expect(titles).not_to include("振成楼")
+      ensure
+        Clacky::Knowledge.root = root
+        FileUtils.remove_entry(other)
+      end
+      expect(first.size).to eq(2)
+    end
+
+    it "produces the same chunks as a cold build" do
+      entries = Clacky::Knowledge.store.entries
+      cold = Clacky::Knowledge::Index.new(entries)
+      warm = Clacky::Knowledge::Index.new(entries, reuse: cold)
+
+      strip = lambda do |index|
+        index.instance_variable_get(:@chunks).map { |c| [c.entry.path, c.text, c.terms, c.length] }
+      end
+      expect(strip.call(warm)).to eq(strip.call(cold))
+      expect(warm.instance_variable_get(:@df)).to eq(cold.instance_variable_get(:@df))
+      expect(warm.instance_variable_get(:@avg_len)).to eq(cold.instance_variable_get(:@avg_len))
+    end
+  end
+
   describe "snippet window" do
     let(:filler) { "土楼营造技艺与客家民俗。" * 40 }
     let(:answer) { "四水归堂指的是天井四面屋顶向内倾斜，雨水汇入天井。" }
