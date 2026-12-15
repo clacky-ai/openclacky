@@ -13151,10 +13151,10 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
   overflow: hidden;
 }
 .code-editor-split-left {
-  flex: 1;
+  flex: 0 0 auto;
+  width: 50%;
   min-width: 0;
   overflow: hidden;
-  border-right: 1px solid var(--color-border-primary);
   display: flex;
   flex-direction: column;
 }
@@ -13175,7 +13175,32 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
   user-select: none;
 }
 .code-editor-split-divider {
-  display: none;
+  flex: 0 0 auto;
+  width: 0.3125rem;
+  position: relative;
+  cursor: col-resize;
+  user-select: none;
+  touch-action: none;
+}
+.code-editor-split-divider::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 50%;
+  width: 1px;
+  transform: translateX(-50%);
+  background: var(--color-border-primary);
+  transition: background 0.15s, width 0.15s;
+}
+.code-editor-split-divider:hover::before,
+.code-editor-split-divider.is-dragging::before {
+  width: 2px;
+  background: var(--color-accent-primary);
+}
+body.code-editor-resizing {
+  cursor: col-resize;
+  user-select: none;
 }
 .code-editor-split-right {
   flex: 1;
