@@ -3624,6 +3624,12 @@ module Clacky
       def api_brand_skills(res)
         brand = Clacky::BrandConfig.load
 
+        # Skills installed by older versions cached only name/description in
+        # brand_skills.json — backfill their frontmatter once so `agents` (and
+        # the other behavioral frontmatter fields) resolve for them as well.
+        brand.backfill_installed_skill_frontmatter!
+        installed = brand.installed_brand_skills
+
         unless brand.activated?
           # Free-mode: branded but no license. Return the unencrypted skills
           # available to anonymous installs so the Brand Skills tab is not
@@ -3632,7 +3638,10 @@ module Clacky
           result = brand.fetch_free_skills!
 
           if result[:success]
-            free_skills = result[:skills].map { |s| s.merge("is_free" => true) }
+            free_skills = result[:skills].map do |s|
+              s.merge("is_free" => true,
+                      "agents"  => brand_skill_agents_scope(installed[s["name"].to_s]))
+            end
             json_response(res, 200, {
               ok:                true,
               skills:            free_skills,
@@ -3660,11 +3669,14 @@ module Clacky
         end
 
         if result[:success]
-          json_response(res, 200, { ok: true, skills: result[:skills], expires_at: result[:expires_at] })
+          skills = result[:skills].map do |s|
+            s.merge("agents" => brand_skill_agents_scope(installed[s["name"].to_s]))
+          end
+          json_response(res, 200, { ok: true, skills: skills, expires_at: result[:expires_at] })
         else
           # Remote API failed — fall back to locally installed skills so the user
           # can still see and use what they already have. Surface a soft warning.
-          local_skills = brand.installed_brand_skills.map do |name, meta|
+          local_skills = installed.map do |name, meta|
             {
               "name"              => meta["name"] || name,
               "name_zh"           => meta["name_zh"].to_s,
@@ -3672,7 +3684,8 @@ module Clacky
               "description"       => meta["description"].to_s,
               "description_zh"    => meta["description_zh"].to_s,
               "installed_version" => meta["version"],
-              "needs_update"      => false
+              "needs_update"      => false,
+              "agents"            => brand_skill_agents_scope(meta)
             }
           end
           json_response(res, 200, {
@@ -3684,6 +3697,15 @@ module Clacky
             warning:      "Could not reach the license server. Showing locally installed skills only."
           })
         end
+      end
+
+      # The agent scope a brand skill declares in its SKILL.md frontmatter
+      # (cached in brand_skills.json at install time), in the same `agents`
+      # shape /api/skills returns. ["all"] when the skill declares none.
+      private def brand_skill_agents_scope(meta)
+        frontmatter = meta.is_a?(Hash) ? meta["frontmatter"] : nil
+        agent       = frontmatter.is_a?(Hash) ? frontmatter["agent"] : nil
+        Clacky::Skill.agents_scope_from(agent)
       end
 
       # POST /api/brand/skills/:name/install
@@ -3712,7 +3734,11 @@ module Clacky
           result = brand.install_free_skill!(skill_info)
           if result[:success]
             @skill_loader = Clacky::SkillLoader.new(working_dir: nil, brand_config: brand)
-            json_response(res, 200, { ok: true, name: result[:name], version: result[:version] })
+            # `agents` lets the UI launch the declared agent right away — the
+            # cached brand list still holds the pre-install entry.
+            meta = brand.installed_brand_skills[result[:name].to_s]
+            json_response(res, 200, { ok: true, name: result[:name], version: result[:version],
+                                      agents: brand_skill_agents_scope(meta) })
           else
             json_response(res, 422, { ok: false, error: result[:error] })
           end
@@ -3745,7 +3771,11 @@ module Clacky
           # Reload skills so the Agent can pick up the new skill immediately.
           # Re-create the loader with the current brand_config so brand skills are decryptable.
           @skill_loader = Clacky::SkillLoader.new(working_dir: nil, brand_config: brand)
-          json_response(res, 200, { ok: true, name: result[:name], version: result[:version] })
+          # `agents` lets the UI launch the declared agent right away — the
+          # cached brand list still holds the pre-install entry.
+          meta = brand.installed_brand_skills[result[:name].to_s]
+          json_response(res, 200, { ok: true, name: result[:name], version: result[:version],
+                                    agents: brand_skill_agents_scope(meta) })
         else
           json_response(res, 422, { ok: false, error: result[:error] })
         end
