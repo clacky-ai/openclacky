@@ -155,12 +155,21 @@ module Clacky
     # Returns an array of agent names, or ["all"] if not specified.
     # @return [Array<String>]
     def agents_scope
-      return ["all"] if @agent_type.nil?
+      self.class.agents_scope_from(@agent_type)
+    end
 
-      case @agent_type
+    # Normalize an `agent:` frontmatter value into an agent scope list.
+    # Shared by Skill#agents_scope and callers that only hold cached
+    # frontmatter (e.g. the brand skills API payload).
+    # @param agent_type [String, Array, nil]
+    # @return [Array<String>]
+    def self.agents_scope_from(agent_type)
+      return ["all"] if agent_type.nil?
+
+      case agent_type
       when "all" then ["all"]
-      when Array then @agent_type.map(&:to_s)
-      else [@agent_type.to_s]
+      when Array then agent_type.map(&:to_s)
+      else [agent_type.to_s]
       end
     end
 
@@ -442,12 +451,21 @@ module Clacky
       # This is independent of @brand_skill (which just marks this as a brand/proprietary skill).
       @encrypted = encrypted
 
-      # Fast path: cached_metadata provides name + description from brand_skills.json
-      # (already sanitized to a valid slug by record_installed_skill).
+      # Fast path: cached_metadata provides the frontmatter and the display
+      # fields from brand_skills.json (name already sanitized to a valid slug by
+      # record_installed_skill).
       # For plain brand skills, also eagerly load the content so it's available at invoke time.
       # For encrypted brand skills, defer decryption to #decrypted_content (invocation time).
       if @cached_metadata
-        @frontmatter    = {}
+        # Behavioral fields (agent, allowed-tools, user-invocable, ...) come
+        # from the cached frontmatter. Legacy metadata without it yields {} —
+        # the same name/description-only behavior as before.
+        cached_frontmatter = @cached_metadata["frontmatter"]
+        @frontmatter       = cached_frontmatter.is_a?(Hash) ? cached_frontmatter : {}
+        extract_fields_from_frontmatter
+        # Display fields win over the raw frontmatter values: brand_skills.json
+        # stores the sanitized slug as name, while the frontmatter name (e.g.
+        # "Antique Identifier") is human-readable and not a valid slug.
         @name           = @cached_metadata["name"]
         @name_zh        = @cached_metadata["name_zh"]
         @description    = @cached_metadata["description"]

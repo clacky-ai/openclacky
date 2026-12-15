@@ -231,6 +231,9 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
     def call(method, pattern, body: nil, query: {}, query_string: nil, http_server: nil)
       route = handler_class.routes.find { |r| r.method == method && r.pattern == pattern }
+      # WEBrick always carries the raw query string; derive it from `query` when
+      # a test only passes the parsed hash.
+      query_string = URI.encode_www_form(query) if query_string.nil? && query.any?
       req = double("request", body: body && JSON.generate(body), query: query, query_string: query_string)
       handler_class.new(req: req, res: nil, route: route, params: {}, http_server: http_server).invoke
       raise "handler did not respond"
@@ -450,11 +453,25 @@ RSpec.describe "Knowledge management (store writes + API)" do
     it "returns ranked hits with the injected top_k for test search" do
       store.save(folder: "产品", title: "青岚茶", body: "冲泡水温 95 度。")
       store.save(title: "门楼", body: "振成楼门楼建于 1912 年。")
-      status, data = call(:post, "/search", body: { query: "水温多少" })
+      status, data = call(:post, "/search", body: { query: "水温" })
       expect(status).to eq(200)
       expect(data["top_k"]).to eq(Clacky::Knowledge::DEFAULT_TOP_K)
+      expect(data["terms"]).to eq(["水温"])
       expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
+      # The whole query is the phrase: "水温多少" does not fall back to "水温".
+      expect(call(:post, "/search", body: { query: "水温多少" }).last)
+        .to include("terms" => ["水温多少"], "hits" => [])
+      expect(call(:post, "/search", body: { query: "在哪里" }).last["terms"]).to eq(["在哪里"])
       expect(data["hits"].first).to include("path" => "产品/青岚茶.md", "folder" => "产品")
+      expect(data["hits"].first["chars"]).to be > 0
+      expect(data["hits"].first["updated_at"]).to match(/\A\d{4}-\d{2}-\d{2}T/)
+    end
+
+    it "caps a panel-sized search at 50 hits" do
+      60.times { |i| store.save(folder: "书", title: "篇#{i}", body: "客家土楼 第#{i} 段") }
+      status, data = call(:post, "/search", body: { query: "客家土楼", limit: 999 })
+      expect(status).to eq(200)
+      expect(data["hits"].size).to eq(50)
     end
 
     it "reads and replaces the recall test question list" do
@@ -479,8 +496,8 @@ RSpec.describe "Knowledge management (store writes + API)" do
       store.save(folder: "振成楼", title: "林鸿超", body: "林鸿超 曾任 中央众议院议员，1913 年当选。")
       store.save(folder: "客家", title: "酿豆腐", body: "客家酿豆腐 是传统菜，豆腐夹肉馅。")
       store.save_recall_cases([
-        { "q" => "林鸿超 官职", "expect" => ["林鸿超"], "must" => ["众议院议员"] },
-        { "q" => "酿豆腐 做法", "expect" => ["不存在的条目.md"] },
+        { "q" => "林鸿超 曾任", "expect" => ["林鸿超"], "must" => ["众议院议员"] },
+        { "q" => "客家酿豆腐", "expect" => ["不存在的条目.md"] },
         { "q" => "完全无关的问题 xyz" }
       ])
 
@@ -501,7 +518,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
     it "keeps a question that found nothing out of the grading counts" do
       store.save(title: "青岚茶", body: "冲泡水温 95 度。")
-      store.save_recall_cases([{ "q" => "zzz qqq" }, { "q" => "青岚茶 水温" }])
+      store.save_recall_cases([{ "q" => "zzz qqq" }, { "q" => "水温" }])
 
       _, data = call(:post, "/cases/run", body: {})
       expect(data["total"]).to eq(2)
@@ -738,6 +755,26 @@ RSpec.describe "Knowledge management (store writes + API)" do
         expect(File.exist?(log_path)).to be true
         expect(File.exist?(File.join(File.expand_path(root), "stats", "2026-10.jsonl"))).to be true
       end
+
+      it "strips the channel sender and group-history prefix before logging" do
+        ask("[Sender: ou_1]\n门票多少钱")
+        ask("[Group chat history (1 messages)]\nou_9: 在吗\n---\n[Sender: ou_1]\n能带宠物吗")
+
+        rows = File.readlines(log_path).map { |l| JSON.parse(l) }
+        expect(rows.map { |r| r[Clacky::Knowledge::Stats::Q] }).to eq(["门票多少钱", "能带宠物吗"])
+      end
+
+      it "strips the prefix from rows logged before the fix without rewriting the file" do
+        FileUtils.mkdir_p(File.dirname(log_path))
+        legacy = [
+          [(now - 60).to_i, "[Sender: ou_1]\n门票多少钱", "s1", "微信 | 黄土标", "channel", "weixin", "default", "ou_1", 1, 2.0, "门票·开放/价格"],
+          [(now - 30).to_i, "[Sender: ou_2]\n门票多少钱", "s2", "微信 | 老李", "channel", "weixin", "default", "ou_2", 1, 2.0, "门票·开放/价格"]
+        ]
+        File.write(log_path, legacy.map { |r| JSON.generate(r) }.join("\n") + "\n")
+
+        data = report(days: 7, now: now)
+        expect(data[:top].first).to include(q: "门票多少钱", count: 2)
+      end
     end
 
     describe "report" do
@@ -866,6 +903,29 @@ RSpec.describe "Knowledge management (store writes + API)" do
       ensure
         Clacky::ApiExtension.reset_registry!
       end
+
+      it "filters by a percent-encoded non-ASCII topic" do
+        ask("燕麦拿铁怎么做", hits: [{ score: 3.0, folder: "咖啡/饮品" }], at: Time.now)
+        ask("门票多少钱", hits: [{ score: 3.0, folder: "门票·开放/价格" }], at: Time.now)
+        Clacky::ApiExtension.reset_registry!
+        load(File.join(KB_PANEL_EXT_DIR, "api/handler.rb"), true)
+        klass = Clacky::ApiExtension.pending_subclasses.last
+        route = klass.routes.find { |r| r.method == :get && r.pattern == "/stats" }
+        # WEBrick hands percent-decoded query values back tagged ASCII-8BIT.
+        req = double("request", body: nil,
+                     query: { "range" => "week", "theme" => "咖啡".b },
+                     query_string: "range=week&theme=%E5%92%96%E5%95%A1")
+        begin
+          klass.new(req: req, res: nil, route: route, params: {}, http_server: nil).invoke
+          raise "handler did not respond"
+        rescue Clacky::ApiExtension::Halt => halt
+          body = JSON.parse(halt.payload)
+          expect(body["kpi"]["total"]).to eq(1)
+          expect(body["top"].first["q"]).to eq("燕麦拿铁怎么做")
+        end
+      ensure
+        Clacky::ApiExtension.reset_registry!
+      end
     end
   end
 
@@ -876,6 +936,29 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).to include(".kb-btn.is-open .kb-chevron { transform: rotate(180deg); }")
       expect(view).to include('btn.classList.add("is-open")')
       expect(view).to include('openMenuBtn.classList.remove("is-open")')
+    end
+  end
+
+  describe "panel global search" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "searches the whole base and shows where each hit lives" do
+      expect(view).to include('"filter.placeholderAll": "Search all documents"',
+                              '"filter.placeholderAll": "搜索全部资料"')
+      expect(view).to include("drawCrumbs(crumbHost, q)", "kb-search-count", "newFolder.disabled = !!q")
+      expect(view).not_to include('newFolder.style.display = q ? "none" : ""')
+      expect(view).to include('docs.forEach((e) => list.appendChild(docRow(e, !!f)));')
+      expect(view).not_to include('docRow(e, f ? "" : null)')
+      expect(view).to include("function pathLabel(e)", "split(\"/\").join(\" / \")")
+      expect(view).to include(".kb-filter-input::-webkit-search-cancel-button", ".kb-filter-clear:hover", "clear.hidden = !input.value")
+      expect(view).to include('"search.mode.full": "Full text"', '"search.mode.full": "全文"',
+                              'call("POST", "/search", { query: q, limit: 50 })',
+                              "function drawFullRows(list, q)", "function highlight(text, term)",
+                              ".kb-filter-mode", ".kb-mode-menu", ".kb-mark")
+      expect(view).to include('state.searchMode === "full"')
+      script = File.expand_path("../support/knowledge_global_search_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
     end
   end
 

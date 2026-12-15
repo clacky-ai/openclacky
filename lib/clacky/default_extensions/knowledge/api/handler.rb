@@ -431,24 +431,28 @@ class KnowledgeExt < Clacky::ApiExtension
     limit = json_body["limit"].to_i
     limit = Clacky::Knowledge.top_k if limit <= 0
     store = Clacky::Knowledge.store
-    hits = Clacky::Knowledge.search(q, limit: [limit, 20].min)
+    hits = Clacky::Knowledge.search(q, limit: [limit, 50].min)
     json(
       top_k: Clacky::Knowledge.top_k,
+      terms: Clacky::Knowledge::Index.query_terms(q),
       hits: hits.map do |h|
         { path: store.relative(h.entry.path), title: h.entry.title, folder: h.entry.folder,
-          source: h.entry.source, score: h.score.round(3), text: Clacky::Knowledge.snippet(h.text, q) }
+          source: h.entry.source, chars: h.entry.body.strip.length,
+          updated_at: File.mtime(h.entry.path).utc.iso8601,
+          score: h.score.round(3), text: Clacky::Knowledge.snippet(h.text, q) }
       end
     )
   end
 
-  # WEBrick only parses the query string into req.query for GET/HEAD, so a
-  # DELETE ?path= arrives empty there; fall back to the raw query string.
   private def path_param
     query_value("path")
   end
 
+  # WEBrick's req.query is GET/HEAD-only and hands back percent-decoded values
+  # tagged ASCII-8BIT — a Chinese topic would never equal the UTF-8 folder name
+  # it names. Decode the raw query string instead, as the host's handlers do.
   private def query_value(name)
-    query[name] || URI.decode_www_form(req.query_string.to_s).to_h[name]
+    URI.decode_www_form(req.query_string.to_s).to_h[name]
   end
 
   private def with_store
