@@ -315,6 +315,156 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
+  describe "per-entry quota" do
+    before do
+      write_kb
+      # Two chunks in one document: the paragraph holding the answer scores
+      # lower on the query terms than the opening one.
+      write_entry("a.md", ("振成楼建于1912年，是八卦形土楼。" * 20) + "\n\n" + ("振成楼的设计者是林鸿超。" * 15),
+                  title: "振成楼概况")
+      write_entry("b.md", "承启楼是圆形土楼，被称为土楼之王。", title: "承启楼")
+    end
+
+    it "keeps one chunk per document by default" do
+      hits = Clacky::Knowledge.index.search("振成楼")
+      expect(hits.count { |h| h.entry.title == "振成楼概况" }).to eq(1)
+    end
+
+    it "lets a second chunk of the same document compete" do
+      hits = Clacky::Knowledge.index.search("振成楼", per_entry: 2, ratio: 0.0)
+      expect(hits.count { |h| h.entry.title == "振成楼概况" }).to eq(2)
+      expect(hits.map(&:text).join).to include("林鸿超")
+    end
+
+    it "drops a second chunk that scores below the ratio" do
+      loose = Clacky::Knowledge.index.search("振成楼", per_entry: 2, ratio: 0.0)
+      strict = Clacky::Knowledge.index.search("振成楼", per_entry: 2, ratio: 1.0)
+      expect(strict.size).to be < loose.size
+    end
+
+    it "counts the limit in chunks, not documents" do
+      hits = Clacky::Knowledge.index.search("振成楼", limit: 1, per_entry: 2, ratio: 0.0)
+      expect(hits.size).to eq(1)
+    end
+  end
+
+  describe "oversize paragraphs" do
+    it "splits a paragraph with no blank lines into more than one chunk" do
+      write_kb
+      write_entry("a.md", "振成楼建于民国元年，楼内按八卦布局。" * 40, title: "长文")
+      chunks = Clacky::Knowledge.index.instance_variable_get(:@chunks)
+      expect(chunks.size).to be > 1
+      expect(chunks.map { |c| c.text.length }.max).to be <= Clacky::Knowledge::Index::CHUNK_CHARS
+    end
+
+    it "keeps every character of the body" do
+      write_kb
+      body = "振成楼建于民国元年，楼内按八卦布局。" * 40
+      write_entry("a.md", body, title: "长文")
+      chunks = Clacky::Knowledge.index.instance_variable_get(:@chunks)
+      joined = chunks.map { |c| c.text.gsub(/\s+/, "") }.join
+      expect(joined).to include(body[0, 40].gsub(/\s+/, ""))
+      expect(joined.length).to be >= body.gsub(/\s+/, "").length
+    end
+
+    it "measures the paragraph separator against the chunk cap when merging" do
+      write_kb
+      # 200 + 200 passes a check that ignores the two-character separator and
+      # merges into 402 characters, so the snippet then cuts the merged tail.
+      para = "振成楼按八卦布局" * 25
+      expect(para.length).to eq(200)
+      write_entry("a.md", "#{para}\n\n#{para}", title: "长文")
+      chunks = Clacky::Knowledge.index.instance_variable_get(:@chunks)
+      expect(chunks.map { |c| c.text.length }.max).to be <= Clacky::Knowledge::Index::CHUNK_CHARS
+    end
+  end
+
+  describe "tuning config" do
+    before { write_kb }
+
+    it "falls back to the defaults when a value is missing" do
+      expect(Clacky::Knowledge.top_k({})).to eq(18)
+      expect(Clacky::Knowledge.per_entry({})).to eq(2)
+      expect(Clacky::Knowledge.ratio({})).to eq(0.7)
+    end
+
+    it "clamps values that would break the retriever" do
+      expect(Clacky::Knowledge.per_entry("inject_per_entry" => 0)).to eq(1)
+      expect(Clacky::Knowledge.per_entry("inject_per_entry" => -3)).to eq(1)
+      expect(Clacky::Knowledge.ratio("inject_ratio" => 1.5)).to eq(1.0)
+      expect(Clacky::Knowledge.ratio("inject_ratio" => -1)).to eq(0.0)
+    end
+
+    it "reads the values from kb.yml" do
+      write_kb(extra: "inject_top_k: 12\ninject_per_entry: 1\ninject_ratio: 0.5\n")
+      expect(Clacky::Knowledge.top_k).to eq(12)
+      expect(Clacky::Knowledge.per_entry).to eq(1)
+      expect(Clacky::Knowledge.ratio).to eq(0.5)
+    end
+  end
+
+  describe "incremental rebuild" do
+    before do
+      write_kb
+      write_entry("a.md", "振成楼于1912年动工。", title: "振成楼")
+      write_entry("b.md", "承启楼是圆形土楼。", title: "承启楼")
+      Clacky::Knowledge.index
+    end
+
+    it "hands back the same index while nothing changed" do
+      expect(Clacky::Knowledge.index).to equal(Clacky::Knowledge.index)
+    end
+
+    it "reads the new body after an edit of the same length" do
+      path = File.join(root, "entries", "a.md")
+      File.write(path, File.read(path).sub("1912", "1915"))
+      FileUtils.touch(path, mtime: Time.now + 3)
+
+      hits = Clacky::Knowledge.index.search("动工")
+      expect(hits.map(&:text).join).to include("1915")
+      expect(hits.map(&:text).join).not_to include("1912")
+    end
+
+    it "drops a deleted document" do
+      File.delete(File.join(root, "entries", "b.md"))
+      titles = Clacky::Knowledge.index.search("土楼").map { |h| h.entry.title }
+      expect(titles).not_to include("承启楼")
+    end
+
+    it "picks up a document added after the first build" do
+      write_entry("c.md", "环兴楼是另一座土楼。", title: "环兴楼")
+      expect(Clacky::Knowledge.index.search("环兴楼").map { |h| h.entry.title }).to include("环兴楼")
+    end
+
+    it "does not reuse chunks across different roots" do
+      first = Clacky::Knowledge.index
+      other = Dir.mktmpdir
+      begin
+        Clacky::Knowledge.root = other
+        write_kb
+        write_entry("z.md", "环兴楼是另一座土楼。", title: "环兴楼")
+        titles = Clacky::Knowledge.index.search("振成楼").map { |h| h.entry.title }
+        expect(titles).not_to include("振成楼")
+      ensure
+        Clacky::Knowledge.root = root
+        FileUtils.remove_entry(other)
+      end
+      expect(first.size).to eq(2)
+    end
+
+    it "produces the same chunks as a cold build" do
+      entries = Clacky::Knowledge.store.entries
+      cold = Clacky::Knowledge::Index.new(entries)
+      warm = Clacky::Knowledge::Index.new(entries, reuse: cold)
+
+      strip = lambda do |index|
+        index.instance_variable_get(:@chunks).map { |c| [c.entry.path, c.text, c.hay, c.length] }
+      end
+      expect(strip.call(warm)).to eq(strip.call(cold))
+      expect(warm.instance_variable_get(:@avg_len)).to eq(cold.instance_variable_get(:@avg_len))
+    end
+  end
+
   describe "snippet window" do
     let(:filler) { "土楼营造技艺与客家民俗。" * 40 }
     let(:answer) { "四水归堂指的是天井四面屋顶向内倾斜，雨水汇入天井。" }
@@ -476,6 +626,17 @@ RSpec.describe "Knowledge default extension" do
       result = Clacky::Tools::KbSearch.new.execute(query: "振成楼")
       expect(result[:count]).to eq(1)
       expect(result[:results]).to include("[K1] 振成楼概况", "(id: zcl)")
+    end
+
+    it "kb_search keeps two passages of one document, like the injected context" do
+      # Each paragraph alone fills more than half a chunk, so the body yields
+      # two chunks of the same document.
+      para = "振成楼按八卦布局内通廊式。" * 16
+      write_entry("b.md", "#{para}\n\n#{para}", { id: "bgl", title: "振成楼布局" })
+
+      result = Clacky::Tools::KbSearch.new.execute(query: "振成楼布局")
+
+      expect(result[:results].scan(/\[K\d\] 振成楼布局/).size).to eq(2)
     end
 
     it "kb_read returns the full body or greps within it" do

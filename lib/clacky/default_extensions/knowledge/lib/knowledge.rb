@@ -9,13 +9,24 @@ module Clacky
   # Shared entry point for the knowledge extension's hook and tools.
   module Knowledge
     DEFAULT_ROOT = "~/.clacky/knowledge"
-    DEFAULT_TOP_K = 10
+    # Chunks, not documents: with two chunks per entry these come from roughly
+    # nine documents. Raised from 10 together with the per-entry quota — a
+    # second chunk of an already matched document has to fit inside the limit
+    # or it is cut off again right after being scored.
+    DEFAULT_TOP_K = 18
+    # How many chunks of one document may be injected. The search hits are
+    # ranked per chunk but the answer often sits in the paragraph next to the
+    # one that scored best.
+    DEFAULT_PER_ENTRY = 2
+    # A second chunk only rides along when it scores at least this fraction of
+    # its document's best chunk, so a weak tail paragraph cannot take a slot
+    # from a strong paragraph elsewhere.
+    DEFAULT_RATIO = 0.7
     SNIPPET_CHARS = 400
-    # Chunks run to 600 chars, so a 400-char window can cut the one sentence
-    # that answers the question, and the panel only shows the first two lines
-    # of the snippet. Start just before the first matched phrase so the hit is
-    # visible in both the model's context and the result row.
-    SNIPPET_LEAD = 40
+    # Chunks are capped at Index::CHUNK_CHARS, which equals SNIPPET_CHARS, so
+    # a snippet is normally the whole chunk. This window still slides when
+    # something longer reaches it — a pack indexed before the cap changed.
+    SNIPPET_LEAD = 80
     @mutex = Mutex.new
 
     class << self
@@ -43,15 +54,49 @@ module Clacky
         sig = s.signature
         @mutex.synchronize do
           unless @cache && @cache[:root] == s.root && @cache[:sig] == sig
-            @cache = { root: s.root, sig: sig, index: Index.new(s.entries) }
+            # Pass the previous index so unchanged documents keep their
+            # chunks; tokenising them again is the bulk of a rebuild.
+            prior = @cache && @cache[:root] == s.root ? @cache[:index] : nil
+            @cache = { root: s.root, sig: sig, index: Index.new(s.entries, reuse: prior) }
           end
           @cache[:index]
         end
       end
 
-      def top_k
-        k = store.config["inject_top_k"].to_i
+      def top_k(config = store.config)
+        k = config["inject_top_k"].to_i
         k > 0 ? k : DEFAULT_TOP_K
+      end
+
+      # 1 reproduces the old "never show one document twice" behaviour.
+      def per_entry(config = store.config)
+        raw = config["inject_per_entry"]
+        return DEFAULT_PER_ENTRY if raw.nil?
+
+        n = raw.to_i
+        n > 0 ? n : 1
+      end
+
+      def ratio(config = store.config)
+        raw = config["inject_ratio"]
+        return DEFAULT_RATIO if raw.nil?
+
+        r = raw.to_f
+        r.negative? ? 0.0 : [r, 1.0].min
+      end
+
+      # One entry point for "what would the agent see". The inject hook, the
+      # recall tester and the panel preview all go through it, otherwise the
+      # numbers they report describe a different retriever than the one that
+      # actually answers.
+      def search(question, limit: nil)
+        config = store.config
+        index.search(
+          question,
+          limit: limit || top_k(config),
+          per_entry: per_entry(config),
+          ratio: ratio(config)
+        )
       end
 
       # Hits that can carry an answer. The rest are still injected (a weak

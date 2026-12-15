@@ -455,7 +455,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
       store.save(title: "门楼", body: "振成楼门楼建于 1912 年。")
       status, data = call(:post, "/search", body: { query: "水温" })
       expect(status).to eq(200)
-      expect(data["top_k"]).to eq(10)
+      expect(data["top_k"]).to eq(Clacky::Knowledge::DEFAULT_TOP_K)
       expect(data["terms"]).to eq(["水温"])
       expect(data["hits"].map { |h| h["title"] }).to eq(["青岚茶"])
       # Default mode is the agent's bigram search, so the recall test finds a

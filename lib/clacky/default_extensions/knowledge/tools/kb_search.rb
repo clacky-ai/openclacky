@@ -28,7 +28,9 @@ module Clacky
           return { error: "Knowledge base is empty or turned off. Add .md files to #{Clacky::Knowledge.store.entries_dir}" }
         end
 
-        hits = Clacky::Knowledge.index.search(query, limit: limit.to_i.clamp(1, 20))
+        # Same retriever as the inject hook, so the agent can find here what it
+        # saw in the context: two passages of one document included.
+        hits = Clacky::Knowledge.search(query, limit: limit.to_i.clamp(1, 20))
         return { count: 0, results: "No matching passages. Try other keywords; do not invent an answer." } if hits.empty?
 
         { count: hits.size, results: Clacky::Knowledge.format_hits(hits, query) }
