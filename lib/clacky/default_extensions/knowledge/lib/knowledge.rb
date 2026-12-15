@@ -27,6 +27,11 @@ module Clacky
     # a snippet is normally the whole chunk. This window still slides when
     # something longer reaches it — a pack indexed before the cap changed.
     SNIPPET_LEAD = 80
+    # Panel result rows clamp to two lines, so the panel gets a much shorter
+    # window that starts just before the match. Recall keeps its own #snippet
+    # and the whole chunk.
+    EXCERPT_CHARS = 160
+    EXCERPT_LEAD = 20
     @mutex = Mutex.new
 
     class << self
@@ -136,12 +141,27 @@ module Clacky
         from > 0 ? "…#{body}" : body
       end
 
+      def excerpt(text, terms)
+        text = text.to_s
+        return text if text.length <= EXCERPT_CHARS
+
+        at = offset_of(text, terms)
+        from = at && at > EXCERPT_LEAD ? at - EXCERPT_LEAD : 0
+        body = text[from, EXCERPT_CHARS]
+        body = "#{body}…" if from + EXCERPT_CHARS < text.length
+        from > 0 ? "…#{body}" : body
+      end
+
       private def match_offset(text, question)
         terms = Index.tokenize(question.to_s.gsub(Index::QUESTION_FILLERS, " ")).uniq
         return nil if terms.empty?
 
-        haystack = T2S.convert(text).downcase
-        terms.map { |t| haystack.index(t) }.compact.min
+        offset_of(text, terms)
+      end
+
+      private def offset_of(text, terms)
+        haystack = Index.fold(text)
+        Array(terms).map { |t| haystack.index(Index.fold(t)) }.compact.min
       end
 
       def reminder(hits, question = nil)

@@ -483,6 +483,16 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(call(:post, "/search", body: { query: "在哪里", mode: "phrase" }).last["terms"]).to eq(["在哪里"])
     end
 
+    it "shortens the hit text so the matched phrase lands inside the two-line row" do
+      body = "#{"土楼营造技艺与客家民俗。" * 28}四水归堂是天井四面屋顶向内的做法。"
+      store.save(folder: "建筑", title: "天井", body: body)
+      status, data = call(:post, "/search", body: { query: "四水归堂", mode: "phrase" })
+      expect(status).to eq(200)
+      text = data["hits"].first["text"]
+      expect(text.length).to be <= Clacky::Knowledge::EXCERPT_CHARS + 2
+      expect(text.index("四水归堂")).to be <= Clacky::Knowledge::EXCERPT_LEAD + 1
+    end
+
     it "caps a panel-sized search at 50 hits" do
       60.times { |i| store.save(folder: "书", title: "篇#{i}", body: "客家土楼 第#{i} 段") }
       status, data = call(:post, "/search", body: { query: "客家土楼", limit: 999, mode: "phrase" })

@@ -490,6 +490,16 @@ RSpec.describe "Knowledge default extension" do
       trad = "#{filler}四水歸堂指的是天井四面屋頂向內傾斜。"
       expect(Clacky::Knowledge.snippet(trad, "四水归堂")).to include("天井")
     end
+
+    it "gives the panel a short excerpt centred on the match while recall keeps the whole chunk" do
+      chunk = "#{"土楼营造技艺与客家民俗。" * 28}#{answer}"
+      expect(chunk.length).to be <= Clacky::Knowledge::SNIPPET_CHARS
+      expect(Clacky::Knowledge.snippet(chunk, "四水归堂")).to eq(chunk)
+
+      out = Clacky::Knowledge.excerpt(chunk, ["四水归堂"])
+      expect(out.length).to be <= Clacky::Knowledge::EXCERPT_CHARS + 2
+      expect(out.index("四水归堂")).to be <= Clacky::Knowledge::EXCERPT_LEAD + 1
+    end
   end
 
   # Extracted PDF / Word text arrives without paragraph breaks; the index splits

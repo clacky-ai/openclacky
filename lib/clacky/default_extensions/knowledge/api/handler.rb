@@ -447,7 +447,7 @@ class KnowledgeExt < Clacky::ApiExtension
         { path: store.relative(h.entry.path), title: h.entry.title, folder: h.entry.folder,
           source: h.entry.source, chars: h.entry.body.strip.length,
           updated_at: File.mtime(h.entry.path).utc.iso8601,
-          score: h.score.round(3), text: Clacky::Knowledge.snippet(h.text, q) }
+          score: h.score.round(3), text: Clacky::Knowledge.excerpt(h.text, terms) }
       end
     )
   end
