@@ -12970,7 +12970,7 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
   align-items: center;
   justify-content: space-between;
   padding: 0.75rem 1.25rem;
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border-primary);
 }
 .code-editor-header h3 {
   margin: 0;
@@ -12997,6 +12997,32 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
 .code-editor-close:hover {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
+}
+.code-editor-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+}
+.code-editor-fs-btn {
+  background: none;
+  border: none;
+  color: var(--color-text-tertiary);
+  cursor: pointer;
+  width: 2rem;
+  height: 2rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 6px;
+  padding: 0;
+}
+.code-editor-fs-btn:hover {
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
+}
+.code-editor-fs-btn svg {
+  width: 1rem;
+  height: 1rem;
 }
 .code-editor-body {
   flex: 1;
@@ -13039,7 +13065,7 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
   align-items: center;
   justify-content: space-between;
   padding: 0.625rem 1.25rem;
-  border-top: 1px solid var(--color-border);
+  border-top: 1px solid var(--color-border-primary);
   gap: 0.75rem;
 }
 .code-editor-status {
@@ -13103,6 +13129,22 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
   height: 90vh;
   max-height: 960px;
 }
+.code-editor-modal--md.code-editor-modal--fullscreen {
+  position: fixed;
+  inset: 0;
+  width: auto;
+  height: auto;
+  max-width: none;
+  max-height: none;
+  border: none;
+  border-radius: 0;
+}
+.code-editor-modal--fullscreen .code-editor-markdown-preview { padding: 1.25rem 1.5rem; }
+.code-editor-modal--fullscreen .cm-content { padding: 0.75rem 0; }
+.code-editor-modal--fullscreen .cm-scroller { padding-left: 0.5rem; }
+.code-editor-modal--fullscreen .cm-gutters .cm-gutterElement { padding: 0 0.25rem 0 0.5rem; }
+.code-editor-modal--fullscreen .cm-lineNumbers .cm-gutterElement { font-size: 0.75rem; }
+.code-editor-modal--fullscreen .cm-foldGutter { display: none !important; }
 .code-editor-body--split {
   display: flex;
   flex-direction: row;
@@ -13129,7 +13171,7 @@ button:focus-visible { outline: 2px solid var(--color-accent-primary); outline-o
   line-height: 1.4;
   letter-spacing: 0.02em;
   color: var(--color-text-secondary);
-  border-bottom: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border-primary);
   user-select: none;
 }
 .code-editor-split-divider {
