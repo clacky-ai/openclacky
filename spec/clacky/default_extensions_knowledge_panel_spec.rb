@@ -899,6 +899,22 @@ RSpec.describe "Knowledge management (store writes + API)" do
     end
   end
 
+  describe "panel global search" do
+    let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
+
+    it "searches the whole base and shows where each hit lives" do
+      expect(view).to include('"filter.placeholderAll": "Search all documents"',
+                              '"filter.placeholderAll": "搜索全部资料"')
+      expect(view).to include("drawCrumbs(crumbHost, q)", "kb-search-count", "newFolder.disabled = !!q")
+      expect(view).not_to include('newFolder.style.display = q ? "none" : ""')
+      expect(view).to include('docs.forEach((e) => list.appendChild(docRow(e, f ? "" : null)));')
+      expect(view).not_to include('list.appendChild(docRow(e, !!f))')
+      script = File.expand_path("../support/knowledge_global_search_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
+    end
+  end
+
   describe "panel folder reordering" do
     let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
 
