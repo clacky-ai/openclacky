@@ -167,6 +167,17 @@ module Clacky
       new(name)
     end
 
+    # Whether a profile resolves to a user directory or an enabled extension
+    # agent. Used to pick launchable agents for skills with fallbacks.
+    # @param name [String, Symbol]
+    # @return [Boolean]
+    def self.available?(name)
+      load(name)
+      true
+    rescue ArgumentError
+      false
+    end
+
     # List all available agent profiles across user + extension layers.
     # Precedence on id collision: user override → extension unit.
     # @param recency [Hash<String, Integer>] agent id => epoch of last use,

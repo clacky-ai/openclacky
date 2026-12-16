@@ -1143,7 +1143,15 @@ module Clacky
         # Optional agent_profile. Left empty here: build_session decides which
         # agent to use from the source (setup / skill / cron always run as the
         # general agent, everything else follows the configured default).
+        # agent_profiles lists ordered candidates (skills bound to several
+        # agents); the first loadable profile wins.
         profile = body["agent_profile"].to_s.strip
+        candidate_profiles = Array(body["agent_profiles"]).map { |p| p.to_s.strip }
+                                                         .reject { |p| p.empty? || p == "all" }
+                                                         .uniq
+        resolved_profile, profile_error = resolve_session_agent_profile(profile, candidate_profiles)
+        return json_response(res, 422, profile_error) if profile_error
+        profile = resolved_profile
 
         raw_dir = body["working_dir"].to_s.strip
         working_dir = raw_dir.empty? ? default_working_dir : File.expand_path(raw_dir)
@@ -1230,6 +1238,27 @@ module Clacky
 
         broadcast_session_update(session_id, created: true)
         json_response(res, 201, { session: @registry.session_summary(session_id) })
+      end
+
+      # Pick the first loadable agent profile from the explicit profile or its
+      # ordered candidates. Returns [profile, nil] on success, [nil, payload]
+      # when every option is unavailable (or the explicit profile is missing).
+      private def resolve_session_agent_profile(profile, candidate_profiles)
+        return [profile, nil] if profile.empty? && candidate_profiles.empty?
+
+        explicit = !profile.empty?
+        ids = explicit ? [profile] : candidate_profiles
+        # Refresh extension state so a just-disabled agent is not served from
+        # the stale cached scan.
+        Clacky::ExtensionLoader.load_all
+        chosen = ids.find { |id| Clacky::AgentProfile.available?(id) }
+        return [chosen, nil] if chosen
+
+        extension = ids.map { |id| Clacky::ExtensionLoader.disabled_extension_for_agent(id) }.compact.first
+        params = explicit ? { agent: profile } : { agents: ids }
+        params[:extension] = extension if extension
+        error = explicit ? "Agent profile '#{profile}' is unavailable" : "No available agent profile for this session"
+        [nil, { code: "agent_unavailable", params: params, error: error }]
       end
 
       # Auto-restore persisted sessions (or create a fresh default) when the server starts.
