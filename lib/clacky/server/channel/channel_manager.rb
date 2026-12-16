@@ -1126,7 +1126,8 @@ module Clacky
       # Prepend sender identity and optional group chat history to the user's message.
       # Returns the original text unchanged when there is no extra context.
       private def build_prompt_with_context(event, text)
-        Clacky::Utils::ChannelPrompt.build(text, sender: event[:user_id].to_s, history: event[:group_history])
+        Clacky::Utils::ChannelPrompt.build(text, sender: event[:user_id].to_s, history: event[:group_history],
+                                                 notices: event[:context_notice])
       end
     end
   end
