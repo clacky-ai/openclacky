@@ -56,7 +56,9 @@ module Clacky
         Clacky::Utils::ParserManager.setup!
         result = Clacky::Utils::ParserManager.parse(path)
         raise ImportError, "parse failed: #{result[:error]}" unless result[:success]
-        text = result[:text].to_s.gsub(/^--- Page \d+ ---$\n*/, "").gsub(/\n{3,}/, "\n\n").strip
+        # `body`, not `text`: the latter also carries the parser's notice to the
+        # agent (OCR commands, temp paths) — that belongs nowhere in an entry.
+        text = result[:body].to_s.gsub(/^--- Page \d+ ---$\n*/, "").gsub(/\n{3,}/, "\n\n").strip
         raise ImportError, "no text found (scanned document?)" if text.empty?
         text
       end

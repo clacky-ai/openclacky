@@ -670,17 +670,30 @@ RSpec.describe "Knowledge management (store writes + API)" do
     it "previews parsed PDF / Word text with the file name as source" do
       allow(Clacky::Utils::ParserManager).to receive(:setup!)
       allow(Clacky::Utils::ParserManager).to receive(:parse)
-        .and_return(success: true, text: "--- Page 1 ---\n第一页\n\n\n\n第二段")
+        .and_return(success: true, text: "--- Page 1 ---\n第一页\n\n\n\n第二段",
+                    body: "--- Page 1 ---\n第一页\n\n\n\n第二段")
       status, data = preview("手册.pdf", "%PDF-fake")
       expect(status).to eq(200)
       expect(data).to include("title" => "手册", "source" => "手册.pdf", "parsed" => true, "body" => "第一页\n\n第二段")
       expect(store.entries).to be_empty
     end
 
+    it "rejects a PDF that is nothing but scanned images" do
+      allow(Clacky::Utils::ParserManager).to receive(:setup!)
+      allow(Clacky::Utils::ParserManager).to receive(:parse)
+        .and_return(success: true, text: "--- Notice ---\n\nAll 3 pages are scanned images.", body: "")
+
+      status, data = preview("扫描件.pdf", "%PDF-fake")
+      expect(status).to eq(422)
+      expect(data["error"]).to match(/no text found/)
+      expect(store.entries).to be_empty
+    end
+
     it "restores the paragraphs of a PDF that arrives as one unbroken line" do
       long = "振成楼建于民国元年。#{'楼内共有两百余间房，按八卦布局排列。' * 60}"
       allow(Clacky::Utils::ParserManager).to receive(:setup!)
-      allow(Clacky::Utils::ParserManager).to receive(:parse).and_return(success: true, text: long)
+      allow(Clacky::Utils::ParserManager).to receive(:parse)
+        .and_return(success: true, text: long, body: long)
 
       status, data = preview("长文.pdf", "%PDF-fake")
       expect(status).to eq(200)

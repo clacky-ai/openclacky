@@ -30,7 +30,11 @@
 # to waste. The agent decides when (and which page) to OCR based on the
 # user's actual question.
 #
-# VERSION: 8
+# The Notice is written for the agent, not for the reader: ParserManager
+# splits stdout into the document body and this notice, and anything shown
+# to a person (a knowledge-base entry) keeps only the body.
+#
+# VERSION: 9
 
 require "open3"
 
@@ -83,19 +87,16 @@ def main(argv)
     end
   end
 
-  # A fully-scanned book would otherwise emit one placeholder per page, which
-  # is pure token cost — the Notice below already says every page is an image.
+  # A fully-scanned book has no document text at all, so no placeholder is
+  # emitted for it: the Notice below already says every page is an image, and
+  # a placeholder would be the whole body a reader gets to see.
   fully_scanned = !pages.empty? && weak.size == pages.size
-  output = if fully_scanned
-             +"[This PDF has no text layer on any page — every page is a scanned image.]"
-           else
-             body_chunks.join("\n\n")
-           end
+  output = fully_scanned ? +"" : body_chunks.join("\n\n")
 
   if weak.any?
     abs_path = File.expand_path(path)
     ocr_script = File.join(File.dirname(File.expand_path(__FILE__)), "deepseek_ocr.rb")
-    notice = +"\n\n--- Notice ---\n\n"
+    notice = +"--- Notice ---\n\n"
     if fully_scanned
       notice << "All #{pages.size} pages are scanned images with no text layer.\n\n"
     else
@@ -122,7 +123,7 @@ def main(argv)
       notice << "If the user's question is already answered by the extracted "
       notice << "text above, skip OCR entirely.\n"
     end
-    output << notice
+    output << (output.empty? ? notice : "\n\n#{notice}")
   end
 
   $stdout.write(output)

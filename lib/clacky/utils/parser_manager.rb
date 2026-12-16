@@ -18,6 +18,10 @@ module Clacky
     #   stderr → error messages
     #   exit 0 → success
     #   exit 1 → failure
+    #
+    # stdout may end with a "--- Notice ---" section addressed to the agent
+    # rather than to a reader — shell commands, temp paths, OCR hints. It is
+    # not document content: `text` keeps it, `body` drops it (see split_notice).
     module ParserManager
       PARSERS_DIR         = File.expand_path("~/.clacky/parsers").freeze
       DEFAULT_PARSERS_DIR = File.expand_path("../default_parsers", __dir__).freeze
@@ -46,6 +50,13 @@ module Clacky
       # parser (huge/malformed file) is killed rather than hanging the caller
       # forever and starving the machine.
       PARSE_TIMEOUT = 60
+
+      # Separates the document body from the notice a parser may append for the
+      # agent. The notice starts with this line, either after a blank line or —
+      # when the file carries no document text at all — at the very start of
+      # stdout.
+      NOTICE_PATTERN = /(?:\A|\n\n)--- Notice ---\n\n/
+
       # Called at Agent startup (idempotent — safe to run every time).
       #
       # Copies every file from default_parsers/ (not just the entry-point .rb
@@ -125,10 +136,28 @@ module Clacky
         nil
       end
 
+      # Split a parser's stdout into the document text and the agent-facing
+      # notice. Returns [body, notice]; notice is nil when the parser wrote
+      # none.
+      #
+      # Anything shown to a person — a knowledge-base entry — must use the
+      # body: the notice carries shell commands and absolute paths that only
+      # make sense to the agent driving the parser.
+      def self.split_notice(text)
+        source = text.to_s
+        match = NOTICE_PATTERN.match(source)
+        return [source.strip, nil] unless match
+
+        [source[0...match.begin(0)].strip, source[match.end(0)..-1].to_s.strip]
+      end
+
       # Run the appropriate parser for the given file path.
       #
       # @param file_path [String] path to the file to parse
-      # @return [Hash] { success: bool, text: String, error: String, parser_path: String }
+      # @return [Hash] { success: bool, text: String, body: String, error: String,
+      #                  parser_path: String }
+      #   text — the whole of stdout, notice included (what the agent reads)
+      #   body — the document text alone (what a reader is shown)
       def self.parse(file_path)
         ext = File.extname(file_path.to_s).downcase
         script = PARSER_FOR[ext]
@@ -173,7 +202,9 @@ module Clacky
             error: "Parser timed out after #{PARSE_TIMEOUT}s (file too large or malformed)",
             parser_path: parser_path }
         elsif status.success? && stdout.strip.length > 0
-          { success: true, text: stdout.strip, error: nil, parser_path: parser_path }
+          text = stdout.strip
+          body, _notice = split_notice(text)
+          { success: true, text: text, body: body, error: nil, parser_path: parser_path }
         else
           { success: false, text: nil,
             error: clean_stderr.empty? ? "Parser exited with code #{status.exitstatus}" : clean_stderr,
