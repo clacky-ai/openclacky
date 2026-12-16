@@ -38,7 +38,7 @@ Just state the goal in plain language, for example:
 - "Open System Settings and turn the display brightness all the way up"
 - "In the file picker that just opened, select report.pdf on the Desktop"
 
-The AI takes a screenshot first, clicks and types by coordinates, and re-checks the screen after each step.
+The AI reads the target window's element tree first and clicks, presses and writes text by element id; only windows that expose no tree fall back to a screenshot with coordinates.
 
 ### When permissions or the environment get in the way
 
@@ -46,6 +46,6 @@ Ask the AI to "run the computer-use doctor check". It verifies permissions and e
 
 ## Notes
 
-- Every step needs a screenshot and a model round-trip, which burns far more tokens than chat. Enable this extension only if you need it.
+- The element tree is cheap, screenshots are not; windows that expose no tree can only be driven by screenshots, which burns far more tokens than chat. Enable this extension only if you need it.
 - Avoid using the mouse and keyboard while the AI is working, so you don't interfere with each other.
 - Keep an eye on each step for sensitive actions such as payments or deletions.

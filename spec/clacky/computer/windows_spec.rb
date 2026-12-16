@@ -155,6 +155,444 @@ RSpec.describe Clacky::Computer::Windows do
     end
   end
 
+  describe "#capture with a window" do
+    let(:capture_reply) do
+      {
+        "ok" => true, "origin_x" => 0, "origin_y" => 0,
+        "points_width" => 800, "points_height" => 600,
+        "image_width" => 800, "image_height" => 600,
+        "model_path" => "C:\\Users\\Public\\clacky-computer\\shots\\win-1.png"
+      }
+    end
+
+    it "hands the agent the window handle instead of a rect" do
+      sent = nil
+      allow(backend).to receive(:run) { |_command, params| sent = params; capture_reply }
+      window = { number: 197_182, x: 10, y: 20, width: 800, height: 600, owner: "Notepad", name: "x" }
+
+      backend.capture(path: File.join(shots_dir, "win-1.png"), window: window)
+
+      expect(sent[:hwnd]).to eq(197_182)
+      expect(sent).not_to have_key(:x)
+      expect(sent).not_to have_key(:width)
+    end
+  end
+
+  describe "#windows" do
+    let(:listed) do
+      {
+        "ok" => true,
+        "windows" => [
+          { "hwnd" => 100, "app" => "Notepad", "pid" => 10, "title" => "notes.txt - Notepad",
+            "x" => 1, "y" => 2, "width" => 800, "height" => 600, "foreground" => true },
+          { "hwnd" => 200, "app" => "explorer", "pid" => 20, "title" => "Downloads",
+            "x" => 3, "y" => 4, "width" => 640, "height" => 480, "foreground" => false }
+        ]
+      }
+    end
+
+    it "normalizes the agent's window entries" do
+      stub_agent(listed)
+
+      windows = backend.windows
+
+      expect(windows.length).to eq(2)
+      expect(windows.first[:number]).to eq(100)
+      expect(windows.first[:owner]).to eq("Notepad")
+      expect(windows.first[:name]).to eq("notes.txt - Notepad")
+      expect(windows.first[:foreground]).to be true
+      expect(windows.last[:foreground]).to be false
+    end
+
+    it "filters by app name or window title" do
+      stub_agent(listed)
+
+      expect(backend.windows(app: "notepad").map { |w| w[:number] }).to eq([100])
+      expect(backend.windows(app: "Down").map { |w| w[:number] }).to eq([200])
+    end
+
+    it "accepts a lone window that PowerShell serialized as an object" do
+      stub_agent("ok" => true, "windows" => listed["windows"].first)
+
+      expect(backend.windows.length).to eq(1)
+    end
+  end
+
+  describe "#front_window" do
+    it "prefers the foreground window" do
+      stub_agent("ok" => true, "windows" => [
+                   { "hwnd" => 1, "app" => "A", "pid" => 1, "title" => "one",
+                     "x" => 0, "y" => 0, "width" => 10, "height" => 10, "foreground" => false },
+                   { "hwnd" => 2, "app" => "B", "pid" => 2, "title" => "two",
+                     "x" => 0, "y" => 0, "width" => 10, "height" => 10, "foreground" => true }
+                 ])
+
+      expect(backend.front_window[:number]).to eq(2)
+    end
+
+    it "returns nil when nothing is on screen" do
+      stub_agent("ok" => true, "windows" => [])
+
+      expect(backend.front_window).to be_nil
+    end
+  end
+
+  describe "#app_pid" do
+    it "looks the process up by app name" do
+      stub_agent("ok" => true, "windows" => [
+                   { "hwnd" => 1, "app" => "Notepad", "pid" => 77, "title" => "x",
+                     "x" => 0, "y" => 0, "width" => 10, "height" => 10, "foreground" => false }
+                 ])
+
+      expect(backend.app_pid("notepad")).to eq(77)
+    end
+
+    it "names what is missing" do
+      stub_agent("ok" => true, "windows" => [])
+
+      expect { backend.app_pid("Safari") }.to raise_error(ArgumentError, /no running app named "Safari"/)
+    end
+  end
+
+  describe "#activate" do
+    def lookup(processes: [], start_apps: [])
+      { "ok" => true, "processes" => processes, "start_apps" => start_apps }
+    end
+
+    def running(app:, pid:, title:, hwnd:)
+      { "pid" => pid, "app" => app, "title" => title, "hwnd" => hwnd }
+    end
+
+    def installed(name:, appid:)
+      { "name" => name, "appid" => appid }
+    end
+
+    let(:focused_reply) do
+      { "ok" => true, "opened" => true, "focused" => true,
+        "front" => "notes - Notepad", "target_title" => "notes - Notepad" }
+    end
+
+    it "focuses a running app named by its process name" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(processes: [running(app: "Notepad", pid: 81, title: "notes - Notepad", hwnd: 197_872)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "window", hwnd: 197_872 }, wait: 2.0)
+        .and_return(focused_reply)
+
+      expect(backend.activate("notepad")).to eq([true, "notes - Notepad", "notes - Notepad"])
+    end
+
+    it "resolves the localized title of a packaged app" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(processes: [running(app: "ApplicationFrameHost", pid: 55, title: "计算器", hwnd: 900)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "window", hwnd: 900 }, wait: 2.0)
+        .and_return(focused_reply.merge("front" => "计算器", "target_title" => "计算器"))
+
+      opened, front, expected = backend.activate("计算器")
+
+      expect(opened).to be true
+      expect(front).to eq("计算器")
+      expect(expected).to eq("计算器")
+    end
+
+    it "resolves a unique part of a window title" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(processes: [running(app: "Notepad", pid: 81, title: "notes.txt - Notepad", hwnd: 7)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "window", hwnd: 7 }, wait: 2.0)
+        .and_return(focused_reply)
+
+      expect(backend.activate("notes.txt").first).to be true
+    end
+
+    it "refuses an ambiguous running name instead of guessing" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(processes: [
+                 running(app: "Notepad", pid: 81, title: "a - Notepad", hwnd: 7),
+                 running(app: "WordPad", pid: 82, title: "b - WordPad", hwnd: 8)
+               ])
+      )
+      expect(backend).not_to receive(:run).with("activate", anything)
+
+      opened, reason, expected = backend.activate("pad")
+
+      expect(opened).to be false
+      expect(reason).to include("2 running windows match \"pad\"")
+      expect(reason).to include("Notepad (pid 81, \"a - Notepad\")")
+      expect(reason).to include("WordPad (pid 82, \"b - WordPad\")")
+      expect(expected).to be_nil
+    end
+
+    it "opens a stopped app by the localized name the start menu lists" do
+      appid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(start_apps: [installed(name: "计算器", appid: appid)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", appid: appid, label: "计算器" }, wait: 2.0)
+        .and_return("ok" => true, "opened" => true, "focused" => true,
+                    "front" => "计算器", "target_title" => "计算器")
+
+      expect(backend.activate("计算器")).to eq([true, "计算器", "计算器"])
+    end
+
+    it "opens an app by its AppID" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(start_apps: [installed(name: "Microsoft Edge", appid: "MSEdge")])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", appid: "MSEdge", label: "Microsoft Edge" }, wait: 2.0)
+        .and_return("ok" => true, "opened" => true, "focused" => true,
+                    "front" => "New tab", "target_title" => "New tab")
+
+      expect(backend.activate("msedge").first).to be true
+    end
+
+    it "matches a unique part of an AppID for a package the model names in English" do
+      appid = "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App"
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(start_apps: [installed(name: "记事本", appid: appid)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", appid: appid, label: "记事本" }, wait: 2.0)
+        .and_return(focused_reply)
+
+      expect(backend.activate("notepad").first).to be true
+    end
+
+    it "counts a start menu entry once even when it is listed under two names" do
+      appid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+      stub_agent(lookup(start_apps: [installed(name: "计算器", appid: appid),
+                                     installed(name: "Calculator", appid: appid)]))
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", appid: appid, label: "计算器" }, wait: 2.0)
+        .and_return(focused_reply.merge("front" => "计算器", "target_title" => "计算器"))
+
+      expect(backend.activate("calc").first).to be true
+    end
+
+    it "reports the installed apps a partial name matches" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(start_apps: [
+                 installed(name: "Microsoft Edge", appid: "MSEdge"),
+                 installed(name: "Microsoft Edge (Mac)", appid: "{6D809377}.Edge")
+               ])
+      )
+      expect(backend).not_to receive(:run).with("activate", anything)
+
+      opened, reason, _expected = backend.activate("edge")
+
+      expect(opened).to be false
+      expect(reason).to include("2 installed applications match \"edge\"")
+      expect(reason).to include("Microsoft Edge (MSEdge)")
+      expect(reason).to include("pass the exact name or a path")
+    end
+
+    it "launches an executable given as a Windows drive path" do
+      allow(File).to receive(:file?).and_call_original
+      allow(File).to receive(:file?).with("/mnt/c/Tools/foo.exe").and_return(true)
+      expect(backend).not_to receive(:run).with("lookup", anything)
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", path: "C:\\Tools\\foo.exe", label: "foo" }, wait: 2.0)
+        .and_return(focused_reply.merge("front" => "foo - Notepad", "target_title" => "foo - Notepad"))
+
+      expect(backend.activate("/mnt/c/Tools/foo.exe").first).to be true
+    end
+
+    it "does not start a drive path that is not there" do
+      allow(backend).to receive(:run).with("lookup").and_return(lookup)
+      expect(backend).not_to receive(:run).with("activate", anything)
+
+      opened, reason, _expected = backend.activate("D:\\nope\\missing.exe")
+
+      expect(opened).to be false
+      expect(reason).to include("no running app or installed application matches")
+    end
+
+    it "falls back to the System32 executable for a bare name" do
+      allow(backend).to receive(:run).with("lookup").and_return(lookup)
+      allow(File).to receive(:file?).and_call_original
+      allow(File).to receive(:file?).with("/mnt/c/Windows/System32/cmd.exe").and_return(true)
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", path: "C:\\Windows\\System32\\cmd.exe", label: "cmd" },
+              wait: 2.0)
+        .and_return("ok" => true, "opened" => true, "focused" => true,
+                    "front" => "命令提示符", "target_title" => "命令提示符")
+
+      expect(backend.activate("cmd").first).to be true
+    end
+
+    it "accepts a System32 executable named with its .exe suffix" do
+      allow(backend).to receive(:run).with("lookup").and_return(lookup)
+      allow(File).to receive(:file?).and_call_original
+      allow(File).to receive(:file?).with("/mnt/c/Windows/System32/notepad.exe").and_return(true)
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", path: "C:\\Windows\\System32\\notepad.exe", label: "notepad" },
+              wait: 2.0)
+        .and_return("ok" => true, "opened" => true, "focused" => true,
+                    "front" => "无标题 - 记事本", "target_title" => "无标题 - 记事本")
+
+      expect(backend.activate("notepad.exe").first).to be true
+    end
+
+    it "does not open a second window when the app is already running" do
+      allow(File).to receive(:file?).and_call_original
+      allow(File).to receive(:file?).with("/mnt/c/Windows/System32/notepad.exe").and_return(true)
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(processes: [running(app: "Notepad", pid: 81, title: "x - Notepad", hwnd: 12)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "window", hwnd: 12 }, wait: 2.0)
+        .and_return(focused_reply)
+
+      expect(backend.activate("notepad").first).to be true
+    end
+
+    it "prefers a running app over an installed one with the same name" do
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(processes: [running(app: "Notepad", pid: 81, title: "x - Notepad", hwnd: 12)],
+               start_apps: [installed(name: "Notepad", appid: "Microsoft.WindowsNotepad_8wekyb3d8bbwe!App")])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "window", hwnd: 12 }, wait: 2.0)
+        .and_return(focused_reply)
+
+      expect(backend.activate("Notepad").first).to be true
+    end
+
+    it "says so when nothing matches the name" do
+      allow(backend).to receive(:run).with("lookup").and_return(lookup)
+
+      opened, reason, expected = backend.activate("No Such XYZ")
+
+      expect(opened).to be false
+      expect(reason).to include("no running app or installed application matches \"No Such XYZ\"")
+      expect(reason).to include("`windows` lists what is on screen")
+      expect(expected).to be_nil
+    end
+
+    it "passes on the reason a started app never showed a window" do
+      appid = "Microsoft.WindowsCalculator_8wekyb3d8bbwe!App"
+      allow(backend).to receive(:run).with("lookup").and_return(
+        lookup(start_apps: [installed(name: "计算器", appid: appid)])
+      )
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "launch", appid: appid, label: "计算器" }, wait: 2.0)
+        .and_return("ok" => true, "opened" => false, "front" => "Program Manager",
+                    "error" => "started 计算器 but no window appeared within 2.0 seconds")
+
+      opened, reason, expected = backend.activate("计算器")
+
+      expect(opened).to be false
+      expect(reason).to include("no window appeared within 2.0 seconds")
+      expect(expected).to be_nil
+    end
+
+    it "normalizes a batch reply that Windows serialized as a lone object" do
+      stub_agent(lookup(processes: running(app: "Notepad", pid: 81, title: "x - Notepad", hwnd: 12),
+                        start_apps: installed(name: "Notepad", appid: "X")))
+      expect(backend).to receive(:run)
+        .with("activate", target: { kind: "window", hwnd: 12 }, wait: 2.0)
+        .and_return(focused_reply)
+
+      expect(backend.activate("notepad").first).to be true
+    end
+  end
+
+  describe "#ax_tree" do
+    let(:tree_reply) do
+      {
+        "ok" => true, "pid" => 77,
+        "root" => {
+          "role" => "AXApplication",
+          "children" => [{
+            "role" => "AXWindow", "title" => "Untitled - Notepad", "enabled" => true, "focused" => true,
+            "rect" => [10, 20, 800, 600],
+            "children" => [{
+              "role" => "AXButton", "title" => "Close", "actions" => ["Press"]
+            }]
+          }]
+        }
+      }
+    end
+
+    before do
+      stub_agent("ok" => true, "windows" => [
+                   { "hwnd" => 1, "app" => "Notepad", "pid" => 77, "title" => "Untitled - Notepad",
+                     "x" => 0, "y" => 0, "width" => 800, "height" => 600, "foreground" => true }
+                 ])
+      allow(backend).to receive(:run).with("tree", anything).and_return(tree_reply)
+    end
+
+    it "reads the front window's process when no app is named" do
+      sent = nil
+      allow(backend).to receive(:run).with("tree", anything) { |_cmd, params| sent = params; tree_reply }
+
+      result = backend.ax_tree(max_elements: 50)
+
+      expect(sent[:pid]).to eq(77)
+      expect(sent[:max_elements]).to eq(50)
+      expect(result[:app]).to eq("Notepad")
+      expect(result[:pid]).to eq(77)
+    end
+
+    it "turns the agent's nodes into atoms with children and actions" do
+      result = backend.ax_tree(app: "Notepad")
+      window = result[:root][:children].first
+
+      expect(result[:root][:role]).to eq("AXApplication")
+      expect(window[:role]).to eq("AXWindow")
+      expect(window[:title]).to eq("Untitled - Notepad")
+      expect(window[:rect]).to eq([10, 20, 800, 600])
+      expect(window[:children].first[:actions]).to eq(["Press"])
+    end
+
+    it "refuses when nothing is on screen" do
+      allow(backend).to receive(:run).and_return("ok" => true, "windows" => [])
+
+      expect { backend.ax_tree }.to raise_error(Clacky::Computer::BackendError, /no on-screen window/)
+    end
+  end
+
+  describe "element commands" do
+    let(:frame_reply) do
+      { "ok" => true, "role" => "AXButton", "title" => "Close", "rect" => [100, 110, 40, 30] }
+    end
+
+    it "passes the path and the recorded identity to frame" do
+      sent = nil
+      allow(backend).to receive(:run) { |_cmd, params| sent = params; frame_reply }
+
+      result = backend.ax_frame(pid: 77, path: [0, 2], role: "AXButton", name: "Close", rect: [1, 2, 3, 4])
+
+      expect(sent).to include(pid: 77, path: [0, 2], role: "AXButton", name: "Close", rect: [1, 2, 3, 4])
+      expect(result).to eq(rect: [100, 110, 40, 30], role: "AXButton", title: "Close")
+    end
+
+    it "reports the value the agent read back after setvalue" do
+      sent = nil
+      reply = frame_reply.merge("role" => "AXTextField", "title" => "Name", "value" => "hello")
+      allow(backend).to receive(:run) { |_cmd, params| sent = params; reply }
+
+      result = backend.ax_set_value(pid: 77, path: [0, 3], role: "AXTextField", name: "Name", text: "hello")
+
+      expect(sent[:text]).to eq("hello")
+      expect(result[:value]).to eq("hello")
+    end
+
+    it "turns a stale element into a message that says to read the tree again" do
+      allow(backend).to receive(:run).and_raise(Clacky::Computer::StaleElementError, "element is gone")
+
+      expect { backend.ax_press(pid: 77, path: [0, 2], role: "AXButton", name: "Close") }
+        .to raise_error(Clacky::Computer::StaleElementError,
+                        /the element button "Close" is gone — run tree again/)
+    end
+  end
+
   describe "#run" do
     it "parses the JSON the agent prints" do
       stub_reply('{"ok":true,"session_id":1}')
@@ -187,6 +625,13 @@ RSpec.describe Clacky::Computer::Windows do
 
       expect { backend.run("info") }
         .to raise_error(described_class::InteropError, /unreadable JSON/)
+    end
+
+    it "raises a stale element error the CLI can recognize" do
+      stub_reply('{"ok":false,"stale":true,"error":"element is gone"}')
+
+      expect { backend.run("press") }
+        .to raise_error(Clacky::Computer::StaleElementError, /element is gone/)
     end
 
     it "raises when WSL has no Windows interop" do
@@ -293,6 +738,16 @@ RSpec.describe Clacky::Computer::Windows do
       expect(backend.missing_permissions).to eq([])
       expect(backend.screen_recording_allowed?).to be true
       expect(backend.accessibility_allowed?).to be true
+    end
+
+    it "reads trees and window frames through UI Automation" do
+      expect(backend.supports_ax_tree?).to be true
+      expect(backend.supports_window_capture?).to be true
+      expect(backend.supports_window_list?).to be true
+    end
+
+    it "leaves process-targeted input to macOS" do
+      expect(backend.supports_targeted_input?).to be false
     end
   end
 end

@@ -22,6 +22,10 @@ module Clacky
     # platform.
     class PermissionError < BackendError; end
 
+    # Raised when an element id from an earlier tree no longer points at the same
+    # element — the UI changed, so the caller has to read the tree again.
+    class StaleElementError < BackendError; end
+
     module Geometry
       # One physical display. width/height are points, pixel_* are backing pixels.
       # origin_known is false when the window server could not tell us where the

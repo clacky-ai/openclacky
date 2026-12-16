@@ -13,12 +13,14 @@ RSpec.describe ComputerUse::CLI do
   let(:state_dir) { Dir.mktmpdir("clacky-computer-spec") }
   let(:config_path) { File.join(state_dir, "computer.yml") }
   let(:last_state_path) { File.join(state_dir, "last.json") }
+  let(:tree_state_path) { File.join(state_dir, "tree.json") }
   let(:png) { File.join(state_dir, "shot.png") }
 
   before do
     stub_const("ComputerUse::STATE_DIR", state_dir)
     stub_const("ComputerUse::SHOTS_DIR", File.join(state_dir, "shots"))
     stub_const("ComputerUse::LAST_STATE_PATH", last_state_path)
+    stub_const("ComputerUse::TREE_STATE_PATH", tree_state_path)
     stub_const("ComputerUse::CONFIG_PATH", config_path)
   end
 
@@ -26,10 +28,10 @@ RSpec.describe ComputerUse::CLI do
     FileUtils.remove_entry(state_dir) if Dir.exist?(state_dir)
   end
 
-  def run(*argv)
+  def run(*argv, backend: nil)
     stdout = StringIO.new
     stderr = StringIO.new
-    code = described_class.new(argv: argv, stdout: stdout, stderr: stderr).run
+    code = described_class.new(argv: argv, stdout: stdout, stderr: stderr, backend: backend).run
     [code, stdout.string, stderr.string]
   end
 
@@ -339,6 +341,389 @@ RSpec.describe ComputerUse::CLI do
         expect(code).to eq(ComputerUse::EXIT_USAGE)
         expect(stderr).to include("WSL")
       end
+    end
+  end
+
+  # The element commands are bookkeeping around backend calls, so a double keeps
+  # these specs off the real desktop.
+  let(:demo_root) do
+    {
+      role: "AXApplication",
+      children: [
+        {
+          role: "AXWindow", title: "演示", rect: [10, 20, 300, 200],
+          children: [
+            { role: "AXButton", title: "保存", description: "保存文件", rect: [40, 60, 80, 30] },
+            { role: "AXTextField", description: "名称", value: "草稿", rect: [40, 100, 120, 24] }
+          ]
+        }
+      ]
+    }
+  end
+
+  let(:backend) do
+    double("backend").tap do |fake|
+      allow(fake).to receive(:supports_ax_tree?).and_return(true)
+      allow(fake).to receive(:supports_window_capture?).and_return(true)
+      allow(fake).to receive(:supports_window_list?).and_return(true)
+      allow(fake).to receive(:supports_targeted_input?).and_return(true)
+      allow(fake).to receive(:ax_tree).and_return({ app: "演示", pid: 4242, root: demo_root })
+      allow(fake).to receive(:ax_frame).and_return({ rect: [40, 60, 80, 30], role: "AXButton", title: "保存" })
+      allow(fake).to receive(:ax_press).and_return({ rect: [40, 60, 80, 30], role: "AXButton", title: "保存" })
+      allow(fake).to receive(:ax_set_value)
+        .and_return({ rect: [40, 100, 120, 24], role: "AXTextField", title: nil, value: "新标题" })
+      allow(fake).to receive(:windows).and_return([])
+      allow(fake).to receive(:front_window).and_return(nil)
+      allow(fake).to receive(:app_pid).and_return(4242)
+    end
+  end
+
+  def tree_payload(elements: {}, age: 0.0)
+    { "pid" => 4242, "app" => "演示", "created_at" => Time.now.to_f - age, "elements" => elements }
+  end
+
+  describe "element tree" do
+    it "prints the numbered tree and remembers it for the next command" do
+      code, stdout, = run("tree", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("演示 (pid 4242) — 3 elements")
+      expect(stdout).to include('2 button "保存" desc="保存文件"')
+      expect(stdout).to include('3 textfield value="草稿" desc="名称"')
+    end
+
+    it "records path, role, name and frame of every printed element" do
+      run("tree", backend: backend)
+
+      saved = JSON.parse(File.read(tree_state_path))
+      expect(saved["elements"]["2"])
+        .to include("role" => "AXButton", "name" => "保存", "path" => [0, 0], "rect" => [40, 60, 80, 30])
+    end
+
+    it "prints the flattened nodes as JSON on --json" do
+      code, stdout, = run("tree", "--json", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(JSON.parse(stdout).map { |n| n["role"] }).to eq(%w[AXWindow AXButton AXTextField])
+    end
+
+    it "says so when the app exposes nothing" do
+      allow(backend).to receive(:ax_tree).and_return({ app: "演示", pid: 4242, root: { role: "AXApplication" } })
+
+      code, stdout, = run("tree", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("no readable elements")
+    end
+
+    it "tells a backend without accessibility support to use coordinates" do
+      allow(backend).to receive(:supports_ax_tree?).and_return(false)
+
+      code, _stdout, stderr = run("tree", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("no accessibility tree")
+    end
+
+    it "asks for a tree before any element command" do
+      code, _stdout, stderr = run("press", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_STATE)
+      expect(stderr).to include("no element tree yet")
+    end
+
+    it "refuses a tree older than its time to live" do
+      write_state(tree_state_path, tree_payload(age: ComputerUse::STATE_TTL_SECONDS + 5))
+
+      code, _stdout, stderr = run("press", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_STATE)
+      expect(stderr).to include("run tree again")
+    end
+
+    it "refuses an id the last tree never printed" do
+      run("tree", backend: backend)
+
+      code, _stdout, stderr = run("press", "--element", "99", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_STATE)
+      expect(stderr).to include("unknown element 99")
+    end
+
+    it "presses the element through the path the tree recorded" do
+      run("tree", backend: backend)
+
+      expect(backend).to receive(:ax_press)
+        .with(hash_including(pid: 4242, path: [0, 0], role: "AXButton", name: "保存"))
+        .and_return({ rect: [40, 60, 80, 30], role: "AXButton", title: "保存" })
+      code, stdout, = run("press", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include('pressed element 2 button "保存"')
+    end
+
+    it "writes a value without touching the keyboard" do
+      run("tree", backend: backend)
+
+      expect(backend).to receive(:ax_set_value)
+        .with(hash_including(pid: 4242, path: [0, 1], role: "AXTextField", text: "新标题"))
+        .and_return({ rect: [40, 100, 120, 24], role: "AXTextField", title: nil, value: "新标题" })
+      code, stdout, = run("setvalue", "--element", "3", "新标题", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("set value on element 3")
+      expect(stdout).to include('-> "新标题"')
+    end
+
+    it "warns when the field reads back differently than what was sent" do
+      run("tree", backend: backend)
+      allow(backend).to receive(:ax_set_value)
+        .and_return({ rect: [40, 100, 120, 24], role: "AXTextField", title: nil, value: "别的" })
+
+      code, _stdout, stderr = run("setvalue", "--element", "3", "新标题", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stderr).to include('warning: the field now reads "别的"')
+    end
+
+    it "clicks the centre of an element" do
+      run("tree", backend: backend)
+
+      expect(backend).to receive(:click).with(80.0, 75.0, button: "left", count: 1, modifiers: [])
+      code, stdout, = run("click", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include('click left x1 at element 2 button "保存"')
+    end
+
+    it "rejects a click that passes both coordinates and an element" do
+      code, _stdout, stderr = run("click", "10", "10", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("either X Y or --element N")
+    end
+
+    it "reports a vanished element as a stale tree" do
+      run("tree", backend: backend)
+      allow(backend).to receive(:ax_press).and_raise(Clacky::Computer::StaleElementError, "the element is gone")
+
+      code, _stdout, stderr = run("press", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_STATE)
+      expect(stderr).to include("the element is gone")
+    end
+  end
+
+  describe "window framing" do
+    let(:window) do
+      { number: 7, owner: "演示", name: "演示", pid: 4242, x: 10, y: 20, width: 300, height: 200 }
+    end
+
+    before do
+      allow(backend).to receive(:capture) do |opts|
+        Clacky::Computer::Geometry::Capture.new(
+          origin_x: 10, origin_y: 20, points_width: 300, points_height: 200,
+          path: opts[:path], model_path: opts[:path], image_width: 300, image_height: 200
+        )
+      end
+    end
+
+    it "captures the front window and prints which one it framed" do
+      allow(backend).to receive(:front_window).and_return(window)
+
+      code, stdout, = run("screenshot", "--out", png, backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("window 演示 #7 (10,20 300x200)")
+      expect(stdout).to include("image 300x200")
+      expect(backend).to have_received(:capture).with(hash_including(window: hash_including(number: 7)))
+    end
+
+    it "takes the whole display on --whole" do
+      allow(backend).to receive(:front_window).and_return(window)
+
+      code, stdout, = run("screenshot", "--whole", "--out", png, backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).not_to include("window ")
+      expect(stdout).to include("image 300x200")
+      expect(backend).to have_received(:capture).with(hash_including(window: nil))
+    end
+
+    it "refuses an --app that has no on-screen window" do
+      code, _stdout, stderr = run("screenshot", "--app", "Ghost", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include('no on-screen window for "Ghost"')
+    end
+  end
+
+  describe "windows and wait" do
+    it "lists every window with its owner, pid and frame" do
+      allow(backend).to receive(:windows).and_return([
+        { number: 130917, owner: "Google Chrome", name: "演示", pid: 85887,
+          x: 0, y: 155, width: 1512, height: 827 }
+      ])
+
+      code, stdout, = run("windows", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("#130917")
+      expect(stdout).to include("Google Chrome")
+      expect(stdout).to include("pid=85887")
+      expect(stdout).to include("0,155 1512x827")
+    end
+
+    it "says when nothing is on screen" do
+      code, stdout, = run("windows", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("no on-screen windows")
+    end
+
+    it "prints the window list as JSON on --json" do
+      allow(backend).to receive(:windows).and_return([{ number: 7, owner: "演示", pid: 4242,
+                                                        x: 0, y: 0, width: 10, height: 10 }])
+
+      code, stdout, = run("windows", "--json", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(JSON.parse(stdout).first).to include("owner" => "演示")
+    end
+
+    it "waits the asked number of seconds" do
+      code, stdout, = run("wait", "0.05")
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("waited 0.05s")
+    end
+
+    it "rejects a wait that is too short or not a number" do
+      code, _stdout, stderr = run("wait", "0.01")
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("wait must be 0.05..30 seconds")
+
+      code, _stdout, stderr = run("wait", "soon")
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("is not a number")
+
+      code, _stdout, stderr = run("wait")
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("wait needs a duration")
+    end
+  end
+
+  describe "targeted input" do
+    it "delivers typing to the pid instead of the focused app" do
+      expect(backend).to receive(:type).with("hi", pid: 4242)
+
+      code, stdout, = run("type", "hi", "--pid", "4242", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("typed 2 characters into pid 4242")
+    end
+
+    it "resolves --app to the pid of that application" do
+      allow(backend).to receive(:key)
+      expect(backend).to receive(:key).with("cmd+s", repeat: 1, pid: 4242)
+
+      code, stdout, = run("key", "cmd+s", "--app", "演示", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(stdout).to include("pressed cmd+s x1 in pid 4242")
+    end
+
+    it "rejects a pid that is not a number" do
+      code, _stdout, stderr = run("type", "hi", "--pid", "abc", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("--pid must be a positive integer")
+    end
+
+    it "rejects --pid together with --app" do
+      code, _stdout, stderr = run("type", "hi", "--pid", "42", "--app", "演示", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("--pid and --app are mutually exclusive")
+    end
+
+    it "rejects --pid on a backend that cannot target a process" do
+      allow(backend).to receive(:supports_targeted_input?).and_return(false)
+
+      code, _stdout, stderr = run("type", "hi", "--pid", "4242", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("macOS only")
+    end
+  end
+
+  describe "script" do
+    let(:steps_path) { File.join(state_dir, "steps.txt") }
+    let(:script_cli) { described_class.new(argv: [], stdout: StringIO.new, stderr: StringIO.new) }
+
+    it "splits commands, skipping comments and blank lines" do
+      steps = script_cli.parse_script("# 先点再等\n\nwait 0.1\nclick 10 10 --mods 'cmd,shift'\n")
+
+      expect(steps).to eq([["wait", "0.1"], ["click", "10", "10", "--mods", "cmd,shift"]])
+    end
+
+    it "refuses a script inside a script" do
+      expect { script_cli.parse_script("script other.txt\n") }
+        .to raise_error(ComputerUse::UsageError, /cannot be used inside a script/)
+    end
+
+    it "names the line with an unbalanced quote" do
+      expect { script_cli.parse_script("wait 0.1\ntype \"hi\n") }
+        .to raise_error(ComputerUse::UsageError, /script line 2/)
+    end
+
+    it "runs every step in one process against the same backend" do
+      File.write(steps_path, "tree\npress --element 2\n")
+
+      code, stdout, = run("script", steps_path, backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_OK)
+      expect(backend).to have_received(:ax_tree).once
+      expect(backend).to have_received(:ax_press).once
+      expect(stdout).to include("演示 (pid 4242) — 3 elements")
+      expect(stdout).to include('pressed element 2 button "保存"')
+    end
+
+    it "stops at the first failing step and says which one it was" do
+      run("tree", backend: backend)
+      File.write(steps_path, "press --element 99\npress --element 2\n")
+      allow(backend).to receive(:ax_press)
+
+      code, _stdout, stderr = run("script", steps_path, backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_STATE)
+      expect(stderr).to include("error: step 1 (press --element 99) failed with exit #{ComputerUse::EXIT_STATE}")
+      expect(backend).not_to have_received(:ax_press)
+    end
+
+    it "rejects a script with no commands" do
+      File.write(steps_path, "# nothing to do\n")
+
+      code, _stdout, stderr = run("script", steps_path)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("the script has no commands")
+    end
+
+    it "caps the number of commands in one script" do
+      File.write(steps_path, "wait 0.05\n" * (ComputerUse::MAX_SCRIPT_STEPS + 1))
+
+      code, _stdout, stderr = run("script", steps_path)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("at most #{ComputerUse::MAX_SCRIPT_STEPS} commands")
+    end
+
+    it "reports an unreadable script file" do
+      code, _stdout, stderr = run("script", File.join(state_dir, "missing.txt"))
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("cannot read script")
     end
   end
 end

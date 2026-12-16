@@ -22,7 +22,7 @@ $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.Encoding]::UTF8
 
 function Write-Json($object) {
-  [Console]::Out.Write(($object | ConvertTo-Json -Compress -Depth 8))
+  [Console]::Out.Write(($object | ConvertTo-Json -Compress -Depth 64))
 }
 
 # Arguments arrive base64-encoded because the caller passes JSON (full of quotes,
@@ -31,9 +31,14 @@ $Params = if ($ParamsB64) { [Text.Encoding]::UTF8.GetString([Convert]::FromBase6
 
 Add-Type -AssemblyName System.Windows.Forms
 Add-Type -AssemblyName System.Drawing
+Add-Type -AssemblyName UIAutomationClient
+Add-Type -AssemblyName UIAutomationTypes
 
 $nativeSource = @'
 using System;
+using System.Collections.Generic;
+using System.Drawing;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -46,6 +51,129 @@ public static class CuNative
     [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
     [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr hWnd, int nCmdShow);
     [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern int GetWindowText(IntPtr hWnd, StringBuilder lpString, int nMaxCount);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+
+    // AppActivate wants a pid, and the focus fallback in `activate` needs one
+    // for a window it only knows by handle.
+    public static uint WindowPid(IntPtr hWnd)
+    {
+        uint pid;
+        GetWindowThreadProcessId(hWnd, out pid);
+        return pid;
+    }
+}
+
+public struct CuRect { public int Left; public int Top; public int Right; public int Bottom; }
+
+public class CuWindowInfo
+{
+    public long Hwnd;
+    public uint Pid;
+    public string Title;
+    public int X;
+    public int Y;
+    public int Width;
+    public int Height;
+    public bool Foreground;
+}
+
+public static class CuWindows
+{
+    public delegate bool EnumProc(IntPtr hWnd, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr lParam);
+    [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hWnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hWnd, out CuRect r);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] static extern int GetWindowText(IntPtr hWnd, StringBuilder sb, int max);
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint pid);
+    [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr hWnd, int idx);
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out int val, int size);
+    [DllImport("user32.dll")] static extern bool PrintWindow(IntPtr hwnd, IntPtr hdc, uint flags);
+
+    const int GWL_EXSTYLE = -20;
+    const int WS_EX_TOOLWINDOW = 0x80;
+    const int DWMWA_CLOAKED = 14;
+    const int MIN_SIDE = 50;
+
+    // EnumWindows walks top-level windows in z-order (topmost first), which is
+    // the order the caller expects from `windows` and `front_window`.
+    public static List<CuWindowInfo> List()
+    {
+        var result = new List<CuWindowInfo>();
+        IntPtr foreground = GetForegroundWindow();
+        EnumWindows(delegate(IntPtr h, IntPtr l)
+        {
+            if (!IsWindowVisible(h) || IsIconic(h)) return true;
+            if ((GetWindowLong(h, GWL_EXSTYLE) & WS_EX_TOOLWINDOW) != 0) return true;
+            int cloaked = 0;
+            try { DwmGetWindowAttribute(h, DWMWA_CLOAKED, out cloaked, 4); } catch { cloaked = 0; }
+            if (cloaked != 0) return true;
+            StringBuilder sb = new StringBuilder(512);
+            if (GetWindowText(h, sb, 512) == 0) return true;
+            CuRect r;
+            if (!GetWindowRect(h, out r)) return true;
+            int w = r.Right - r.Left;
+            int ht = r.Bottom - r.Top;
+            if (w < MIN_SIDE || ht < MIN_SIDE) return true;
+            uint pid;
+            GetWindowThreadProcessId(h, out pid);
+            CuWindowInfo info = new CuWindowInfo();
+            info.Hwnd = h.ToInt64();
+            info.Pid = pid;
+            info.Title = sb.ToString();
+            info.X = r.Left;
+            info.Y = r.Top;
+            info.Width = w;
+            info.Height = ht;
+            info.Foreground = (h == foreground);
+            result.Add(info);
+            return true;
+        }, IntPtr.Zero);
+        return result;
+    }
+
+    public static bool TryGetRect(long hwnd, out int x, out int y, out int width, out int height)
+    {
+        CuRect r;
+        if (!GetWindowRect(new IntPtr(hwnd), out r)) { x = y = width = height = 0; return false; }
+        x = r.Left; y = r.Top; width = r.Right - r.Left; height = r.Bottom - r.Top;
+        return width > 0 && height > 0;
+    }
+
+    // PrintWindow asks the window to paint itself, so it also works while the
+    // window is covered. GPU-composited windows (Chromium, WebView2, Windows
+    // Terminal) refuse it or paint nothing, which HasVisiblePixels detects.
+    public static bool TryPrintWindow(long hwnd, Bitmap target)
+    {
+        using (Graphics g = Graphics.FromImage(target))
+        {
+            IntPtr hdc = g.GetHdc();
+            try { return PrintWindow(new IntPtr(hwnd), hdc, 2); }
+            finally { g.ReleaseHdc(hdc); }
+        }
+    }
+
+    public static bool HasVisiblePixels(Bitmap bmp)
+    {
+        BitmapData data = bmp.LockBits(new Rectangle(0, 0, bmp.Width, bmp.Height),
+                                       ImageLockMode.ReadOnly, PixelFormat.Format32bppArgb);
+        try
+        {
+            int stride = data.Stride;
+            byte[] row = new byte[stride];
+            for (int y = 0; y < data.Height; y += 7)
+            {
+                Marshal.Copy(IntPtr.Add(data.Scan0, y * stride), row, 0, stride);
+                for (int x = 3; x < stride; x += 4)
+                {
+                    if (row[x] != 0) return true;
+                }
+            }
+            return false;
+        }
+        finally { bmp.UnlockBits(data); }
+    }
 }
 
 public static class CuSend
@@ -146,11 +274,11 @@ if (Test-Path $assemblyPath) {
 if (-not $nativeLoaded) {
   if (-not (Test-Path $cacheDir)) { New-Item -ItemType Directory -Path $cacheDir -Force | Out-Null }
   try {
-    Add-Type -TypeDefinition $nativeSource -OutputAssembly $assemblyPath -ErrorAction Stop
+    Add-Type -TypeDefinition $nativeSource -OutputAssembly $assemblyPath -ReferencedAssemblies System.Drawing -ErrorAction Stop
     Add-Type -Path $assemblyPath
   }
   catch {
-    Add-Type -TypeDefinition $nativeSource
+    Add-Type -TypeDefinition $nativeSource -ReferencedAssemblies System.Drawing
   }
 }
 
@@ -186,20 +314,52 @@ function Get-DesktopScreens {
 }
 
 function Invoke-Capture {
-  if ($null -ne $P.x) {
-    $left = [int]$P.x; $top = [int]$P.y
-    $width = [int]$P.width; $height = [int]$P.height
+  if ($null -ne $P.hwnd) {
+    $rectX = 0; $rectY = 0; $rectW = 0; $rectH = 0
+    if (-not [CuWindows]::TryGetRect([long]$P.hwnd, [ref]$rectX, [ref]$rectY, [ref]$rectW, [ref]$rectH)) {
+      throw "the window has no on-screen frame"
+    }
+    $left = $rectX; $top = $rectY; $width = $rectW; $height = $rectH
+    $bitmap = New-Object System.Drawing.Bitmap($width, $height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $printed = $false
+    try {
+      if ([CuWindows]::TryPrintWindow([long]$P.hwnd, $bitmap)) {
+        $printed = [CuWindows]::HasVisiblePixels($bitmap)
+      }
+    }
+    catch { $printed = $false }
+    if (-not $printed) {
+      # GPU-composited windows (Chromium, WebView2, Windows Terminal) refuse
+      # PrintWindow, so grab the same rect off the screen instead — which means
+      # the window has to be visible for that to work.
+      $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+      try {
+        $graphics.CopyFromScreen($left, $top, 0, 0, $bitmap.Size)
+      }
+      catch {
+        $graphics.Dispose()
+        $bitmap.Dispose()
+        throw "cannot capture the window from the screen (it may be off-screen): $($_.Exception.Message)"
+      }
+      $graphics.Dispose()
+    }
   }
   else {
-    $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
-    $left = $virtual.X; $top = $virtual.Y
-    $width = $virtual.Width; $height = $virtual.Height
-  }
+    if ($null -ne $P.x) {
+      $left = [int]$P.x; $top = [int]$P.y
+      $width = [int]$P.width; $height = [int]$P.height
+    }
+    else {
+      $virtual = [System.Windows.Forms.SystemInformation]::VirtualScreen
+      $left = $virtual.X; $top = $virtual.Y
+      $width = $virtual.Width; $height = $virtual.Height
+    }
 
-  $bitmap = New-Object System.Drawing.Bitmap($width, $height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
-  $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
-  $graphics.CopyFromScreen($left, $top, 0, 0, $bitmap.Size)
-  $graphics.Dispose()
+    $bitmap = New-Object System.Drawing.Bitmap($width, $height, [System.Drawing.Imaging.PixelFormat]::Format32bppArgb)
+    $graphics = [System.Drawing.Graphics]::FromImage($bitmap)
+    $graphics.CopyFromScreen($left, $top, 0, 0, $bitmap.Size)
+    $graphics.Dispose()
+  }
   $bitmap.Save($P.path, [System.Drawing.Imaging.ImageFormat]::Png)
 
   $modelPath = $P.path
@@ -348,46 +508,169 @@ function Invoke-Hold {
   foreach ($modifier in $modifiers) { [CuSend]::KeyEvent([uint32]$modifier, $true) }
 }
 
-function Get-ForegroundTitle {
-  $handle = [CuNative]::GetForegroundWindow()
+function Get-WindowTitle([long]$hwnd) {
   $buffer = New-Object System.Text.StringBuilder 512
-  [void][CuNative]::GetWindowText($handle, $buffer, 512)
+  [void][CuNative]::GetWindowText([IntPtr]$hwnd, $buffer, 512)
   $buffer.ToString()
 }
 
-function Invoke-Activate {
-  $title = [string]$P.app
-  $process = Get-Process |
-    Where-Object { $_.MainWindowHandle -ne 0 -and $_.MainWindowTitle -like "*$title*" } |
-    Select-Object -First 1
+function Get-ForegroundTitle {
+  Get-WindowTitle ([CuNative]::GetForegroundWindow().ToInt64())
+}
 
-  $opened = $false
-  if ($process) {
-    [void][CuNative]::ShowWindow($process.MainWindowHandle, 9)   # SW_RESTORE
-    $opened = [CuNative]::SetForegroundWindow($process.MainWindowHandle)
-  }
-  if (-not $opened) {
-    # SetForegroundWindow is refused when the caller does not own the foreground;
-    # AppActivate goes through the shell and usually still succeeds.
+# SetForegroundWindow is refused when the caller does not own the foreground;
+# AppActivate goes through the shell and usually still succeeds.
+function Focus-DesktopWindow([long]$hwnd) {
+  $handle = [IntPtr]$hwnd
+  [void][CuNative]::ShowWindow($handle, 9)   # SW_RESTORE also un-minimizes
+  [void][CuNative]::SetForegroundWindow($handle)
+  if ([CuNative]::GetForegroundWindow() -ne $handle) {
     try {
       $shell = New-Object -ComObject WScript.Shell
-      $opened = $shell.AppActivate($title)
+      [void]$shell.AppActivate([int][CuNative]::WindowPid($handle))
     }
-    catch { $opened = $false }
+    catch { }
   }
-  if (-not $opened -and -not $process) {
-    $exePath = Join-Path $env:SystemRoot "System32\$title.exe"
-    if (Test-Path $exePath) {
-      Start-Process $exePath | Out-Null
-      Start-Sleep -Milliseconds ([int]([double]$P.wait * 1000))
-      $opened = $true
+}
+
+function Wait-Foreground([long]$hwnd, [double]$seconds) {
+  $handle = [IntPtr]$hwnd
+  $deadline = (Get-Date).AddSeconds([Math]::Max(0.0, $seconds))
+  while ($true) {
+    if ([CuNative]::GetForegroundWindow() -eq $handle) { return $true }
+    if ((Get-Date) -ge $deadline) { return $false }
+    Start-Sleep -Milliseconds 100
+  }
+}
+
+# How a freshly launched app announces itself: the start menu name it was
+# asked for shows up in its window title (无标题 - 记事本) or process name.
+function Test-WindowLabel([long]$hwnd, [int]$processId, [string]$label) {
+  if (-not $label) { return $false }
+  $title = Get-WindowTitle $hwnd
+  if ($title.IndexOf($label, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  $name = Get-AppName $processId
+  if ($name -and $name.IndexOf($label, [StringComparison]::OrdinalIgnoreCase) -ge 0) { return $true }
+  return $false
+}
+
+# Prefer a window the launch just created whose label matches, then any new
+# window, then an existing window of an app that was already running — starting
+# an installed app a second time only focuses the window it already has.
+function Find-LaunchedWindow([hashtable]$before, [string]$label) {
+  $windows = @([CuWindows]::List())
+  $fresh = @($windows | Where-Object { -not $before.ContainsKey([string]$_.Hwnd) })
+  foreach ($w in $fresh) {
+    if (Test-WindowLabel ([long]$w.Hwnd) ([int]$w.Pid) $label) { return $w }
+  }
+  if ($fresh.Count -gt 0) { return $fresh[0] }
+  foreach ($w in $windows) {
+    if (Test-WindowLabel ([long]$w.Hwnd) ([int]$w.Pid) $label) { return $w }
+  }
+  return $null
+}
+
+# Name -> target resolution lives in the Ruby backend, where the rules can be
+# tested; the agent only reports what exists and then acts on one target.
+function Invoke-Lookup {
+  $processes = New-Object System.Collections.ArrayList
+  foreach ($p in @(Get-Process)) {
+    if ($p.MainWindowHandle -eq [IntPtr]::Zero) { continue }
+    $title = ''
+    try { $title = [string]$p.MainWindowTitle } catch { $title = '' }
+    [void]$processes.Add([ordered]@{
+      pid   = [int]$p.Id
+      app   = [string]$p.ProcessName
+      title = $title
+      hwnd  = [long]$p.MainWindowHandle
+    })
+  }
+  $apps = New-Object System.Collections.ArrayList
+  try {
+    foreach ($a in @(Get-StartApps)) {
+      [void]$apps.Add([ordered]@{ name = [string]$a.Name; appid = [string]$a.AppID })
     }
+  }
+  catch { }
+  Write-Json ([ordered]@{
+    ok         = $true
+    processes  = $processes.ToArray()
+    start_apps = $apps.ToArray()
+  })
+}
+
+function Invoke-Activate {
+  $target = $P.target
+  $wait = [double]$P.wait
+  if ($null -eq $target -or -not $target.kind) {
+    Write-Json ([ordered]@{ ok = $true; opened = $false; error = 'activate needs a target' })
+    return
+  }
+
+  if ([string]$target.kind -eq 'window') {
+    $hwnd = [long]$target.hwnd
+    Focus-DesktopWindow $hwnd
+    $focused = Wait-Foreground $hwnd $wait
+    Write-Json ([ordered]@{
+      ok           = $true
+      opened       = $true
+      focused      = $focused
+      front        = (Get-ForegroundTitle)
+      target_title = (Get-WindowTitle $hwnd)
+    })
+    return
+  }
+
+  $label = [string]$target.label
+  $before = @{}
+  foreach ($w in [CuWindows]::List()) { $before[[string]$w.Hwnd] = $true }
+  if ($target.appid) {
+    Start-Process -FilePath 'explorer.exe' -ArgumentList ("shell:AppsFolder\" + [string]$target.appid) | Out-Null
+  }
+  elseif ($target.path) {
+    Start-Process -FilePath ([string]$target.path) | Out-Null
+  }
+  else {
+    Write-Json ([ordered]@{ ok = $true; opened = $false; error = 'activate target has neither an app id nor a path' })
+    return
+  }
+
+  # A window can show up before it accepts focus (a splash screen, or a frame
+  # that is still being built), so each tick re-picks the candidate and focuses
+  # it again until the foreground really is the launched window.
+  $deadline = (Get-Date).AddSeconds($wait)
+  $candidate = $null
+  $focused = $false
+  while ($true) {
+    $candidate = Find-LaunchedWindow $before $label
+    if ($null -ne $candidate) {
+      $hwnd = [long]$candidate.Hwnd
+      Focus-DesktopWindow $hwnd
+      if ([CuNative]::GetForegroundWindow() -eq [IntPtr]$hwnd) {
+        $focused = $true
+        break
+      }
+    }
+    if ((Get-Date) -ge $deadline) { break }
+    Start-Sleep -Milliseconds 150
+  }
+
+  if ($null -eq $candidate) {
+    Write-Json ([ordered]@{
+      ok     = $true
+      opened = $false
+      front  = (Get-ForegroundTitle)
+      error  = ("started '{0}' but no window appeared within {1} seconds — run ``windows`` to see what is on screen" -f $label, $wait)
+    })
+    return
   }
 
   Write-Json ([ordered]@{
-    ok     = $true
-    opened = [bool]$opened
-    front  = (Get-ForegroundTitle)
+    ok           = $true
+    opened       = $true
+    focused      = $focused
+    front        = (Get-ForegroundTitle)
+    target_title = (Get-WindowTitle ([long]$candidate.Hwnd))
   })
 }
 
@@ -412,6 +695,411 @@ function Invoke-Info {
   })
 }
 
+# ---- window list ----
+
+function Get-AppName([int]$processId) {
+  try { (Get-Process -Id $processId -ErrorAction Stop).ProcessName } catch { '' }
+}
+
+function Get-TopWindows {
+  $out = New-Object System.Collections.ArrayList
+  foreach ($w in [CuWindows]::List()) {
+    [void]$out.Add([ordered]@{
+      hwnd       = [long]$w.Hwnd
+      app        = (Get-AppName ([int]$w.Pid))
+      pid        = [int]$w.Pid
+      title      = [string]$w.Title
+      x          = [int]$w.X
+      y          = [int]$w.Y
+      width      = [int]$w.Width
+      height     = [int]$w.Height
+      foreground = [bool]$w.Foreground
+    })
+  }
+  return $out.ToArray()
+}
+
+function Invoke-Windows {
+  $all = @(Get-TopWindows)
+  $filter = if ($null -eq $P.app) { '' } else { [string]$P.app }
+  if ($filter) {
+    $all = @($all | Where-Object { $_.app -ieq $filter -or $_.title -like "*$filter*" })
+  }
+  Write-Json ([ordered]@{ ok = $true; windows = $all })
+}
+
+# ---- UI Automation element tree ----
+
+$script:UiaWalker = [System.Windows.Automation.TreeWalker]::ControlViewWalker
+
+# Roles that carry no meaning of their own are folded onto the names AXTree
+# already knows to be quiet, so unlabelled layout wrappers never reach the model.
+$script:UiaRoleMap = @{
+  'Window'        = 'AXWindow'
+  'Pane'          = 'AXGroup'
+  'Group'         = 'AXGroup'
+  'Custom'        = 'AXGroup'
+  'TitleBar'      = 'AXGroup'
+  'Button'        = 'AXButton'
+  'SplitButton'   = 'AXButton'
+  'Edit'          = 'AXTextField'
+  'Document'      = 'AXTextArea'
+  'Text'          = 'AXStaticText'
+  'CheckBox'      = 'AXCheckBox'
+  'RadioButton'   = 'AXRadioButton'
+  'Tab'           = 'AXTabGroup'
+  'TabItem'       = 'AXRadioButton'
+  'ComboBox'      = 'AXPopUpButton'
+  'Slider'        = 'AXSlider'
+  'Spinner'       = 'AXIncrementor'
+  'ProgressBar'   = 'AXProgressIndicator'
+  'Image'         = 'AXImage'
+  'Hyperlink'     = 'AXLink'
+  'MenuItem'      = 'AXMenuItem'
+  'Menu'          = 'AXMenu'
+  'MenuBar'       = 'AXMenuBar'
+  'ToolBar'       = 'AXToolbar'
+  'Tree'          = 'AXOutline'
+  'List'          = 'AXList'
+  'DataGrid'      = 'AXTable'
+  'Table'         = 'AXTable'
+  'StatusBar'     = 'AXStatusBar'
+  'Separator'     = 'AXSplitter'
+  'Thumb'         = 'AXValueIndicator'
+}
+
+function Get-UiaRoleLabel([string]$role) {
+  return ($role -replace '^AX', '').ToLower()
+}
+
+function Get-UiaControlType($element) {
+  try {
+    $name = $element.Current.ControlType.ProgrammaticName
+  }
+  catch { return '' }
+  if ($name.StartsWith('ControlType.')) { $name = $name.Substring(12) }
+  return $name
+}
+
+function Get-UiaInfo($element) {
+  $info = @{ role = ''; title = ''; help = ''; enabled = $true; focused = $false; rect = $null }
+  try {
+    $cur = $element.Current
+    $role = $cur.ControlType.ProgrammaticName
+    if ($role.StartsWith('ControlType.')) { $role = $role.Substring(12) }
+    if ($script:UiaRoleMap.ContainsKey($role)) { $role = $script:UiaRoleMap[$role] }
+    $info.role = $role
+    $info.title = [string]$cur.Name
+    $info.help = [string]$cur.HelpText
+    $info.enabled = [bool]$cur.IsEnabled
+    $info.focused = [bool]$cur.HasKeyboardFocus
+    $rect = $cur.BoundingRectangle
+    if (-not $rect.IsEmpty) {
+      $w = $rect.Width; $h = $rect.Height
+      if (-not [double]::IsInfinity($w) -and -not [double]::IsNaN($w) -and
+          -not [double]::IsInfinity($h) -and -not [double]::IsNaN($h) -and
+          $w -gt 0 -and $h -gt 0) {
+        $info.rect = @([int]$rect.X, [int]$rect.Y, [int]$w, [int]$h)
+      }
+    }
+  }
+  catch { }
+  return $info
+}
+
+function Get-UiaValue($element) {
+  $pattern = $null
+  try {
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+      $text = [string]$pattern.Current.Value
+      if ($text.Length -gt 400) { $text = $text.Substring(0, 400) }
+      return $text
+    }
+  }
+  catch { }
+  return $null
+}
+
+function Get-UiaActions($element) {
+  $actions = New-Object System.Collections.ArrayList
+  $pattern = $null
+  try {
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+      [void]$actions.Add('Press')
+    }
+    elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+      [void]$actions.Add('Press')
+    }
+    elseif ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+      [void]$actions.Add('Press')
+    }
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)) {
+      [void]$actions.Add('SetValue')
+    }
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+      [void]$actions.Add('Expand')
+    }
+  }
+  catch { }
+  return $actions.ToArray()
+}
+
+function New-UiaNode($element, $opts) {
+  $info = Get-UiaInfo $element
+  if (-not $info.role) { return $null }
+  $node = [ordered]@{ role = $info.role }
+  if ($info.title) { $node.title = $info.title }
+  $value = Get-UiaValue $element
+  if ($value) { $node.value = $value }
+  if (-not $info.title -and $info.help) { $node.description = $info.help }
+  $node.enabled = $info.enabled
+  $node.focused = $info.focused
+  if ($null -ne $info.rect) { $node.rect = $info.rect }
+  if ($opts.with_actions) {
+    $actions = @(Get-UiaActions $element)
+    if ($actions.Count -gt 0) { $node.actions = $actions }
+  }
+  return $node
+}
+
+function Add-UiaWalk($element, $path, [int]$depth, $opts) {
+  if ($opts.budget -le 0) { return $null }
+  $opts.budget = $opts.budget - 1
+  $node = New-UiaNode $element $opts
+  if ($null -eq $node) { return $null }
+  if ($depth -ge $opts.max_depth -or $opts.budget -le 0) { return $node }
+
+  $kids = New-Object System.Collections.ArrayList
+  $child = $null
+  try { $child = $script:UiaWalker.GetFirstChild($element) } catch { $child = $null }
+  $index = 0
+  while ($null -ne $child) {
+    if ($opts.budget -le 0) { break }
+    # ScrollBars are pure chrome and spawn a dozen buttons each.
+    if ((Get-UiaControlType $child) -ne 'ScrollBar') {
+      $childNode = Add-UiaWalk $child ($path + $index) ($depth + 1) $opts
+      if ($null -ne $childNode) { [void]$kids.Add($childNode) }
+    }
+    $next = $null
+    try { $next = $script:UiaWalker.GetNextSibling($child) } catch { $next = $null }
+    $child = $next
+    $index++
+  }
+  if ($kids.Count -gt 0) { $node.children = $kids.ToArray() }
+  return $node
+}
+
+function Get-ProcessWindows([int]$processId) {
+  $mine = @(Get-TopWindows | Where-Object { $_.pid -eq $processId })
+  return @($mine | Sort-Object { [long]$_.hwnd })
+}
+
+function Get-MainWindowIndex($windows) {
+  $best = 0
+  $bestArea = [int64]-1
+  for ($i = 0; $i -lt $windows.Count; $i++) {
+    if ($windows[$i].foreground) { return $i }
+    $area = [int64]$windows[$i].width * [int64]$windows[$i].height
+    if ($area -gt $bestArea) { $bestArea = $area; $best = $i }
+  }
+  return $best
+}
+
+function Invoke-Tree {
+  $processId = [int]$P.pid
+  $windows = @(Get-ProcessWindows $processId)
+  if ($windows.Count -eq 0) {
+    Write-Json ([ordered]@{ ok = $false; error = "process $processId has no on-screen window" })
+    exit 1
+  }
+  $onlyWindow = [bool]$P.window
+  $mainIndex = Get-MainWindowIndex $windows
+  $opts = @{
+    max_depth    = [int]$P.max_depth
+    budget       = [int]$P.max_elements
+    with_actions = [bool]$P.with_actions
+  }
+  $children = New-Object System.Collections.ArrayList
+  for ($i = 0; $i -lt $windows.Count; $i++) {
+    if ($opts.budget -le 0) { break }
+    if ($onlyWindow -and $i -ne $mainIndex) { continue }
+    $element = $null
+    try { $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$windows[$i].hwnd) } catch { $element = $null }
+    if ($null -eq $element) { continue }
+    $node = Add-UiaWalk $element @($i) 0 $opts
+    if ($null -ne $node) { [void]$children.Add($node) }
+  }
+  Write-Json ([ordered]@{
+    ok   = $true
+    pid  = $processId
+    root = [ordered]@{ role = 'AXApplication'; children = $children.ToArray() }
+  })
+}
+
+function Get-UiaChildAt($element, [int]$index) {
+  if ($index -lt 0) { return $null }
+  $child = $null
+  try { $child = $script:UiaWalker.GetFirstChild($element) } catch { return $null }
+  $i = 0
+  while ($null -ne $child) {
+    if ($i -eq $index) { return $child }
+    $next = $null
+    try { $next = $script:UiaWalker.GetNextSibling($child) } catch { return $null }
+    $child = $next
+    $i++
+  }
+  return $null
+}
+
+function Test-UiaMatches($element, [string]$role, [string]$name) {
+  $info = Get-UiaInfo $element
+  if (-not $info.role) { return $false }
+  if ($role -and $info.role -ne $role) { return $false }
+  $label = $info.title
+  if (-not $label) { $label = $info.help }
+  if ($name -and $label -ne $name) { return $false }
+  return $true
+}
+
+# Path lookup first; when the indices shifted (a panel opened, a row appeared)
+# fall back to searching the same role+name, preferring the nearest rect.
+function Search-UiaElement([int]$processId, [string]$role, [string]$name, $rect) {
+  $windows = @(Get-ProcessWindows $processId)
+  $best = $null
+  $bestScore = [double]::MaxValue
+  $visited = 0
+  $limit = 3000
+  foreach ($w in $windows) {
+    $root = $null
+    try { $root = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$w.hwnd) } catch { $root = $null }
+    if ($null -eq $root) { continue }
+    $stack = New-Object System.Collections.Stack
+    $stack.Push($root)
+    while ($stack.Count -gt 0 -and $visited -lt $limit) {
+      $element = $stack.Pop()
+      $visited++
+      if (Test-UiaMatches $element $role $name) {
+        $info = Get-UiaInfo $element
+        $score = 0.0
+        if ($rect -and $info.rect) {
+          $score = [Math]::Abs([double]$rect[0] - $info.rect[0]) +
+                   [Math]::Abs([double]$rect[1] - $info.rect[1]) +
+                   [Math]::Abs([double]$rect[2] - $info.rect[2]) +
+                   [Math]::Abs([double]$rect[3] - $info.rect[3])
+        }
+        if ($score -lt $bestScore) { $bestScore = $score; $best = $element }
+        if ($score -eq 0) { return $best }
+      }
+      $child = $null
+      try { $child = $script:UiaWalker.GetFirstChild($element) } catch { $child = $null }
+      while ($null -ne $child) {
+        $stack.Push($child)
+        $next = $null
+        try { $next = $script:UiaWalker.GetNextSibling($child) } catch { $next = $null }
+        $child = $next
+      }
+    }
+  }
+  return $best
+}
+
+function Find-UiaElement {
+  $processId = [int]$P.pid
+  $path = @($P.path)
+  $role = if ($null -eq $P.role) { '' } else { [string]$P.role }
+  $name = if ($null -eq $P.name) { '' } else { [string]$P.name }
+  $windows = @(Get-ProcessWindows $processId)
+  $windowIndex = if ($path.Count -gt 0) { [int]$path[0] } else { -1 }
+  if ($windowIndex -ge 0 -and $windowIndex -lt $windows.Count) {
+    $element = $null
+    try { $element = [System.Windows.Automation.AutomationElement]::FromHandle([IntPtr][long]$windows[$windowIndex].hwnd) } catch { $element = $null }
+    if ($null -ne $element) {
+      for ($i = 1; $i -lt $path.Count; $i++) {
+        $element = Get-UiaChildAt $element ([int]$path[$i])
+        if ($null -eq $element) { break }
+      }
+      if ($null -ne $element -and (Test-UiaMatches $element $role $name)) { return $element }
+    }
+  }
+  if (-not $role) { return $null }
+  return Search-UiaElement $processId $role $name $P.rect
+}
+
+function Write-StaleElement {
+  Write-Json ([ordered]@{ ok = $false; stale = $true; error = 'element is gone' })
+  exit 1
+}
+
+function Write-ElementResult($element, $extra) {
+  $info = Get-UiaInfo $element
+  $result = [ordered]@{ ok = $true; role = $info.role; title = $info.title }
+  if ($null -ne $info.rect) { $result.rect = $info.rect }
+  if ($null -ne $extra) {
+    foreach ($key in $extra.Keys) { $result[$key] = $extra[$key] }
+  }
+  Write-Json $result
+}
+
+function Invoke-Frame {
+  $element = Find-UiaElement
+  if ($null -eq $element) { Write-StaleElement }
+  Write-ElementResult $element $null
+}
+
+function Invoke-Press {
+  $element = Find-UiaElement
+  if ($null -eq $element) { Write-StaleElement }
+  $pattern = $null
+  $done = $false
+  try {
+    if ($element.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern, [ref]$pattern)) {
+      $pattern.Invoke(); $done = $true
+    }
+    elseif ($element.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern, [ref]$pattern)) {
+      $pattern.Toggle(); $done = $true
+    }
+    elseif ($element.TryGetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern, [ref]$pattern)) {
+      $pattern.Select(); $done = $true
+    }
+    elseif ($element.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern, [ref]$pattern)) {
+      $pattern.Expand(); $done = $true
+    }
+  }
+  catch { throw "press failed: $($_.Exception.Message)" }
+  if (-not $done) {
+    $info = Get-UiaInfo $element
+    Write-Json ([ordered]@{
+      ok    = $false
+      error = ('press is not supported by {0} "{1}" - use `click --element` instead' -f (Get-UiaRoleLabel $info.role), $info.title)
+    })
+    exit 1
+  }
+  Write-ElementResult $element $null
+}
+
+function Invoke-SetValue {
+  $element = Find-UiaElement
+  if ($null -eq $element) { Write-StaleElement }
+  $pattern = $null
+  $supported = $false
+  try {
+    $supported = $element.TryGetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern, [ref]$pattern)
+  }
+  catch { $supported = $false }
+  if (-not $supported) {
+    $info = Get-UiaInfo $element
+    Write-Json ([ordered]@{
+      ok    = $false
+      error = ('value could not be set on {0} "{1}" (no ValuePattern) - use `click --element` and type' -f (Get-UiaRoleLabel $info.role), $info.title)
+    })
+    exit 1
+  }
+  $pattern.SetValue([string]$P.text)
+  $value = ''
+  try { $value = [string]$pattern.Current.Value } catch { $value = '' }
+  Write-ElementResult $element ([ordered]@{ value = $value })
+}
+
 try {
   switch ($Command) {
     'info' { Invoke-Info }
@@ -423,7 +1111,13 @@ try {
     'type' { Invoke-Type; Write-Json ([ordered]@{ ok = $true }) }
     'key' { Invoke-Key; Write-Json ([ordered]@{ ok = $true }) }
     'hold' { Invoke-Hold; Write-Json ([ordered]@{ ok = $true }) }
+    'lookup' { Invoke-Lookup }
     'activate' { Invoke-Activate }
+    'windows' { Invoke-Windows }
+    'tree' { Invoke-Tree }
+    'frame' { Invoke-Frame }
+    'press' { Invoke-Press }
+    'setvalue' { Invoke-SetValue }
     default {
       Write-Json ([ordered]@{ ok = $false; error = "unknown command '$Command'" })
       exit 1
