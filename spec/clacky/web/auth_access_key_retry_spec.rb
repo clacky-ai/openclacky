@@ -3,7 +3,7 @@
 require "open3"
 
 RSpec.describe "Access key prompt" do
-  it "keeps the dialog open and explains a rejected key" do
+  it "explains rejections and never boots the app while locked out" do
     script = File.expand_path("../../support/auth_access_key_retry_test.js", __dir__)
     output, status = Open3.capture2e("node", script)
     expect(status.success?).to be(true), output
