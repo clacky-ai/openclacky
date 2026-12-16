@@ -263,4 +263,85 @@ RSpec.describe "HttpServer access key authentication" do
       expect(res.status).to eq(401)
     end
   end
+
+  # ── Failure feedback ──────────────────────────────────────────────────────
+  # A rejected key must tell the client how many attempts it has left, and the
+  # attempt that trips the threshold must answer like the lockout itself: the
+  # web UI only knows one "locked" shape (429 + retry_after), and an unlocked
+  # 401 there would let the app boot against an endpoint that answers 429.
+  describe "check_access_key failure feedback" do
+    let(:server) { Clacky::Server::HttpServer.allocate }
+
+    before do
+      server.instance_variable_set(:@localhost_only, false)
+      server.instance_variable_set(:@access_key, "secret")
+      server.instance_variable_set(:@auth_failures, {})
+      server.instance_variable_set(:@auth_failures_mutex, Mutex.new)
+    end
+
+    def make_req(peer_ip, key: nil)
+      req = double("WEBrick::HTTPRequest")
+      allow(req).to receive(:peeraddr).and_return(["AF_INET", 0, "host", peer_ip])
+      allow(req).to receive(:[]).and_return(nil)
+      allow(req).to receive(:[]).with("Authorization").and_return(key ? "Bearer #{key}" : nil)
+      allow(req).to receive(:query_string).and_return("")
+      allow(req).to receive(:cookies).and_return([])
+      allow(req).to receive(:path).and_return("/api/test")
+      allow(req).to receive(:request_method).and_return("GET")
+      req
+    end
+
+    def attempt(ip: "192.168.1.50", key: "wrong")
+      res = WEBrick::HTTPResponse.new(WEBrick::Config::HTTP)
+      allowed = server.send(:check_access_key, make_req(ip, key: key), res)
+      body = res.body.to_s.empty? ? {} : JSON.parse(res.body)
+      [allowed, res.status, body]
+    end
+
+    it "reports the remaining attempts on a rejected key" do
+      9.times do |i|
+        allowed, status, body = attempt
+        expect(allowed).to be false
+        expect(status).to eq(401)
+        expect(body["remaining_attempts"]).to eq(9 - i)
+      end
+    end
+
+    it "answers the attempt that trips the threshold with the lockout response" do
+      9.times { attempt }
+      allowed, status, body = attempt
+
+      expect(allowed).to be false
+      expect(status).to eq(429)
+      expect(body["error"]).to eq("Too many failed attempts")
+      expect(body["retry_after"]).to be_within(5).of(300)
+    end
+
+    it "stays locked for the whole window, even for the right key" do
+      10.times { attempt }
+      allowed, status, body = attempt(key: "secret")
+
+      expect(allowed).to be false
+      expect(status).to eq(429)
+      expect(body["retry_after"]).to be > 0
+    end
+
+    it "clears the counter once the right key is accepted" do
+      3.times { attempt }
+      allowed, _status, _body = attempt(key: "secret")
+
+      expect(allowed).to be true
+      expect(server.instance_variable_get(:@auth_failures)).to be_empty
+    end
+
+    it "does not count a keyless request as an attempt" do
+      allowed, status, body = attempt(key: nil)
+
+      expect(allowed).to be false
+      expect(status).to eq(401)
+      expect(body["error"]).to eq("Unauthorized: access key required")
+      expect(body).not_to have_key("remaining_attempts")
+      expect(server.instance_variable_get(:@auth_failures)["192.168.1.50"]).to be_nil
+    end
+  end
 end

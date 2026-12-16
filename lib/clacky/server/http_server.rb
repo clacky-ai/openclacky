@@ -224,6 +224,11 @@ module Clacky
       EXCHANGE_RATE_FALLBACK_URL = "https://api.frankfurter.app/latest"
       OSS_CDN_BASE = "https://oss.1024code.com/openclacky"
 
+      # Brute-force protection for the access key: how many wrong attempts an
+      # IP may make before it is banned, and how long the ban lasts.
+      AUTH_MAX_FAILURES = 10
+      AUTH_LOCKOUT_SECONDS = 300
+
       # Default SOUL.md written when the user skips the onboard conversation.
       # A richer version is created by the Agent during the soul_setup phase.
       DEFAULT_SOUL_MD = <<~MD.freeze
@@ -4208,7 +4213,7 @@ module Clacky
         # Check if IP is currently locked out.
         blocked, wait_secs = @auth_failures_mutex.synchronize do
           entry = @auth_failures[ip]
-          if entry && entry[:count] >= 10 && Time.now < entry[:reset_at]
+          if entry && entry[:count] >= AUTH_MAX_FAILURES && Time.now < entry[:reset_at]
             [true, (entry[:reset_at] - Time.now).ceil]
           else
             [false, 0]
@@ -4225,14 +4230,25 @@ module Clacky
           return true
         end
 
-        @auth_failures_mutex.synchronize do
-          entry = @auth_failures[ip] ||= { count: 0, reset_at: Time.now + 300 }
+        # Count the failure. The attempt that trips the threshold is answered
+        # with the same 429 the lockout guard above returns, so a client only
+        # ever sees one "locked" shape — and any other attempt learns how many
+        # tries it has left instead of guessing why the key was rejected.
+        count, wait_secs = @auth_failures_mutex.synchronize do
+          entry = @auth_failures[ip] ||= { count: 0, reset_at: Time.now + AUTH_LOCKOUT_SECONDS }
           entry[:count] += 1
-          Clacky::Logger.warn("[Auth] Failed attempt #{entry[:count]}/10 from #{ip}")
+          Clacky::Logger.warn("[Auth] Failed attempt #{entry[:count]}/#{AUTH_MAX_FAILURES} from #{ip}")
+          [entry[:count], (entry[:reset_at] - Time.now).ceil]
+        end
+
+        if count >= AUTH_MAX_FAILURES
+          json_response(res, 429, { error: "Too many failed attempts", retry_after: wait_secs })
+          return false
         end
 
         json_response(res, 401, {
           error: "Unauthorized: invalid access key",
+          remaining_attempts: AUTH_MAX_FAILURES - count,
           hint:  "Pass key via 'Authorization: Bearer <key>' header or '?access_key=<key>'"
         })
         false
