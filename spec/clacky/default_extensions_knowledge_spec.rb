@@ -124,11 +124,20 @@ RSpec.describe "Knowledge default extension" do
       expect(view).to include("saveHistory([])") # the Clear action
     end
 
-    it "expands a hit in place instead of leaving the recall modal for the editor" do
+    it "expands a hit into its matched passage, with the whole document one click away" do
       view = File.read(File.join(KNOWLEDGE_EXT_DIR, "panels/kb/view.js"))
-      expect(view).not_to include("closeModal(); openEntry(")
-      expect(view).to include('card.classList.add("expanded")')
+      # Expanding swaps in the passage the search already returned: no entry
+      # fetch, so a card can never open the entire document instead of the hit.
+      expect(view).to include("const passage = h.snippet || h.excerpt;")
+      expect(view).to include("hitText.textContent = expanded ? passage : excerpt;")
+      # Nothing in the hit list may call the API: expanding is pure display.
+      expect(view[/function drawHits.*?\n  \}\n/m]).to be_a(String).and(satisfy { |fn| !fn.include?("call(") })
+      expect(view).to include('card.classList.toggle("expanded", expanded)')
       expect(view).to include(".kb-hit.expanded .kb-hit-text")
+      # The document itself is a separate destination in the card head, so the
+      # two actions cannot be confused.
+      expect(view).to include('actBtn("file", t("recall.open"), () => openEntry(h.path))')
+      expect(view).to include('"recall.open": "View document"', '"recall.open": "查看原文"')
       # a chevron in the head, flipped when open, so the card reads as expandable
       expect(view).to include('class: "kb-hit-toggle"')
       expect(view).to include(".kb-hit.expanded .kb-hit-toggle { transform: rotate(180deg); }")
