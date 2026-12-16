@@ -42,6 +42,26 @@ RSpec.describe Clacky::Utils::ParserManager do
       end
     end
 
+    context "when the parser appends a notice for the agent" do
+      it "keeps the notice in text but leaves it out of body" do
+        parser = File.join(tmp_parsers_dir, "pdf_parser.rb")
+        File.write(parser, <<~'PARSER')
+          puts "--- Page 1 ---\n\nHello\n\n--- Notice ---\n\nAll 1 pages are scanned images.\n\n  pdftoppm -r 150 -f 1 -l 1 -png"
+        PARSER
+
+        Dir.mktmpdir do |dir|
+          path = File.join(dir, "doc.pdf")
+          File.write(path, "%PDF")
+          result = described_class.parse(path)
+
+          expect(result[:success]).to be true
+          expect(result[:text]).to include("--- Notice ---")
+          expect(result[:text]).to include("pdftoppm")
+          expect(result[:body]).to eq("--- Page 1 ---\n\nHello")
+        end
+      end
+    end
+
     context "when parser script succeeds" do
       it "returns success with extracted text" do
         # Write a trivial parser that echoes "extracted content"
@@ -108,6 +128,29 @@ RSpec.describe Clacky::Utils::ParserManager do
           expect(elapsed).to be < 10  # killed promptly, not waited out
         end
       end
+    end
+  end
+
+  describe ".split_notice" do
+    it "returns the output unchanged when the parser wrote no notice" do
+      expect(described_class.split_notice("Plain body\n")).to eq(["Plain body", nil])
+    end
+
+    it "splits the body from the notice" do
+      body, notice = described_class.split_notice("Body text\n\n--- Notice ---\n\nRun pdftoppm on page 2")
+      expect(body).to eq("Body text")
+      expect(notice).to eq("Run pdftoppm on page 2")
+    end
+
+    it "returns an empty body when the notice is the whole output" do
+      body, notice = described_class.split_notice("--- Notice ---\n\nAll 3 pages are scanned images.")
+      expect(body).to eq("")
+      expect(notice).to eq("All 3 pages are scanned images.")
+    end
+
+    it "does not split on a Notice line that is not a section of its own" do
+      text = "See --- Notice --- in the appendix."
+      expect(described_class.split_notice(text)).to eq([text, nil])
     end
   end
 
