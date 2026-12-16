@@ -35,7 +35,6 @@ RSpec.describe "Web tooltip translations" do
 
   it "routes the four session info bar pills through the shared tooltip" do
     {
-      "sib-dir" => "sib.dir.tooltip",
       "sib-model" => "sib.model.tooltip",
       "sib-mode" => "sib.mode.tooltip"
     }.each do |id, key|
@@ -44,6 +43,11 @@ RSpec.describe "Web tooltip translations" do
       expect(tag).to include("data-tooltip="), id
       expect(tag).not_to include("title="), id
     end
+    # The directory pill shows the live path, so sessions.js owns its tooltip;
+    # a static key here would replace the path with the hint on language change.
+    dir_tag = index[/<span id="sib-dir"[^>]*>/]
+    expect(dir_tag).not_to include("data-i18n-tooltip")
+    expect(dir_tag).not_to include("title=")
   end
 
   it "keeps the info bar tooltips in sync when the language changes" do
@@ -52,11 +56,9 @@ RSpec.describe "Web tooltip translations" do
     %w[sibDir sibModel sibMode].each do |var|
       expect(sessions).not_to match(/#{var}\.title\s*=/), var
     end
-    %w[sibModel sibMode].each do |var|
+    %w[sibDir sibModel sibMode].each do |var|
       expect(sessions).to include(var + '.setAttribute("data-tooltip",'), var
     end
-    # The directory tooltip is a plain static label now, so applyAll owns it.
-    expect(sessions).not_to include("sibDir.setAttribute")
     expect(settings).to match(/I18n\.setLang\(btn\.dataset\.lang\);[\s\S]{0,300}Sessions\.updateInfoBar/)
   end
 
