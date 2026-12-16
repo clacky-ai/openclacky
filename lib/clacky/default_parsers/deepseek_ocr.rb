@@ -54,8 +54,14 @@ MAX_BYTES       = 45 * 1024 * 1024
 READ_TIMEOUT    = 240
 # Measured: 111 pages in 21.9s including a 7.7 MB upload (~0.2s/page).
 # The 180s wall leaves room for ~800 pages, but dense table pages burn far
-# more time than prose, so 400 keeps a 2x margin.
+# more time than prose, so 400 keeps a 2x margin. With MAX_BYTES the
+# estimate stays below ~90s, so no pre-upload timeout warning is needed.
 MAX_PAGES       = 400
+# Measured through the gateway: OCR costs ~0.1-0.2s per page and upload
+# costs ~0.25s per MB on a 32 Mbps uplink. Pages dominate the wall clock,
+# so the per-page term leads and the upload term stays small.
+SECONDS_PER_PAGE = 0.2
+SECONDS_PER_MB   = 0.25
 # Upstream renders a table whose column count it cannot parse as
 # <th>Col1</th>...<th>Col1148</th>, and on other dense layouts it falls into
 # repeating a glyph pair until the token budget runs out ("n m n m …",
@@ -215,6 +221,14 @@ def page_texts(payload)
   end.compact
 end
 
+# Rough wall-clock estimate for the OCR request. OCR costs ~0.2s per page
+# and upload adds ~0.25s per MB; non-PDF inputs have no page count and only
+# pay the upload term.
+def estimate_seconds(size, pages)
+  megabytes = size / 1024.0 / 1024
+  (pages.to_i * SECONDS_PER_PAGE + megabytes * SECONDS_PER_MB).ceil
+end
+
 def main(argv)
   die "Usage: deepseek_ocr.rb <file_path> [output_file]" if argv.empty?
 
@@ -233,11 +247,9 @@ def main(argv)
   end
 
   megabytes = size / 1024.0 / 1024
-  estimate = (megabytes / 2 + pages.to_i * 0.2).ceil
+  estimate = estimate_seconds(size, pages)
   warn "Checking #{File.basename(path)}... #{pages ? "#{pages} pages, " : ""}" \
        "#{megabytes.round(1)} MB, about #{estimate}s to go"
-  warn "The request cannot be resumed once started; if it approaches 180s " \
-       "the upstream gives up and the upload is wasted." if estimate > 150
 
   started = Time.now
   config = provider_config

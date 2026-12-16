@@ -99,6 +99,24 @@ RSpec.describe "deepseek_ocr.rb page handling" do
     end
   end
 
+  describe "#estimate_seconds" do
+    it "grows with the page count, the main cost" do
+      expect(estimate_seconds(0, 100)).to eq(20)
+    end
+
+    it "adds the upload cost per megabyte" do
+      expect(estimate_seconds(10 * 1024 * 1024, 0)).to eq(3)
+    end
+
+    it "falls back to the upload term when there is no page count" do
+      expect(estimate_seconds(4 * 1024 * 1024, nil)).to eq(1)
+    end
+
+    it "keeps the largest legal upload under the 150s warning threshold" do
+      expect(estimate_seconds(MAX_BYTES, MAX_PAGES)).to be < 150
+    end
+  end
+
   describe "#resolve_provider" do
     def entry(base_url, api_key, type = nil)
       { "base_url" => base_url, "api_key" => api_key, "type" => type }.compact
