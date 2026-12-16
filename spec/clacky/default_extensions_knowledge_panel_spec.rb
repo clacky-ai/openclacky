@@ -1185,6 +1185,23 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(status.success?).to be(true), output
     end
 
+    it "colours a wrong verdict differently from a right one" do
+      # The verdict variants used to be single-class rules declared above the
+      # plain .kb-report-tag rule: same specificity, later rule wins, so the
+      # grey default painted all three verdicts and the column said nothing.
+      expect(view).not_to match(/^    \.kb-report-tag-(correct|wrong|error) \{/m)
+      # The pill padding sits on the plain rule: a tinted verdict and a bare one
+      # then end in the same column instead of drifting apart.
+      expect(view).to include(".kb-report-tag { flex: none; margin-left: 8px; padding: 1px 7px; border-radius: 999px; font-size: 0.7rem; color: var(--color-text-tertiary); }")
+      expect(view).to include(".kb-report-tag.kb-report-tag-correct { background: rgba(16, 185, 129, .13); color: var(--kb-ok); }")
+      expect(view).to include(".kb-report-tag.kb-report-tag-error { background: rgba(245, 158, 11, .15); color: var(--kb-warn); }")
+      # A wrong answer is the only thing anyone scans a 70-row report for, so it
+      # also carries weight and a tinted pill instead of colour alone.
+      wrong = view[/^    \.kb-report-tag\.kb-report-tag-wrong \{[^}]*\}/m]
+      expect(wrong).to be_a(String)
+      expect(wrong).to include("color: var(--color-error)", "font-weight: 600", "background: rgba(239, 68, 68, .12)")
+    end
+
     it "adds and edits a question through the same full form, with a document picker" do
       # "+" must open the editor, not the one-line inline input it used to.
       expect(view).to include("onclick: () => openEditor(-1)")
