@@ -231,6 +231,37 @@ module Clacky
         container ? container.dig(:raw, "enabled_by_default") == false : false
       end
 
+      # Locate the disabled extension that contributes an agent id. Disabled
+      # containers resolve no agent units, so this lets callers explain an
+      # unavailable agent without leaking internal lookup paths.
+      # @return [Hash, nil] { id:, display_name:, display_name_zh: }
+      def disabled_extension_for_agent(agent_id)
+        agent_id = agent_id.to_s
+        containers = last_result&.containers
+        return nil unless containers.is_a?(Hash)
+
+        containers.each do |ext_id, container|
+          next unless container[:disabled]
+          contributes = container[:contributes]
+          next unless contributes.is_a?(Hash)
+
+          agents = Array(contributes["agents"])
+          next unless agents.any? { |spec| spec.is_a?(Hash) && spec["id"].to_s == agent_id }
+
+          raw = container[:raw].is_a?(Hash) ? container[:raw] : {}
+          fallback_name = container[:name].to_s
+          fallback_name = ext_id.to_s if fallback_name.empty?
+          display_name = raw["display_name"].to_s
+          display_name = fallback_name if display_name.empty?
+          return {
+            id: ext_id.to_s,
+            display_name: display_name,
+            display_name_zh: raw["display_name_zh"].to_s
+          }
+        end
+        nil
+      end
+
       def disable!(id)
         write_switch_state(ext_switch_state.merge(id.to_s => false))
       end
