@@ -10973,6 +10973,12 @@ a.msg-mention-badge:hover { text-decoration: underline; }
   z-index: 100;
   animation: modal-overlay-in var(--transition-base);
 }
+/* Extension panels can layer their own dialogs above .modal-overlay (the
+   knowledge panel's .kb-overlay is 120), so the editor opened from inside one
+   needs its own tier — above those, below toasts (200). */
+#code-editor-overlay {
+  z-index: 150;
+}
 @keyframes modal-overlay-in {
   from { opacity: 0; }
   to   { opacity: 1; }
