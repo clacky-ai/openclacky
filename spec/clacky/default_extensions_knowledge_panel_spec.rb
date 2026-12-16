@@ -483,14 +483,25 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(call(:post, "/search", body: { query: "在哪里", mode: "phrase" }).last["terms"]).to eq(["在哪里"])
     end
 
-    it "shortens the hit text so the matched phrase lands inside the two-line row" do
-      body = "#{"土楼营造技艺与客家民俗。" * 28}四水归堂是天井四面屋顶向内的做法。"
+    it "sends a row excerpt plus the whole matched passage the row expands into" do
+      # Three paragraphs: the answer sits in a chunk of its own, so the passage
+      # is longer than the row excerpt yet shorter than the whole document.
+      filler = "土楼营造技艺与客家民俗。" * 20
+      body = "#{filler}\n\n四水归堂是天井四面屋顶向内的做法。\n\n#{filler}"
       store.save(folder: "建筑", title: "天井", body: body)
       status, data = call(:post, "/search", body: { query: "四水归堂", mode: "phrase" })
       expect(status).to eq(200)
-      text = data["hits"].first["text"]
-      expect(text.length).to be <= Clacky::Knowledge::EXCERPT_CHARS + 2
-      expect(text.index("四水归堂")).to be <= Clacky::Knowledge::EXCERPT_LEAD + 1
+      hit = data["hits"].first
+      # The row shows a short window that starts just before the match ...
+      expect(hit["excerpt"].length).to be <= Clacky::Knowledge::EXCERPT_CHARS + 2
+      expect(hit["excerpt"].index("四水归堂")).to be <= Clacky::Knowledge::EXCERPT_LEAD + 1
+      # ... and expands into the whole chunk, not the document, without a second
+      # request: one card must never open the entire entry.
+      expect(hit["snippet"]).to include("四水归堂")
+      expect(hit["snippet"].length).to be <= Clacky::Knowledge::Index::CHUNK_CHARS
+      expect(hit["snippet"].length).to be > hit["excerpt"].length
+      expect(hit["snippet"]).not_to eq(body)
+      expect(hit).not_to include("text")
     end
 
     it "caps a panel-sized search at 50 hits" do

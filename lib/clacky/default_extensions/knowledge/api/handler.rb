@@ -427,6 +427,11 @@ class KnowledgeExt < Clacky::ApiExtension
   # Default is the same BM25 the agent uses — the recall test shows what a
   # question would retrieve. The panel's full-text filter sends mode: "phrase"
   # so only chunks holding the query verbatim match.
+  #
+  # Each hit carries two views of the same chunk: `excerpt` is the short window
+  # a result row shows, `snippet` is the whole matched passage the row expands
+  # into. Sending both keeps expanding a row from fetching the entry — and a
+  # card can never end up showing the entire document instead of its passage.
   post "/search" do
     q = json_body["query"].to_s.strip
     error!("query required", status: 422) if q.empty?
@@ -447,7 +452,8 @@ class KnowledgeExt < Clacky::ApiExtension
         { path: store.relative(h.entry.path), title: h.entry.title, folder: h.entry.folder,
           source: h.entry.source, chars: h.entry.body.strip.length,
           updated_at: File.mtime(h.entry.path).utc.iso8601,
-          score: h.score.round(3), text: Clacky::Knowledge.excerpt(h.text, terms) }
+          score: h.score.round(3), excerpt: Clacky::Knowledge.excerpt(h.text, terms),
+          snippet: Clacky::Knowledge.snippet(h.text, q) }
       end
     )
   end
