@@ -2284,8 +2284,8 @@ module Clacky
       def api_test_media_config(req, res)
         body = parse_json_body(req) || {}
         kind = body["kind"].to_s
-        return json_response(res, 422, { error: "invalid kind" }) unless %w[image video audio].include?(kind)
-        return json_response(res, 422, { error: "only image kind supported" }) unless kind == "image"
+        return json_response(res, 422, { code: "invalid_kind" }) unless %w[image video audio].include?(kind)
+        return json_response(res, 422, { code: "only_image_kind_supported" }) unless kind == "image"
 
         api_key = body["api_key"].to_s
         if api_key.empty? || api_key.include?("****")
@@ -2297,13 +2297,13 @@ module Clacky
         base_url = body["base_url"].to_s.strip
 
         if model.empty? || base_url.empty? || api_key.empty?
-          return json_response(res, 200, { ok: false, message: "model, base_url, api_key are required" })
+          return json_response(res, 200, { ok: false, code: "missing_fields" })
         end
 
         result = preflight_media_endpoint(base_url: base_url, api_key: api_key, model: model)
         json_response(res, 200, result)
       rescue => e
-        json_response(res, 200, { ok: false, message: e.message })
+        json_response(res, 200, { ok: false, code: "unexpected_error", params: { message: e.message } })
       end
 
       # Shared model-list fetch: GET <base_url>/models with Bearer auth. Used
@@ -2311,8 +2311,10 @@ module Clacky
       # discovery (POST /api/config/models/list).
       #
       # Returns { ok: true, ids: [...] } when the endpoint answered — ids is []
-      # when the body exposes no model ids — or { ok: false, message: "..." }
-      # on network / auth / HTTP failures.
+      # when the body exposes no model ids — or { ok: false, message: "...",
+      # code: "...", params: {...} } on network / auth / HTTP failures. The
+      # English message stays for /api/config/models/list; the media test
+      # endpoints only consume code/params so the UI can localize them.
       private def fetch_remote_model_ids(base_url:, api_key:)
         url = "#{base_url.chomp("/")}/models"
         conn = Faraday.new(url: url) do |f|
@@ -2327,18 +2329,23 @@ module Clacky
               req.headers["Accept"]        = "application/json"
             end
           rescue Faraday::Error => e
-            return { ok: false, message: "Network error: #{e.message}" }
+            return { ok: false, message: "Network error: #{e.message}",
+                     code: "network_error", params: { message: e.message } }
           end
 
         case response.status
         when 401, 403
-          return { ok: false, message: "Authentication failed (HTTP #{response.status}). Check API key." }
+          return { ok: false, message: "Authentication failed (HTTP #{response.status}). Check API key.",
+                   code: "auth_failed", params: { status: response.status } }
         when 404
-          return { ok: false, message: "Endpoint not found at #{url}. Check Base URL." }
+          return { ok: false, message: "Endpoint not found at #{url}. Check Base URL.",
+                   code: "endpoint_not_found", params: { url: url } }
         end
 
         unless response.success?
-          return { ok: false, message: "HTTP #{response.status}: #{response.body.to_s[0, 200]}" }
+          body_text = response.body.to_s[0, 200]
+          return { ok: false, message: "HTTP #{response.status}: #{body_text}",
+                   code: "http_error", params: { status: response.status, message: body_text } }
         end
 
         body = JSON.parse(response.body) rescue nil
@@ -2360,17 +2367,19 @@ module Clacky
 
       private def preflight_media_endpoint(base_url:, api_key:, model:)
         fetch = fetch_remote_model_ids(base_url: base_url, api_key: api_key)
-        return { ok: false, message: fetch[:message] } unless fetch[:ok]
+        unless fetch[:ok]
+          return { ok: false, code: fetch[:code], params: fetch[:params] }
+        end
 
         ids = fetch[:ids]
         if ids.empty?
-          return { ok: true, message: "Connected (model list unavailable; cannot verify model id)" }
+          return { ok: true, code: "model_unverified" }
         end
 
         if ids.include?(model)
-          { ok: true, message: "Connected. Model '#{model}' is available." }
+          { ok: true, code: "model_available", params: { model: model } }
         else
-          { ok: false, message: "Connected, but model '#{model}' not found on this endpoint." }
+          { ok: false, code: "model_not_found", params: { model: model } }
         end
       end
 
@@ -2514,13 +2523,13 @@ module Clacky
         base_url = body["base_url"].to_s.strip
 
         if model.empty? || base_url.empty? || api_key.empty?
-          return json_response(res, 200, { ok: false, message: "model, base_url, api_key are required" })
+          return json_response(res, 200, { ok: false, code: "missing_fields" })
         end
 
         result = preflight_media_endpoint(base_url: base_url, api_key: api_key, model: model)
         json_response(res, 200, result)
       rescue => e
-        json_response(res, 200, { ok: false, message: e.message })
+        json_response(res, 200, { ok: false, code: "unexpected_error", params: { message: e.message } })
       end
 
       # GET /api/config/search

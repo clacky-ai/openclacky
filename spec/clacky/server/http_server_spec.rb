@@ -1594,7 +1594,9 @@ RSpec.describe Clacky::Server::HttpServer do
         body = post_media_test(server, payload)
 
         expect(body["ok"]).to be true
-        expect(body["message"]).to eq("Connected. Model 'gpt-image-1' is available.")
+        expect(body["code"]).to eq("model_available")
+        expect(body["params"]).to eq({ "model" => "gpt-image-1" })
+        expect(body).not_to have_key("message")
       end
     end
 
@@ -1611,7 +1613,8 @@ RSpec.describe Clacky::Server::HttpServer do
         body = post_media_test(server, payload)
 
         expect(body["ok"]).to be false
-        expect(body["message"]).to eq("Connected, but model 'gpt-image-1' not found on this endpoint.")
+        expect(body["code"]).to eq("model_not_found")
+        expect(body["params"]).to eq({ "model" => "gpt-image-1" })
       end
     end
 
@@ -1628,7 +1631,81 @@ RSpec.describe Clacky::Server::HttpServer do
         body = post_media_test(server, payload)
 
         expect(body["ok"]).to be true
-        expect(body["message"]).to eq("Connected (model list unavailable; cannot verify model id)")
+        expect(body["code"]).to eq("model_unverified")
+      end
+    end
+  end
+
+  describe "POST /api/config/media/test errors" do
+    def post_media_test_raw(server, payload)
+      req = fake_req(method: "POST", path: "/api/config/media/test", body: payload)
+      res = fake_res
+      dispatch(server, req, res)
+      [res, parsed_body(res)]
+    end
+
+    it "returns missing_fields when required fields are blank" do
+      with_server(agent_config: agent_config) do |server|
+        _, body = post_media_test_raw(server, { kind: "image", model: "", base_url: "", api_key: "" })
+
+        expect(body["ok"]).to be false
+        expect(body["code"]).to eq("missing_fields")
+      end
+    end
+
+    it "returns invalid_kind for unsupported kinds" do
+      with_server(agent_config: agent_config) do |server|
+        res, body = post_media_test_raw(server, { kind: "stt", model: "m", base_url: "https://x", api_key: "k" })
+
+        expect(res.status).to eq(422)
+        expect(body["code"]).to eq("invalid_kind")
+      end
+    end
+
+    it "returns only_image_kind_supported for non-image kinds" do
+      with_server(agent_config: agent_config) do |server|
+        res, body = post_media_test_raw(server, { kind: "video", model: "m", base_url: "https://x", api_key: "k" })
+
+        expect(res.status).to eq(422)
+        expect(body["code"]).to eq("only_image_kind_supported")
+      end
+    end
+
+    it "forwards auth_failed code and status from the endpoint" do
+      stub_models_fetch(faraday_response(status: 401, body: "unauthorized"))
+
+      with_server(agent_config: agent_config) do |server|
+        _, body = post_media_test_raw(server, {
+          kind: "image",
+          model: "gpt-image-1",
+          base_url: "https://llm.example.com/v1",
+          api_key: "sk-bad"
+        })
+
+        expect(body["ok"]).to be false
+        expect(body["code"]).to eq("auth_failed")
+        expect(body["params"]).to eq({ "status" => 401 })
+      end
+    end
+  end
+
+  describe "POST /api/config/ocr/test" do
+    it "returns auth_failed code and status on 401" do
+      stub_models_fetch(faraday_response(status: 401, body: "unauthorized"))
+
+      with_server(agent_config: agent_config) do |server|
+        req = fake_req(method: "POST", path: "/api/config/ocr/test", body: {
+          model: "deepseek-ocr",
+          base_url: "https://llm.example.com/v1",
+          api_key: "sk-bad"
+        })
+        res = fake_res
+        dispatch(server, req, res)
+        body = parsed_body(res)
+
+        expect(body["ok"]).to be false
+        expect(body["code"]).to eq("auth_failed")
+        expect(body["params"]).to eq({ "status" => 401 })
       end
     end
   end
