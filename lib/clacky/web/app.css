@@ -10297,7 +10297,8 @@ a.msg-mention-badge:hover { text-decoration: underline; }
   background: var(--color-bg-secondary);
 }
 .dp-sidebar-label {
-  padding: 0.25rem 0.5rem 0.25rem;
+  padding: 0.25rem 0.5rem;
+  margin-bottom: 0.25rem;
   font-size: 0.6875rem;
   font-weight: 600;
   text-transform: uppercase;
@@ -10306,6 +10307,10 @@ a.msg-mention-badge:hover { text-decoration: underline; }
 }
 .dp-sidebar-label:not(:first-child) {
   margin-top: 0.5rem;
+}
+.dp-sidebar > .dp-sidebar-item,
+.dp-sidebar-favorite {
+  margin-bottom: 0.125rem;
 }
 .dp-sidebar-item {
   display: flex;
@@ -10635,6 +10640,10 @@ a.msg-mention-badge:hover { text-decoration: underline; }
   color: var(--color-text-tertiary);
   cursor: pointer;
   user-select: none;
+  transition: color 0.15s;
+}
+.dp-hidden-toggle:hover {
+  color: var(--color-text-primary);
 }
 .dp-hidden-toggle input {
   cursor: pointer;
