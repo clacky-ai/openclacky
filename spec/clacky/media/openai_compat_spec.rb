@@ -675,6 +675,13 @@ RSpec.describe Clacky::Media::OpenAICompat do
       expect(result["success"]).to be true
       expect(result["analysis"]).to eq("A concise description.")
     end
+
+    it "waits past the gateway's 10-minute cap for slow video understanding calls" do
+      conn = provider.send(:vu_connection)
+
+      expect(conn.options.timeout).to eq(630)
+      expect(conn.options.open_timeout).to eq(10)
+    end
   end
 
   describe "base_url normalization" do

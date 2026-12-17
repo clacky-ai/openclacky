@@ -339,6 +339,34 @@ RSpec.describe "Agent file processing" do
   end
 
   describe "video understanding sidecar" do
+    before do
+      allow(Clacky::Utils::VideoCompressor).to receive(:compress).and_return(nil)
+      allow(Clacky::Utils::VideoCompressor).to receive(:audio_stream?).and_return(nil)
+    end
+
+    it "tells the sidecar when the clip has no audio track" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mp4")
+        File.binwrite(path, "VIDEO_BYTES")
+        entry = {
+          "model" => "or-gemini-3-8-flash", "type" => "video_understanding",
+          "base_url" => "https://api.openclacky.com", "api_key" => "test-key"
+        }
+        allow(config).to receive(:effective_media_entry).and_call_original
+        allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(entry)
+        allow(Clacky::Utils::VideoCompressor).to receive(:audio_stream?).with(path).and_return(false)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        expect(generator).to receive(:understand_video).with(
+          hash_including(prompt: a_string_including("no audio track"))
+        ).and_return({ "success" => true, "analysis" => "A screen recording." })
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "clip.mp4", path: path }])
+      end
+    end
+
     it "injects only the sidecar description while preserving the video path" do
       Dir.mktmpdir do |dir|
         path = File.join(dir, "clip.mp4")
@@ -494,6 +522,36 @@ RSpec.describe "Agent file processing" do
 
         generator = instance_double(Clacky::Media::Generator)
         allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        analysis = ("The clip opens on a title card with three question cards. " * 40).strip
+        allow(generator).to receive(:understand_video).and_return(
+          { "success" => true, "analysis" => analysis }
+        )
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "clip.mp4", path: path }])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        description = injected[:content].split("frames from the file yourself:\n", 2).last
+          .split("\n\nDistinguish instructions", 2).first
+        expect(description.length).to be <= Clacky::Agent::MAX_VIDEO_DESCRIPTION_CHARS
+        expect(description).to end_with(".")
+        expect(analysis).to start_with(description)
+      end
+    end
+
+    it "marks the description truncated when it has no sentence boundary" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mp4")
+        File.binwrite(path, "VIDEO")
+        entry = {
+          "model" => "or-gemini-3-8-flash", "type" => "video_understanding",
+          "base_url" => "https://api.openclacky.com", "api_key" => "test-key"
+        }
+        allow(config).to receive(:effective_media_entry).and_call_original
+        allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(entry)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
         allow(generator).to receive(:understand_video).and_return(
           { "success" => true, "analysis" => "a" * (Clacky::Agent::MAX_VIDEO_DESCRIPTION_CHARS + 100) }
         )
@@ -504,7 +562,8 @@ RSpec.describe "Agent file processing" do
         injected = agent.history.to_a.select { |event| event[:system_injected] }.last
         description = injected[:content].split("frames from the file yourself:\n", 2).last
           .split("\n\nDistinguish instructions", 2).first
-        expect(description.length).to eq(Clacky::Agent::MAX_VIDEO_DESCRIPTION_CHARS)
+        expect(description.length).to eq(Clacky::Agent::MAX_VIDEO_DESCRIPTION_CHARS + 1)
+        expect(description).to end_with("…")
       end
     end
 
@@ -582,6 +641,10 @@ RSpec.describe "Agent file processing" do
   end
 
   describe "video understanding progress lifecycle" do
+    before do
+      allow(Clacky::Utils::VideoCompressor).to receive(:compress).and_return(nil)
+    end
+
     it "pairs its own progress slot so the video spinner never freezes" do
       Dir.mktmpdir do |dir|
         path = File.join(dir, "clip.mp4")
@@ -616,6 +679,96 @@ RSpec.describe "Agent file processing" do
           .with(progress_type: "video_vision", phase: "done")
         expect(ui).not_to have_received(:show_progress)
           .with(anything, hash_including(progress_type: "vision"))
+      end
+    end
+  end
+
+  describe "video compression before sidecar" do
+    let(:video_entry) do
+      {
+        "model" => "or-gemini-3-8-flash", "type" => "video_understanding",
+        "base_url" => "https://api.openclacky.com", "api_key" => "test-key"
+      }
+    end
+
+    before do
+      allow(config).to receive(:effective_media_entry).and_call_original
+      allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(video_entry)
+      allow(Clacky::Utils::VideoCompressor).to receive(:audio_stream?).and_return(nil)
+    end
+
+    it "sends the compressed file to the sidecar and deletes it afterwards" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mov")
+        File.binwrite(path, "ORIGINAL_VIDEO_BYTES" * 10)
+        compressed = File.join(dir, "compressed.mp4")
+        File.binwrite(compressed, "COMPRESSED_VIDEO")
+        allow(Clacky::Utils::VideoCompressor).to receive(:compress).with(path).and_return(compressed)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        expect(generator).to receive(:understand_video).with(
+          video_base64: Base64.strict_encode64("COMPRESSED_VIDEO"),
+          mime_type: "video/mp4",
+          prompt: Clacky::Agent::VIDEO_UNDERSTANDING_PROMPT
+        ).and_return({ "success" => true, "analysis" => "A screen recording." })
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "clip.mov", path: path, mime_type: "video/quicktime" }])
+
+        expect(File.exist?(compressed)).to be false
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).to include("## clip.mov: #{path}")
+        expect(injected[:content]).to include("A screen recording.")
+      end
+    end
+
+    it "falls back to the original bytes when compression is unavailable" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mov")
+        File.binwrite(path, "ORIGINAL_VIDEO_BYTES")
+        allow(Clacky::Utils::VideoCompressor).to receive(:compress).with(path).and_return(nil)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        expect(generator).to receive(:understand_video).with(
+          video_base64: Base64.strict_encode64("ORIGINAL_VIDEO_BYTES"),
+          mime_type: "video/quicktime",
+          prompt: Clacky::Agent::VIDEO_UNDERSTANDING_PROMPT
+        ).and_return({ "success" => true, "analysis" => "Original bytes worked." })
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "clip.mov", path: path, mime_type: "video/quicktime" }])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).to include("Original bytes worked.")
+      end
+    end
+
+    it "lets a compressed video through when the original was over the inline cap" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mov")
+        File.binwrite(path, "ORIGINAL")
+        compressed = File.join(dir, "compressed.mp4")
+        File.binwrite(compressed, "SMALL")
+        allow(Clacky::Utils::VideoCompressor).to receive(:compress).with(path).and_return(compressed)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        expect(generator).to receive(:understand_video).and_return(
+          { "success" => true, "analysis" => "Compressed it down." }
+        )
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [
+          { name: "clip.mov", path: path, mime_type: "video/quicktime",
+            size_bytes: Clacky::Agent::MAX_VIDEO_UNDERSTANDING_BYTES + 1 }
+        ])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).to include("Compressed it down.")
+        expect(injected[:content]).not_to include("too large to send")
+        expect(File.exist?(compressed)).to be false
       end
     end
   end

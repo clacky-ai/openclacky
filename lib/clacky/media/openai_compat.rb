@@ -836,9 +836,14 @@ module Clacky
         end
       end
 
+      # Video understanding is slow upstream: a gateway round trip takes ~40 s
+      # for a 3 s clip and ~140 s for 19 s of video, so a 60 s read timeout
+      # cuts off answers that would have arrived. The gateway itself only caps
+      # the relay hop at 10 minutes, so wait slightly longer than that and let
+      # the gateway report its own error first.
       private def vu_connection
         Faraday.new(url: normalized_base_url) do |f|
-          f.options.timeout      = 60
+          f.options.timeout      = 630
           f.options.open_timeout = 10
         end
       end
