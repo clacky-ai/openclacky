@@ -5237,52 +5237,82 @@ body {
 .msg-user-edit-send:hover { opacity: 0.88; }
 .msg-user-edit-send:active { opacity: 0.76; }
 
-/* ── Copy button on assistant messages ────────────────────────────────────
-   Hidden by default, revealed on bubble hover (same pattern as .msg-time).
-   On touch devices (hover: none) we keep the button visible at low opacity
-   so it stays reachable without hover. */
-.msg-copy-btn {
+/* ── Assistant message action bar (time + copy) ────────────────────────────
+   Sits below the token-usage line (inside .msg-assistant-wrap) like
+   .msg-user-actions; fades in on hover. The bottom padding reserves room for
+   the bar. Standalone .msg-assistant cards (tool result documents) keep the
+   bar right under the bubble. */
+.msg-assistant-wrap {
+  position: relative;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  padding-bottom: 1.75rem;
+}
+.msg-assistant-wrap > .msg-assistant { max-width: 90%; }
+.msg-assistant-wrap > .token-usage-line { margin-top: 0.25rem; max-width: 100%; }
+.msg-assistant:has(> .msg-assistant-actions) { margin-bottom: 1.1rem; }
+.msg-assistant-actions {
   position: absolute;
-  top: 0.375rem;
-  right: 0.375rem;
+  display: flex;
+  align-items: center;
+  gap: 0.25rem;
+  opacity: 0;
+  transition: opacity 0.15s ease;
+  pointer-events: none;
+  z-index: 3;
+}
+.msg-assistant-wrap > .msg-assistant-actions {
+  bottom: 0.15rem;
+  left: 0.25rem;
+}
+.msg-assistant > .msg-assistant-actions {
+  top: 100%;
+  left: 0;
+  padding-top: 2px;
+}
+.msg-assistant-wrap:hover .msg-assistant-actions,
+.msg-assistant:hover > .msg-assistant-actions,
+.msg-assistant-actions:focus-within { opacity: 1; pointer-events: auto; }
+.msg-assistant-actions > .msg-time {
+  position: static;
+  margin: 0;
+  padding: 0;
+  font-size: 0.75rem;
+  opacity: 1;
+  transform: none;
+  color: var(--color-text-tertiary);
+}
+.msg-copy-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  width: 1.625rem;
-  height: 1.625rem;
+  width: 1.5rem;
+  height: 1.5rem;
   padding: 0;
-  border: 1px solid var(--color-border-primary);
-  border-radius: 5px;
-  background: var(--color-bg-primary);
-  color: var(--color-text-secondary);
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--color-text-tertiary);
   cursor: pointer;
-  opacity: 0;
-  transition: opacity 0.15s ease, color 0.15s ease, background 0.15s ease, border-color 0.15s ease;
+  transition: color 0.15s ease, background 0.15s ease;
 }
-.msg-assistant:hover .msg-copy-btn,
-.msg-copy-btn:focus-visible { opacity: 1; }
 .msg-copy-btn:hover {
   color: var(--color-text-primary);
-  background: var(--color-bg-tertiary);
+  background: var(--color-bg-hover);
 }
 .msg-copy-btn:active {
-  transform: translateY(1px);
+  color: var(--color-text-primary);
+  background: var(--color-bg-hover);
 }
-.msg-copy-btn.is-copied {
-  opacity: 1;
-  color: var(--color-success);
-  border-color: var(--color-success);
-  background: var(--color-bg-primary);
-}
-.msg-copy-btn .msg-copy-icon,
-.msg-copy-btn .msg-copy-icon-check { display: block; }
-.msg-copy-btn .msg-copy-icon-check { display: none; }
-.msg-copy-btn.is-copied .msg-copy-icon       { display: none; }
-.msg-copy-btn.is-copied .msg-copy-icon-check { display: block; }
+.msg-copy-btn.is-copied { color: var(--color-success); }
+.msg-copy-btn.is-copied .msg-user-copy-icon { display: none; }
+.msg-copy-btn.is-copied .msg-user-copy-icon-check { display: inline; }
 
-/* Keep the button reachable without hover on touch / narrow viewports. */
+/* Keep the bar reachable without hover on touch / narrow viewports. */
 @media (hover: none) {
-  .msg-copy-btn { opacity: 0.65; }
+  .msg-assistant-actions { opacity: 0.65; pointer-events: auto; }
 }
 
 /* ── Inline "start" button on unchecked task-list items ──────────────────── */
