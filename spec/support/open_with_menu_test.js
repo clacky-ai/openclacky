@@ -100,7 +100,15 @@ class Element {
   appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
   append(...kids) { kids.forEach(k => this.appendChild(k)); }
   prepend(child) { this.children.unshift(child); child.parentNode = this; return child; }
-  insertBefore(child) { return this.prepend(child); }
+  insertBefore(child, ref) {
+    if (!ref) return this.appendChild(child);
+    const index = this.children.indexOf(ref);
+    if (index === -1) return this.appendChild(child);
+    if (child.parentNode) child.parentNode.children = child.parentNode.children.filter(c => c !== child);
+    this.children.splice(index, 0, child);
+    child.parentNode = this;
+    return child;
+  }
   replaceChildren(...kids) {
     this.children = [];
     kids.forEach(k => { k.parentNode = this; this.children.push(k); });
@@ -121,7 +129,14 @@ class Element {
     return null;
   }
   getBoundingClientRect() { return { top: 20, bottom: 40, left: 40, right: 200, width: 160, height: 20 }; }
-  contains() { return false; }
+  contains(node) {
+    let cur = node;
+    while (cur) {
+      if (cur === this) return true;
+      cur = cur.parentNode;
+    }
+    return false;
+  }
   scrollIntoView() {}
   focus() {}
   click() { if (this.handlers.click) this.handlers.click({ preventDefault() {}, stopPropagation() {} }); }
@@ -142,8 +157,10 @@ const APPS = {
   ],
 };
 
-function boot() {
+function boot(options = {}) {
   const nodes = {};
+  let releaseApps = () => {};
+  const appsGate = options.deferApps ? new Promise(resolve => { releaseApps = resolve; }) : null;
   const document = {
     createElement: tag => new Element(tag),
     createDocumentFragment: () => new Element("fragment"),
@@ -180,10 +197,12 @@ function boot() {
     fetch: async (url, opts) => {
       const target = new URL(String(url), "http://localhost");
       if (target.pathname === "/api/file/apps") {
+        if (appsGate) await appsGate;
         const file = path.basename(target.searchParams.get("path") || "");
         return json({ ok: true, apps: APPS[file] || [] });
       }
       if (target.pathname === "/api/file/default-app") {
+        if (appsGate) await appsGate;
         const file = path.basename(target.searchParams.get("path") || "");
         return json({ ok: true, app: desktop[file] || null });
       }
@@ -211,6 +230,10 @@ function boot() {
     SkillAC: autoStub({ renderUserMessageHtml: s => s }),
     Composer: autoStub({ text: () => "", chips: () => [], focus() {} }),
     IME: autoStub({ track: () => ({ isComposing: () => false, dispose() {} }) }),
+    CodeEditor: autoStub({
+      fileKind: name => (/\.(png|jpe?g|gif|pdf|docx?|xlsx?)$/i.test(String(name)) ? "binary" : "text"),
+      looksBinary: () => false,
+    }),
     alert() {},
   };
   context.window = context;
@@ -232,7 +255,7 @@ function boot() {
   const container = new Element("div");
   WorkspaceView.mount(container, {});
 
-  return { WorkspaceView, document, container, actions, tree: container.querySelector(".wt-tree") };
+  return { WorkspaceView, document, container, actions, tree: container.querySelector(".wt-tree"), releaseApps };
 }
 
 const settle = async (times = 4) => {
@@ -320,7 +343,61 @@ async function tests() {
     assert.equal(hint.textContent, "No app can open this file");
   }
 
-  // 4. Folders have nothing to open in an app.
+  // 4. While the app list is in flight the submenu shows a loading row instead
+  //    of opening empty, and the row is replaced once the list lands.
+  {
+    const w = boot({ deferApps: true });
+    await settle();
+
+    const menu = openMenu(w, "report.docx");
+    hover(menu.querySelector('[data-action="openwith"]'));
+    await settle();
+
+    const submenu = menu.querySelector(".session-actions-submenu");
+    assert.equal(submenu.style.display, "block");
+    const loading = submenu.querySelector(".session-actions-submenu-item.is-loading");
+    assert.ok(loading, "an in-flight app list shows a loading row");
+    assert.equal(loading.querySelector(".session-actions-submenu-label").textContent, "Loading…");
+    assert.ok(loading.querySelector(".menu-app-spinner"), "the loading row carries a spinner");
+
+    w.releaseApps();
+    await settle();
+
+    assert.equal(submenu.querySelector(".is-loading"), null, "the placeholder is replaced by the app list");
+    const labels = submenu.querySelectorAll(".session-actions-submenu-label").map(n => n.textContent);
+    assert.deepEqual(labels, ["Pages", "TextEdit"]);
+  }
+
+  // 5. The viewer's "Open with" dropdown shows a loading row while the app
+  //    list is fetched, then swaps it for the apps and keeps reveal/download.
+  {
+    const w = boot({ deferApps: true });
+    await settle();
+    w.WorkspaceView.openFile("/wd/report.docx");
+    await settle(8);
+
+    const arrow = w.container.querySelectorAll(".wv-action")
+      .find(btn => btn.attrs["aria-label"] === "workspace.openWithMenu");
+    assert.ok(arrow, "a binary tab exposes the open-with chevron");
+    arrow.click();
+
+    const menu = w.document.body.querySelector(".wv-open-menu");
+    assert.ok(menu, "clicking the chevron opens the dropdown");
+    const loading = menu.querySelector(".session-actions-menu-item.is-loading");
+    assert.ok(loading, "the dropdown shows a loading row while apps are in flight");
+    assert.equal(loading.querySelector(".session-actions-menu-label").textContent, "Loading…");
+
+    w.releaseApps();
+    await settle(6);
+
+    assert.equal(menu.querySelector(".is-loading"), null, "the placeholder goes away once apps land");
+    const labels = menu.querySelectorAll(".session-actions-menu-label").map(n => n.textContent);
+    assert.deepEqual(labels, ["Pages", "TextEdit", "workspace.revealInFinder", "workspace.download"]);
+    assert.equal(menu.querySelectorAll(".wv-open-menu-separator").length, 1,
+      "the separator still sits between apps and reveal/download");
+  }
+
+  // 6. Folders have nothing to open in an app.
   {
     const w = boot();
     await settle();

@@ -2134,6 +2134,22 @@ body {
   display: block;
   border-radius: 0.1875rem;
 }
+/* Placeholder row while the app list is being resolved. */
+.menu-app-spinner {
+  box-sizing: border-box;
+  width: 0.875rem;
+  height: 0.875rem;
+  border-radius: 50%;
+  border: 1.5px solid var(--color-border-primary);
+  border-top-color: var(--color-text-secondary);
+  animation: spin 0.7s linear infinite;
+}
+.session-actions-menu-item.is-loading,
+.session-actions-submenu-item.is-loading {
+  cursor: default;
+  pointer-events: none;
+  color: var(--color-text-tertiary);
+}
 /* The OS default handler is bolded instead of filled, so hovering still shows
    which row the pointer is on. */
 .session-actions-submenu-item.is-default,

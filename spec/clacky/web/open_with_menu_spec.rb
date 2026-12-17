@@ -65,7 +65,16 @@ RSpec.describe "Web open-with submenu" do
     expect(workspace_view).to include('{ base: "session-actions-menu" }')
     expect(workspace_view).not_to include("fetchOpenWithApps(entry)"),
       "the viewer must not rebuild the app list it gets from OpenWith"
-    expect(utils).to include("return { mount: mount, appRows: appRows, close: close };")
+    expect(utils).to include("return { mount: mount, appRows: appRows, loadingRow: loadingRow, close: close };")
+  end
+
+  it "shows a loading placeholder for both open-with entry points" do
+    workspace_view = File.read(File.join(root, "lib/clacky/web/features/workspace/view.js"))
+    expect(utils).to include('tr("workspace.loading", "Loading…")')
+    expect(utils).to include('submenu.appendChild(loadingRow("session-actions-submenu"))')
+    expect(workspace_view).to include('OpenWith.loadingRow("session-actions-menu")')
+    expect(app_css).to include(".menu-app-spinner {")
+    expect(app_css).to include(".session-actions-submenu-item.is-loading {")
   end
 
   it "ships both languages for the empty-apps hint" do
