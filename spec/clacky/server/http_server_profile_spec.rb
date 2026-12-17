@@ -103,6 +103,33 @@ RSpec.describe Clacky::Server::HttpServer, "profile + memories endpoints" do
       expect(body["user"]["content"]).to include("Yafei")
     end
 
+    it "extracts the user name from a Chinese USER.md" do
+      File.write(File.join(agents_dir, "USER.md"), "# 用户档案\n\n## 基本信息\n- **姓名**: 大黄\n- **职业**: 未填写\n")
+      req = fake_req(method: "GET", path: "/api/profile")
+      res = fake_res
+      dispatch(server, req, res)
+      body = parsed_body(res)
+      expect(body["user"]["name"]).to eq("大黄")
+    end
+
+    it "extracts the user name from an English USER.md" do
+      File.write(File.join(agents_dir, "USER.md"), "# User Profile\n\n## About\n- **Name**: Eddie\n")
+      req = fake_req(method: "GET", path: "/api/profile")
+      res = fake_res
+      dispatch(server, req, res)
+      body = parsed_body(res)
+      expect(body["user"]["name"]).to eq("Eddie")
+    end
+
+    it "returns nil user name when the name is left as a placeholder" do
+      File.write(File.join(agents_dir, "USER.md"), "# 用户档案\n\n- **姓名**: 未填写\n")
+      req = fake_req(method: "GET", path: "/api/profile")
+      res = fake_res
+      dispatch(server, req, res)
+      body = parsed_body(res)
+      expect(body["user"]["name"]).to be_nil
+    end
+
     it "extracts the AI name from a SOUL.md heading" do
       File.write(File.join(agents_dir, "SOUL.md"), "# 老六 — Soul\n\n## Identity\n我是老六。\n")
       req = fake_req(method: "GET", path: "/api/profile")

@@ -6822,13 +6822,15 @@ module Clacky
       PROFILE_MAX_BYTES = 50_000  # Hard limit; prevents runaway content.
 
       # GET /api/profile
-      # Returns { ok:, user: { path, content, is_default }, soul: { ... } }
+      # Returns { ok:, user: { path, content, is_default, name }, soul: { ... } }
       private def api_profile_get(res)
+        user = _profile_read_file("USER.md")
+        user[:name] = _user_name(user[:content])
         soul = _profile_read_file("SOUL.md")
         soul[:name] = _soul_name(soul[:content])
         json_response(res, 200, {
           ok:   true,
-          user: _profile_read_file("USER.md"),
+          user: user,
           soul: soul
         })
       end
@@ -6908,6 +6910,18 @@ module Clacky
         return nil unless m
         name = m[1].to_s.strip
         name.empty? ? nil : name
+      end
+
+      USER_NAME_PLACEHOLDERS = ["", "未填写", "未提供", "暂无", "not provided", "n/a"].freeze
+
+      # Extracts the user's name from a USER.md bullet ("- **姓名**: 大黄" or
+      # "- **Name**: Eddie"). Returns nil when absent or left as a placeholder.
+      private def _user_name(content)
+        return nil if content.nil? || content.empty?
+        m = content.match(/^(?:[-*]\s*)?(?:\*\*)?(?:姓名|Name)(?:\*\*)?\s*[:：]\s*(.+?)\s*$/i)
+        return nil unless m
+        name = m[1].gsub(/\A\*+|\*+\z/, "").strip
+        USER_NAME_PLACEHOLDERS.include?(name.downcase) ? nil : name
       end
 
       # ── Memories API (~/.clacky/memories/*.md) ───────────────────────
