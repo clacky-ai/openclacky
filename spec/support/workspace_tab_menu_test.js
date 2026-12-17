@@ -92,12 +92,13 @@ class Element {
     this.setPointerCapture = () => {};
     this.releasePointerCapture = () => {};
     this.classList = {
-      add: n => this.classes.add(n),
-      remove: n => this.classes.delete(n),
-      toggle: (n, on) => (on ? this.classes.add(n) : this.classes.delete(n)),
+      add: (...names) => { names.forEach(n => this.classes.add(n)); this._syncClassName(); },
+      remove: (...names) => { names.forEach(n => this.classes.delete(n)); this._syncClassName(); },
+      toggle: (n, on) => { (on ? this.classes.add(n) : this.classes.delete(n)); this._syncClassName(); },
       contains: n => this.classes.has(n),
     };
   }
+  _syncClassName() { this._className = Array.from(this.classes).join(" "); }
   set className(v) { this._className = v; this.classes = new Set(v.split(/\s+/).filter(Boolean)); }
   get className() { return this._className; }
   get parentElement() { return this.parentNode; }
@@ -561,6 +562,54 @@ async function tests() {
 
     assert.deepEqual(tabLabels(reloaded), ["guide.pdf"], "the reload lands on what was left open");
     assert.equal(activeTabLabel(reloaded), "guide.pdf", "and on the tab that was in front");
+  }
+
+  // 13b. Hiding the file tree is remembered per session: a reload lands on the
+  //      same split between tree and files, and toggling back writes it too.
+  {
+    const w = boot();
+    await settle();
+    await openFile(w, "notes.pdf");
+
+    const root = w.container.querySelector(".wv-root");
+    const toggle = w.container.querySelector(".wv-toggle-tree");
+    assert.ok(!root.classList.contains("tree-hidden"), "the tree starts visible");
+
+    toggle.click();
+    assert.ok(root.classList.contains("tree-hidden"), "the toggle hides the tree");
+    assert.equal(savedRecord(w).hidden, true, "the session record stores the hidden tree");
+
+    const reloaded = boot({ storage: w.storage });
+    await settle();
+    const reloadedRoot = reloaded.container.querySelector(".wv-root");
+    assert.deepEqual(tabLabels(reloaded), ["notes.pdf"], "the open file comes back");
+    assert.ok(reloadedRoot.classList.contains("tree-hidden"), "the hidden tree comes back too");
+    assert.ok(!reloaded.container.querySelector(".wv-toggle-tree").classList.contains("active"),
+      "the toggle button reflects the restored state");
+
+    reloaded.container.querySelector(".wv-toggle-tree").click();
+    assert.ok(!reloadedRoot.classList.contains("tree-hidden"), "clicking the toggle reveals the tree");
+    assert.equal(savedRecord(reloaded).hidden, false, "the record follows the toggle both ways");
+  }
+
+  // 13c. Each session keeps its own tree state, and a record saved before the
+  //      flag existed opens with the tree visible.
+  {
+    const record = {
+      s1: { tabs: ["notes.pdf"], active: "notes.pdf", hidden: true, ts: 2 },
+      s2: { tabs: ["guide.pdf"], active: "guide.pdf", hidden: false, ts: 1 },
+    };
+    const w = boot({ storage: { [TABS_KEY]: JSON.stringify(record) } });
+    await settle();
+
+    assert.ok(w.container.querySelector(".wv-root").classList.contains("tree-hidden"),
+      "s1 restores its hidden tree");
+    assert.equal(JSON.parse(w.storage.get(TABS_KEY)).s2.hidden, false, "s2 keeps its own state");
+
+    const legacy = boot({ storage: withSaved(["notes.pdf"], "notes.pdf") });
+    await settle();
+    assert.ok(!legacy.container.querySelector(".wv-root").classList.contains("tree-hidden"),
+      "a record without the flag shows the tree");
   }
 
   // 14. A picture opens fitted: 1600×1200 in an 800×600 pane reads 50%, because
