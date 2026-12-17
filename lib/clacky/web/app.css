@@ -5088,9 +5088,8 @@ body {
 /* Timestamps live inside the user hover action bar (see .msg-user-actions),
    left of the icons. */
 .msg-user-actions > .msg-time {
-  order: -1;
   position: static;
-  margin: 0;
+  margin: 0 0 0 0.125rem;
   padding: 0;
   font-size: 0.75rem;
   opacity: 1;
@@ -5277,14 +5276,15 @@ body {
 .msg-assistant-actions:focus-within { opacity: 1; pointer-events: auto; }
 .msg-assistant-actions > .msg-time {
   position: static;
-  margin: 0;
+  margin: 0 0 0 0.125rem;
   padding: 0;
   font-size: 0.75rem;
   opacity: 1;
   transform: none;
   color: var(--color-text-tertiary);
 }
-.msg-copy-btn {
+.msg-copy-btn,
+.msg-speak-btn {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -5298,17 +5298,22 @@ body {
   cursor: pointer;
   transition: color 0.15s ease, background 0.15s ease;
 }
-.msg-copy-btn:hover {
+.msg-copy-btn:hover,
+.msg-speak-btn:hover {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
-.msg-copy-btn:active {
+.msg-copy-btn:active,
+.msg-speak-btn:active {
   color: var(--color-text-primary);
   background: var(--color-bg-hover);
 }
 .msg-copy-btn.is-copied { color: var(--color-success); }
 .msg-copy-btn.is-copied .msg-user-copy-icon { display: none; }
 .msg-copy-btn.is-copied .msg-user-copy-icon-check { display: inline; }
+.msg-speak-btn .msg-speak-icon-stop { display: none; }
+.msg-speak-btn.is-speaking .msg-speak-icon { display: none; }
+.msg-speak-btn.is-speaking .msg-speak-icon-stop { display: block; }
 
 /* Keep the bar reachable without hover on touch / narrow viewports. */
 @media (hover: none) {

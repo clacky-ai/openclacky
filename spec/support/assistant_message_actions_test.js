@@ -63,6 +63,15 @@ class Element {
   get lastElementChild() { return this.children[this.children.length - 1] || null; }
   get firstChild() { return this.children[0] || null; }
   getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
+  cloneNode(deep) {
+    const copy = new Element(this.tagName);
+    copy.className = this.className;
+    copy.textContent = this.textContent;
+    copy.innerHTML = this.innerHTML;
+    copy.dataset = this.dataset;
+    if (deep) copy.children = this.children.map(child => child.cloneNode(true));
+    return copy;
+  }
   contains() { return false; }
   closest() { return null; }
   focus() {}
@@ -86,9 +95,21 @@ function boot() {
     body: new Element(),
   };
   const autoStub = (extra = {}) => new Proxy(extra, { get: (t, k) => (k in t ? t[k] : noop) });
+  const speech = {
+    spoken: [],
+    cancelCount: 0,
+    cancel() { this.cancelCount++; },
+    speak(u) { this.spoken.push(u); },
+    getVoices() { return [{ lang: "zh-CN", name: "Stub" }]; },
+  };
+  class Utterance {
+    constructor(text) { this.text = text; }
+  }
   const context = {
     console, Date, Map, Set, Math, JSON, Promise, URLSearchParams, setTimeout, clearTimeout,
     document,
+    speechSynthesis: speech,
+    SpeechSynthesisUtterance: Utterance,
     fetch: async () => ({ ok: false, json: async () => ({}) }),
     marked: { Renderer: function Renderer() {}, parse: s => String(s) },
     I18n: { t: k => k, lang: () => "en" },
@@ -111,12 +132,12 @@ function boot() {
   }
   const Sessions = vm.runInContext("Clacky.Sessions", context);
   Sessions._setActiveId("s");
-  return { Sessions, messages, dispatch: context.__dispatcher };
+  return { Sessions, messages, speech, dispatch: context.__dispatcher };
 }
 
 {
   const ts = new Date(2026, 11, 16, 17, 0).getTime() / 1000;
-  const { messages, dispatch } = boot();
+  const { messages, speech, dispatch } = boot();
   dispatch({ type: "assistant_message", session_id: "s", content: "已发送。", created_at: ts });
 
   const wrap = messages.querySelector(".msg-assistant-wrap");
@@ -134,8 +155,16 @@ function boot() {
   assert.ok(copy, "action bar carries the copy button");
   assert.ok(copy.innerHTML.includes("msg-user-copy-icon"), "copy button reuses the shared copy icon");
   assert.ok(copy.innerHTML.includes("msg-user-copy-icon-check"), "copy button reuses the shared copied check icon");
-  assert.equal(bar.children[0], time, "timestamp precedes the copy button");
-  assert.equal(bar.children[1], copy);
+  const speak = bar.querySelector(".msg-speak-btn");
+  assert.ok(speak, "action bar carries the read-aloud button");
+  assert.ok(speak.innerHTML.includes("msg-speak-icon"), "read-aloud button renders the speaker icon");
+  assert.ok(speak.innerHTML.includes("msg-speak-icon-stop"), "read-aloud button renders the stop icon");
+  assert.equal(bar.children[0], copy, "copy button comes first");
+  assert.equal(bar.children[1], speak, "read-aloud button follows the copy button");
+  assert.equal(bar.children[2], time, "timestamp sits at the right end");
+  assert.equal(speak.attrs["data-tooltip"], "chat.speak", "read-aloud button uses the shared tooltip component");
+  assert.equal(speak.attrs["data-i18n-tooltip"], "chat.speak");
+  assert.equal(speak.attrs.title, undefined, "read-aloud button does not rely on the native title tooltip");
 
   dispatch({
     type: "token_usage",
@@ -150,6 +179,45 @@ function boot() {
   assert.equal(wrap.children[0], bubble);
   assert.equal(wrap.children[1], bar);
   assert.equal(wrap.children[2], usage);
+
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken.length, 1, "clicking read aloud starts speaking");
+  assert.equal(speech.spoken[0].text, "已发送。");
+  assert.equal(speech.spoken[0].lang, "zh-CN");
+  assert.equal(speech.spoken[0].voice.lang, "zh-CN");
+  assert.ok(speak.classList.contains("is-speaking"));
+  assert.equal(speak.attrs["aria-label"], "chat.stopSpeaking");
+  assert.equal(speak.attrs["data-tooltip"], "chat.stopSpeaking");
+  speech.spoken[0].onend();
+  assert.ok(!speak.classList.contains("is-speaking"), "speaking state clears when playback ends");
+  assert.equal(speak.attrs["aria-label"], "chat.speak");
+  assert.equal(speak.attrs["data-tooltip"], "chat.speak");
+}
+
+{
+  const { messages, speech, dispatch } = boot();
+  const long = `${"甲".repeat(120)}。${"乙".repeat(120)}。`;
+  dispatch({ type: "assistant_message", session_id: "s", content: long, created_at: 1797493000 });
+
+  const wrap = messages.querySelector(".msg-assistant-wrap");
+  const speak = wrap.querySelector(".msg-speak-btn");
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken.length, 1, "long text is queued in chunks");
+  assert.ok(speech.spoken[0].text.startsWith("甲"));
+  assert.ok(speak.classList.contains("is-speaking"));
+  speech.spoken[0].onend();
+  assert.equal(speech.spoken.length, 2, "next chunk starts after the previous finishes");
+  assert.ok(speech.spoken[1].text.startsWith("乙"));
+  speech.spoken[1].onend();
+  assert.ok(!speak.classList.contains("is-speaking"), "state clears after the last chunk");
+
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken.length, 3);
+  assert.ok(speak.classList.contains("is-speaking"));
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.cancelCount, 1, "clicking again stops playback");
+  assert.ok(!speak.classList.contains("is-speaking"));
+  assert.equal(speak.attrs["aria-label"], "chat.speak");
 }
 
 console.log("assistant_message_actions_test: ok");
