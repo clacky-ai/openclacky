@@ -83,6 +83,7 @@ module Clacky
       "channel.questions.incomplete"           => "请先完成所有问题。",
       "channel.progress.thinking"              => "思考中...",
       "channel.progress.working"               => "处理中...",
+      "channel.progress.queued"               => "排队中...",
       "channel.progress.task_interrupted"      => "任务已中断。",
       "channel.progress.waiting_response"      => "等待你的回复。",
       "channel.progress.error"                 => "错误：%<message>s",

@@ -313,6 +313,50 @@ RSpec.describe Clacky::Agent, "queued guidance" do
     expect(agent.run("task")[:queue_paused]).to be(true)
   end
 
+  describe "channel-queued entries" do
+    let(:ui) { double("ui") }
+    let(:agent) do
+      described_class.new(client, config, working_dir: Dir.pwd, ui: ui, profile: "coding",
+                           session_id: Clacky::SessionManager.generate_id, source: :manual)
+    end
+
+    before do
+      allow(ui).to receive(:show_input_queue)
+      allow(ui).to receive(:show_queued_input_started)
+      allow(ui).to receive(:show_user_message)
+    end
+
+    it "notifies the UI with the channel context and strips it before calling run" do
+      context = { progress_id: "p1", chat_id: "chat-1", message_id: "m1", chat_type: :group }
+      entry = { id: "e1", content: "prompt", options: { source: :channel, display_text: "hi", files: [], channel_context: context } }
+      expect(agent).to receive(:run).with("prompt", hash_not_including(:channel_context))
+
+      agent.run_pending_input(entry)
+
+      expect(ui).to have_received(:show_queued_input_started).with(entry, channel_context: context)
+    end
+
+    it "takes only channel entries and leaves web entries in place" do
+      web = agent.enqueue_input("from web")
+      channel = agent.enqueue_input("from group", source: :channel)
+      web2 = agent.enqueue_input("from web again")
+      other = agent.enqueue_input("second group", source: :channel)
+
+      taken = agent.take_pending_channel_input
+      expect(taken[:id]).to eq(channel)
+      expect(taken[:content]).to eq("from group")
+      expect(agent.pending_inputs.map { |e| e[:id] }).to eq([web, web2, other])
+      expect(agent.take_pending_channel_input[:id]).to eq(other)
+      expect(agent.take_pending_input[:id]).to eq(web)
+    end
+
+    it "returns nil when no channel entries are queued" do
+      agent.enqueue_input("from web")
+      expect(agent.take_pending_channel_input).to be_nil
+      expect(agent.pending_inputs.size).to eq(1)
+    end
+  end
+
 end
 
 RSpec.describe Clacky::AgentConfig, "input behavior" do

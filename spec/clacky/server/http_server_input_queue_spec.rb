@@ -271,6 +271,104 @@ RSpec.describe Clacky::Server::HttpServer, "queued input during task finalizatio
     expect(registry.get("s")[:thread].join(2)).not_to be_nil
     expect(registry.get("s")[:status]).to eq(:idle)
   end
+
+  describe "channel-queued group messages" do
+    let(:channel_entry) { { id: "c1", content: "group question", options: { source: :channel } } }
+    let(:channel_entry2) { { id: "c2", content: "another group question", options: { source: :channel } } }
+
+    before do
+      allow(agent).to receive(:take_pending_input)
+      allow(agent).to receive(:take_pending_channel_input)
+    end
+
+    it "keeps draining channel-queued messages after the task completes" do
+      expect(agent).to receive(:take_pending_input).and_return(nil)
+      expect(agent).to receive(:take_pending_channel_input).and_return(channel_entry, channel_entry2, nil)
+      expect(agent).to receive(:run_pending_input).with(channel_entry).and_return({ status: :success })
+      expect(agent).to receive(:run_pending_input).with(channel_entry2).and_return({ status: :success })
+      allow(agent).to receive(:to_session_data).and_return({})
+
+      server.send(:run_agent_task, "s", agent) { { status: :success } }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:idle)
+      expect(registry.get("s")[:error]).to be_nil
+    end
+
+    it "keeps draining channel-queued messages after a task error" do
+      expect(agent).to receive(:take_pending_channel_input).and_return(channel_entry, nil)
+      expect(agent).to receive(:run_pending_input).with(channel_entry).and_return({ status: :success })
+      expect(agent).to receive(:record_error_event)
+      allow(agent).to receive(:to_session_data).and_return({})
+
+      server.send(:run_agent_task, "s", agent) { raise StandardError, "boom" }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:idle)
+      expect(registry.get("s")[:error]).to be_nil
+    end
+
+    it "skips task_finished bookkeeping when the task fails with nothing queued" do
+      expect(agent).to receive(:take_pending_channel_input).and_return(nil)
+      expect(agent).not_to receive(:take_pending_input)
+      expect(agent).to receive(:record_error_event)
+      expect(server).not_to receive(:broadcast_all)
+      allow(agent).to receive(:to_session_data).and_return({})
+
+      server.send(:run_agent_task, "s", agent) { raise StandardError, "boom" }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:error)
+    end
+
+    it "keeps draining channel-queued messages after an explicit interruption" do
+      expect(agent).to receive(:take_pending_channel_input).and_return(channel_entry, nil)
+      expect(agent).to receive(:run_pending_input).with(channel_entry).and_return({ status: :success })
+      allow(agent).to receive(:to_session_data).and_return({})
+
+      server.send(:run_agent_task, "s", agent) { raise Clacky::AgentInterrupted }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:idle)
+    end
+
+    it "broadcasts no interrupt when channel work took over after an interruption" do
+      expect(agent).to receive(:take_pending_channel_input).and_return(channel_entry, nil)
+      expect(agent).to receive(:run_pending_input).with(channel_entry).and_return({ status: :success })
+      allow(agent).to receive(:to_session_data).and_return({})
+      expect(server).not_to receive(:broadcast).with("s", hash_including(type: "interrupted"))
+
+      server.send(:run_agent_task, "s", agent) { raise Clacky::AgentInterrupted }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:idle)
+    end
+
+    it "does not drain channel-queued messages when awaiting user feedback" do
+      expect(agent).not_to receive(:take_pending_input)
+      expect(agent).not_to receive(:take_pending_channel_input)
+
+      server.send(:run_agent_task, "s", agent) { { status: :success, awaiting_user_feedback: true } }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:awaiting_feedback)
+    end
+
+    it "still drains channel-queued messages after a queued task fails" do
+      expect(agent).to receive(:take_pending_channel_input)
+        .and_return(channel_entry, channel_entry2, nil)
+      expect(agent).to receive(:run_pending_input).with(channel_entry).and_raise(StandardError, "queued failed")
+      expect(agent).to receive(:run_pending_input).with(channel_entry2).and_return({ status: :success })
+      expect(agent).to receive(:record_error_event)
+      allow(agent).to receive(:to_session_data).and_return({})
+
+      server.send(:run_agent_task, "s", agent) { { status: :success } }
+
+      expect(registry.get("s")[:thread].join(2)).not_to be_nil
+      expect(registry.get("s")[:status]).to eq(:idle)
+      expect(registry.get("s")[:error]).to be_nil
+    end
+  end
 end
 
 RSpec.describe Clacky::Server::HttpServer, "task queue integration" do

@@ -130,8 +130,8 @@ module Clacky
 
           # Send ask_user questions as a card with one button per option.
           # @return [Hash, nil] nil when the card cannot express the questions
-          def send_questions(chat_id, questions, context: nil, reply_to: nil)
-            @bot.send_questions(chat_id, questions, context: context, reply_to: reply_to)
+          def send_questions(chat_id, questions, context: nil, reply_to: nil, chat_type: nil)
+            @bot.send_questions(chat_id, questions, context: context, reply_to: reply_to, chat_type: chat_type)
           end
 
           # Start a native CardKit session for task progress.
@@ -201,7 +201,7 @@ module Clacky
             return {} if allowed_users && !allowed_users.empty? && !allowed_users.include?(user_id)
 
             result = @bot.answer_question_card(callback)
-            dispatch_card_answer(callback, user_id, result[:text]) if result[:text]
+            dispatch_card_answer(callback, user_id, result) if result[:text]
 
             result[:reply] || {}
           rescue => e
@@ -291,17 +291,18 @@ module Clacky
           # The callback frame must be answered within 3 seconds, and routing a
           # message can block on interrupting a running task — so dispatch the
           # answer off this thread.
-          private def dispatch_card_answer(callback, user_id, text)
+          private def dispatch_card_answer(callback, user_id, result)
             context = callback.dig("event", "context") || {}
+            text = result[:text]
             event = {
               type: :message,
               platform: :feishu,
-              chat_id: context["open_chat_id"],
+              chat_id: result[:chat_id] || context["open_chat_id"],
               user_id: user_id,
               text: text,
               message_id: context["open_message_id"],
               timestamp: Time.now,
-              chat_type: :direct,
+              chat_type: result[:chat_type] || :direct,
               raw: callback
             }
 

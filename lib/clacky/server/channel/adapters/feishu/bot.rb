@@ -65,12 +65,13 @@ module Clacky
             interrupted: "grey"
           }.freeze
           CARDKIT_TERMINAL_STATES = CARDKIT_TERMINAL_STATUS_COLORS.keys.freeze
+          CARDKIT_QUEUED_STATUS_COLOR = "blue"
           CARDKIT_LOCALE_CODES = { "zh" => "zh_cn", "en" => "en_us" }.freeze
           CARDKIT_SUMMARY_MAX_LENGTH = 50
           QUESTION_CARD_TOKEN_KEY = "question_card"
           QUESTION_CARD_LIMIT = 50
           ProgressCardSession = Struct.new(:card_id, :sequence, :closed, :mutex, :process_panel)
-          QuestionCardSession = Struct.new(:token, :chat_id, :questions, :context, :answers, :selections)
+          QuestionCardSession = Struct.new(:token, :chat_id, :questions, :context, :answers, :selections, :chat_type)
 
           def initialize(app_id:, app_secret:, domain: DEFAULT_DOMAIN)
             @app_id = app_id
@@ -134,7 +135,7 @@ module Clacky
           def send_progress_card(chat_id, text, reply_to: nil, state: :running)
             create_response = post("/open-apis/cardkit/v1/cards", {
               type: "card_json",
-              data: build_progress_card_payload(text)
+              data: build_progress_card_payload(text, status_color: status_color_for(state))
             })
             unless create_response["code"] == 0
               raise "Failed to create progress card: code=#{create_response["code"]} msg=#{create_response["msg"]}"
@@ -180,7 +181,7 @@ module Clacky
               if terminal
                 finalize_progress_card(session, content || text, state, history: history)
               else
-                update_progress_card_status(session, text, content: content, history: history)
+                update_progress_card_status(session, text, content: content, history: history, state: state)
               end
             end
           rescue => e
@@ -192,11 +193,11 @@ module Clacky
           # Returns nil when the questions need interactions the card cannot
           # express, so the caller can fall back to plain text.
           # @return [Hash, nil] Response with :message_id
-          def send_questions(chat_id, questions, context: nil, reply_to: nil)
+          def send_questions(chat_id, questions, context: nil, reply_to: nil, chat_type: nil)
             return nil unless question_card_supported?(questions)
 
             selections = questions.map { |q| q[:recommended] ? [q[:recommended]] : [] }
-            session = QuestionCardSession.new(SecureRandom.hex(8), chat_id, questions, context.to_s, {}, selections)
+            session = QuestionCardSession.new(SecureRandom.hex(8), chat_id, questions, context.to_s, {}, selections, chat_type)
             payload = {
               receive_id: chat_id,
               msg_type: "interactive",
@@ -361,7 +362,7 @@ module Clacky
           # Build a CardKit schema 2.0 card with native streaming enabled.
           # The process panel is inserted later, only once there is process history.
           # @return [String] JSON-encoded card content
-          def build_progress_card_payload(text)
+          def build_progress_card_payload(text, status_color: CARDKIT_RUNNING_STATUS_COLOR)
             JSON.generate({
               schema: "2.0",
               config: {
@@ -375,7 +376,7 @@ module Clacky
               body: {
                 elements: [
                   content_element(""),
-                  status_element(text)
+                  status_element(text, color: status_color)
                 ]
               }
             })
@@ -427,6 +428,13 @@ module Clacky
               .merge(localized_card_text(text) { |t| progress_status_markdown(t, color) })
           end
 
+          private def status_color_for(state)
+            case state.to_sym
+            when :queued then CARDKIT_QUEUED_STATUS_COLOR
+            else CARDKIT_RUNNING_STATUS_COLOR
+            end
+          end
+
           # Text is a String, or a { locale => String } Hash rendered through
           # Feishu per-component i18n so each viewer sees their client language.
           private def localized_card_text(text)
@@ -453,7 +461,7 @@ module Clacky
             end
           end
 
-          private def update_progress_card_status(session, text, content: nil, history: nil)
+          private def update_progress_card_status(session, text, content: nil, history: nil, state: :running)
             write_process_history(session, "replace process history", history)
 
             content_response = if content
@@ -463,7 +471,7 @@ module Clacky
             end
 
             status_response = perform_cardkit_request("update progress status", session.card_id) do
-              replace_card_element(session, status_element(text))
+              replace_card_element(session, status_element(text, color: status_color_for(state)))
             end
             # The visible body is the primary delivery when narration is
             # present. A footer failure must not trigger a duplicate fallback
@@ -602,7 +610,9 @@ module Clacky
             @question_cards.delete(session.token)
             {
               reply: { toast: question_card_toast("recorded", "success"), card: question_card_reply(session) },
-              text: question_card_answer_text(session)
+              text: question_card_answer_text(session),
+              chat_id: session.chat_id,
+              chat_type: session.chat_type
             }
           end
 

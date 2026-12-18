@@ -20,6 +20,15 @@ module Clacky
         @broadcaster.call(@session_id, { type: "input_queue", session_id: @session_id, entries: entries })
       end
 
+      # A queued input just started running. Channel subscribers adopt their
+      # queued card here; nothing is broadcast to the WebUI (the queue panel
+      # already updates through show_input_queue/show_user_message).
+      def show_queued_input_started(entry, channel_context: nil)
+        forward_to_subscribers do |sub|
+          sub.show_queued_input_started(entry, channel_context: channel_context) if sub.respond_to?(:show_queued_input_started)
+        end
+      end
+
       attr_reader :session_id, :last_complete
 
       def initialize(session_id, broadcaster)

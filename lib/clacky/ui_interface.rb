@@ -157,6 +157,11 @@ module Clacky
       :timeout
     end
 
+    # Called right before a queued input (from Agent#run_pending_input) starts
+    # running. Channel UIs use channel_context to adopt the "queued" card that
+    # was prepared when the message was enqueued. Default is a no-op.
+    def show_queued_input_started(entry, channel_context: nil); end
+
     # === Input control (CLI layer) ===
     def clear_input; end
     def set_input_tips(message, type: :info); end

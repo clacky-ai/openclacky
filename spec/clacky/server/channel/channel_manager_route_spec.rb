@@ -143,4 +143,107 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     end
   end
 
+
+  describe "group chat queueing" do
+    let(:group_event) { event.merge(chat_type: :group) }
+    let(:channel_ui) { double("channel_ui") }
+    let(:enqueued) { [] }
+
+    before do
+      registry.with_session("s") { |s| s[:channel_ui] = channel_ui }
+      allow(channel_ui).to receive(:prepare_queued_card).and_return(nil)
+      allow(channel_ui).to receive(:discard_queued_card)
+      allow(channel_ui).to receive(:update_message_context)
+      allow(channel_ui).to receive(:interrupt_task)
+      allow(channel_ui).to receive(:start_task)
+      allow(agent).to receive(:enqueue_input) do |content, **opts|
+        enqueued << [content, opts]
+        1
+      end
+      allow(agent).to receive(:channel_info=)
+    end
+
+    it "queues a running group message instead of interrupting the task" do
+      card = { progress_id: "p1", chat_id: "chat-1", message_id: "m1", chat_type: :group }
+      allow(channel_ui).to receive(:prepare_queued_card).and_return(card)
+
+      manager.send(:route_message, adapter, group_event)
+
+      expect(interrupts).to be_empty
+      expect(runs).to be_empty
+      expect(agent).not_to have_received(:run)
+      expect(enqueued.size).to eq(1)
+      content, opts = enqueued.first
+      expect(content).to eq("prompt")
+      expect(opts).to include(source: :channel, display_text: "hello", files: [], channel_context: card)
+      expect(opts[:created_at]).to be_a(Float)
+      expect(channel_ui).to have_received(:prepare_queued_card).with(group_event)
+    end
+
+    it "still queues when no queued card could be prepared" do
+      manager.send(:route_message, adapter, group_event)
+
+      expect(interrupts).to be_empty
+      expect(enqueued.size).to eq(1)
+      expect(enqueued.first[1][:channel_context]).to be_nil
+    end
+
+    it "discards the queued card and falls through to the normal path when queueing raises" do
+      card = { progress_id: "p1", chat_id: "chat-1", message_id: "m1", chat_type: :group }
+      allow(channel_ui).to receive(:prepare_queued_card).and_return(card)
+      allow(agent).to receive(:enqueue_input).and_raise("queue broken")
+      allow(manager).to receive(:ensure_channel_ui_subscribed)
+      allow(agent).to receive(:run)
+
+      manager.send(:route_message, adapter, group_event)
+
+      expect(channel_ui).to have_received(:discard_queued_card).with("p1")
+      expect(runs).to eq([:task])
+    end
+
+    it "rejects the enqueue and discards the card when the session turned idle before enqueueing" do
+      card = { progress_id: "p1", chat_id: "chat-1", message_id: "m1", chat_type: :group }
+      allow(channel_ui).to receive(:prepare_queued_card) do
+        registry.with_session("s") { |s| s[:status] = :idle }
+        card
+      end
+      allow(manager).to receive(:ensure_channel_ui_subscribed)
+      allow(agent).to receive(:run)
+
+      manager.send(:route_message, adapter, group_event)
+
+      expect(agent).not_to have_received(:enqueue_input)
+      expect(channel_ui).to have_received(:discard_queued_card).with("p1")
+      expect(runs).to eq([:task])
+    end
+
+    it "keeps FIFO order for several group senders, even with identical text within the dedup window" do
+      allow(agent).to receive(:channel_info=)
+      first  = group_event.merge(user_id: "user-1", text: "same question")
+      second = group_event.merge(user_id: "user-2", text: "same question")
+      third  = group_event.merge(user_id: "user-1", text: "another question")
+
+      allow(channel_ui).to receive(:prepare_queued_card).and_return(nil)
+      [first, second, third].each { |ev| manager.send(:route_message, adapter, ev) }
+
+      expect(interrupts).to be_empty
+      expect(enqueued.size).to eq(3)
+    end
+
+    it "still drops a repeated message from the same sender in a group within the dedup window" do
+      allow(channel_ui).to receive(:prepare_queued_card).and_return(nil)
+      manager.send(:route_message, adapter, group_event)
+      manager.send(:route_message, adapter, group_event)
+
+      expect(enqueued.size).to eq(1)
+    end
+
+    it "keeps the interrupt behavior for direct chats" do
+      allow(agent).to receive(:run)
+      manager.send(:route_message, adapter, event.merge(chat_type: :direct))
+
+      expect(interrupts).to eq(["s"])
+      expect(enqueued).to be_empty
+    end
+  end
 end

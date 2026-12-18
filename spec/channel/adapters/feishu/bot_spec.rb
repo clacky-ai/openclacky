@@ -146,6 +146,15 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Bot do
       expect(result).to eq(message_id: "om_progress", progress_id: "card_progress")
     end
 
+    it "creates a queued progress card with the queued status color" do
+      bot.send_progress_card("oc_chat", "Queued...", reply_to: "om_user", state: :queued)
+
+      expect(bot).to have_received(:post).with("/open-apis/cardkit/v1/cards", satisfy { |payload|
+        status = JSON.parse(payload[:data]).dig("body", "elements").find { |e| e["element_id"] == "status" }
+        status && status["content"] == "<font color='blue'>Queued...</font>"
+      })
+    end
+
     it "replaces the status element with a plain status string" do
       bot.send_progress_card("oc_chat", "Thinking...", reply_to: "om_user")
       expect(bot).to receive(:put) do |path, payload|
@@ -440,6 +449,18 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Bot do
         "value" => { "question_card" => card_token, "question" => 0, "option" => 0 }
       }])
       expect(elements.last["content"]).to eq("Or reply with your own answer.")
+    end
+
+    it "remembers the chat and chat_type of the question card for the completed answer" do
+      bot.send_questions("oc_group_chat", questions, chat_type: :group)
+      result = click(card_token, option: 1)
+
+      expect(result).to eq(
+        reply: result[:reply],
+        text: "Sushi",
+        chat_id: "oc_group_chat",
+        chat_type: :group
+      )
     end
 
     it "returns the clicked option as the answer and replaces the buttons with it" do
