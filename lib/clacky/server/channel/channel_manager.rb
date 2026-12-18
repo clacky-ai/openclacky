@@ -359,6 +359,15 @@ module Clacky
         sub_count = web_ui_for_session_diag(session_id)
         Clacky::Logger.info("[ChannelManager] Routing to session #{session_id[0, 8]} (status=#{session[:status]}, text=#{text.inspect}, channel_subs=#{sub_count})")
 
+        # Group chats queue additional messages instead of interrupting the
+        # running task: each sender gets a "queued" card and the task worker
+        # drains channel-queued entries in FIFO order once the current task
+        # settles (success, error or /stop). Direct chats keep the interrupt
+        # behavior below.
+        if event[:chat_type] == :group && queue_group_message(adapter, event, session_id, session, text, files)
+          return
+        end
+
         # If session is running, interrupt it AND wait for the old thread to
         # actually unwind before starting a new task. Without the join, two
         # threads briefly race on the same agent/history and the old thread
@@ -376,8 +385,13 @@ module Clacky
           if old_thread&.alive?
             old_thread.join(2)
             if old_thread.alive?
+              msg_created_at = Time.now.to_f
               session[:agent].enqueue_input(build_prompt_with_context(event, text), files: files,
-                                             display_text: text, source: :channel, created_at: Time.now.to_f)
+                                             display_text: text, source: :channel, created_at: msg_created_at)
+              web_ui = session[:ui]
+              unless (text.nil? || text.empty?) && files.empty?
+                web_ui&.show_user_message(text, created_at: msg_created_at, source: :channel, files: files)
+              end
               adapter.send_text(event[:chat_id], "The current task is still stopping. Your message remains queued.")
               return
             end
@@ -975,9 +989,61 @@ module Clacky
 
       DEDUP_WINDOW = 2.0  # seconds; identical messages on the same channel within this window are dropped
 
+      # Enqueue a group-chat message when the session is running. The queued
+      # card is created first (outside the registry lock: it performs network
+      # I/O and must not block other sessions), then the status check and
+      # enqueue happen under the registry lock so they are atomic with the task
+      # worker's take-pending + status transition — otherwise a message could
+      # be enqueued right after the worker decided the queue was empty and the
+      # session went idle, stranding it forever. The queued entry carries its
+      # card (and chat context) so the worker adopts that exact card when it
+      # starts; if the session went idle in the meantime the entry is left for
+      # the normal path and the prepared card is closed/deleted.
+      # Returns true when the message was queued, false when the caller should
+      # continue with the normal (start/interrupt) path.
+      def queue_group_message(adapter, event, session_id, session, text, files)
+        return false unless session[:status] == :running
+
+        channel_ui = channel_ui_for_session(session_id)
+        card_context = nil
+        begin
+          card_context = channel_ui ? channel_ui.prepare_queued_card(event) : nil
+          prompt = build_prompt_with_context(event, text)
+          entry_id = nil
+          queued = false
+          msg_created_at = Time.now.to_f
+          @registry.with_session(session_id) do |s|
+            next unless s[:status] == :running
+
+            entry_id = s[:agent].enqueue_input(prompt, files: files, display_text: text,
+                                               source: :channel, created_at: msg_created_at,
+                                               channel_context: card_context)
+            queued = true
+          end
+          unless queued
+            channel_ui&.discard_queued_card(card_context && card_context[:progress_id])
+            return false
+          end
+
+          Clacky::Logger.info("[ChannelManager] Group message queued session=#{session_id[0, 8]} entry=#{entry_id}")
+          true
+        rescue StandardError => e
+          # The card was already sent; close it so it does not stay "queued"
+          # forever. Do not lose the message — fall through to the normal path
+          # so the user gets an answer (or the usual interrupt flow).
+          Clacky::Logger.warn("[ChannelManager] Failed to queue group message: #{e.message}")
+          channel_ui&.discard_queued_card(card_context && card_context[:progress_id])
+          false
+        end
+      end
+
       private def duplicate_message?(event, text, files)
         key    = channel_key(event)
-        digest = [text, files.map { |f| f.is_a?(Hash) ? f[:name] : f.to_s }].hash
+        # In group chats different people often ask the exact same question
+        # within the dedup window; scope the digest by sender there so only
+        # one person's own repeat is dropped.
+        sender = event[:chat_type] == :group ? event[:user_id] : nil
+        digest = [sender, text, files.map { |f| f.is_a?(Hash) ? f[:name] : f.to_s }].hash
         now    = Process.clock_gettime(Process::CLOCK_MONOTONIC)
 
         @dedup_mutex.synchronize do

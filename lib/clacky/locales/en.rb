@@ -83,6 +83,7 @@ module Clacky
       "channel.questions.incomplete"           => "Please answer every question first.",
       "channel.progress.thinking"              => "Thinking...",
       "channel.progress.working"               => "Working...",
+      "channel.progress.queued"               => "Queued...",
       "channel.progress.task_interrupted"      => "Task interrupted.",
       "channel.progress.waiting_response"      => "Waiting for your response.",
       "channel.progress.error"                 => "Error: %<message>s",

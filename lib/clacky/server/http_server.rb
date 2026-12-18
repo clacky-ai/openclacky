@@ -9475,6 +9475,32 @@ module Clacky
       # Run an agent task in a background thread, handling status updates,
       # session persistence, and idle compression timer lifecycle.
       # Yields to the caller to perform the actual agent.run call.
+      # Shared error bookkeeping for a task that raised (primary or queued).
+      # epoch may be nil when called from the outer rescue (status is written
+      # only if this worker still owns the epoch).
+      private def report_task_error(session_id, agent, e, web_ui, epoch: nil)
+        code = e.is_a?(Clacky::InsufficientCreditError) ? e.error_code : nil
+        top_up_url = nil
+        if e.is_a?(Clacky::InsufficientCreditError) && e.provider_id
+          preset = Clacky::Providers::PRESETS[e.provider_id]
+          top_up_url = preset && preset["website_url"]
+        elsif e.respond_to?(:action_url) && e.action_url
+          top_up_url = e.action_url
+        end
+        user_message = e.respond_to?(:display_message) && e.display_message ? e.display_message : e.message
+        raw_message  = e.respond_to?(:raw_message) ? e.raw_message : nil
+        updated = if epoch
+          @registry.update_if_epoch(session_id, epoch, status: :error, error: user_message, error_code: code, top_up_url: top_up_url, raw_message: raw_message)
+        else
+          @registry.update(session_id, status: :error, error: user_message, error_code: code, top_up_url: top_up_url, raw_message: raw_message)
+        end
+        return unless updated
+        broadcast_session_update(session_id)
+        agent.record_error_event(user_message, code: code, top_up_url: top_up_url, raw_message: raw_message)
+        web_ui&.show_error(user_message, code: code, top_up_url: top_up_url, raw_message: raw_message)
+        @session_manager.save(agent.to_session_data(status: :error, error_message: user_message, raw_message: raw_message, updated_at: Time.now))
+      end
+
       private def run_agent_task(session_id, agent, background: false, &task)
         # Admission must be atomic across user messages and coordinator wakeups.
         (@task_admission_mutex ||= Mutex.new).synchronize do
@@ -9533,30 +9559,85 @@ module Clacky
         thread = Clacky::ThreadRegistry.spawn(name: "agent-task:#{session_id}") do
           Thread.current[:lang] = locale
           Thread.current[:task_epoch] = epoch
-          run_result = task.call
+          run_result = nil
           awaiting = false
           web_ui = nil
           owns_epoch = true
+          interrupted = false
+          current = task
+          pending = nil
+          failed = false
           loop do
+            begin
+              run_result = current.call
+            rescue Clacky::AgentInterrupted
+              # Channel-queued group messages continue draining after a /stop;
+              # web queue semantics stay unchanged (no drain on interrupt).
+              interrupted = true
+              run_result = { status: :interrupted }
+            rescue StandardError => e
+              raise e if @registry.current_epoch(session_id).to_i != epoch.to_i
+              web_ui = nil
+              @registry.with_session(session_id) { |s| web_ui = s[:ui] }
+              report_task_error(session_id, agent, e, web_ui, epoch: epoch)
+              interrupted = false
+              run_result = { status: :error }
+              # A failed task must keep draining channel-queued group messages;
+              # the error was already reported, so only run the queue check.
+              failed = true
+            end
             owns_epoch = @registry.current_epoch(session_id).to_i == epoch.to_i
             break unless owns_epoch
-            @session_manager.save(agent.to_session_data(status: :success, updated_at: Time.now))
+            unless failed
+              @session_manager.save(agent.to_session_data(status: interrupted ? :interrupted : :success, updated_at: Time.now))
+            end
             pending = nil
             @registry.with_session(session_id) do |s|
               owns_epoch = s[:epoch].to_i == epoch.to_i
               next unless owns_epoch
               web_ui = s[:ui]
               awaiting = run_result.is_a?(Hash) && run_result[:awaiting_user_feedback]
-              pending = agent.take_pending_input if Agent.task_completed?(run_result)
-              unless pending
+              # Channel-queued (group chat) messages keep draining after every
+              # outcome — success, error or /stop — so one person's failure or
+              # interruption cannot strand everyone else's queued question.
+              # Web entries keep their existing semantics: drained only when the
+              # task completed successfully.
+              completed = Agent.task_completed?(run_result)
+              if !awaiting && agent.respond_to?(:take_pending_channel_input)
+                channel_pending = agent.take_pending_channel_input
+                pending = channel_pending if channel_pending
+              end
+              if pending.nil? && completed
+                pending = agent.take_pending_input
+              end
+              # A failed task already carries status :error from
+              # report_task_error; do not overwrite it with :idle when the
+              # queue is empty.
+              if pending.nil? && !failed
                 s[:status] = awaiting ? :awaiting_feedback : :idle
                 s[:error] = nil
               end
             end
             break unless owns_epoch && pending
-            run_result = agent.run_pending_input(pending)
+            interrupted = false
+            failed = false
+            current = -> { agent.run_pending_input(pending) }
           end
           next unless owns_epoch
+          # A failed task is fully finalized by report_task_error (status, UI,
+          # persistence). Skip the success bookkeeping below so a failure never
+          # triggers task_finished / broadcast_all a second time.
+          next if failed
+          if interrupted
+            # Same bookkeeping as the interrupted branch below: the task
+            # snapshot carries this agent's own turns, and a superseding task
+            # owns status/UI once the epoch no longer matches.
+            next unless @registry.update_if_epoch(session_id, epoch, status: :idle)
+            broadcast_session_update(session_id)
+            broadcast(session_id, { type: "interrupted", session_id: session_id,
+                                    reason: Thread.current[:interrupt_reason] || :user })
+            next
+          end
           broadcast_session_update(session_id)
           # Transient global signal for the optional task-complete sound. Sent to
           # all clients (broadcast_all) so a browser viewing another session — or
@@ -9596,21 +9677,7 @@ module Clacky
           # Route error through web_ui so channel subscribers (飞书/企微) receive it too.
           web_ui = nil
           @registry.with_session(session_id) { |s| web_ui = s[:ui] }
-          code = e.is_a?(Clacky::InsufficientCreditError) ? e.error_code : nil
-          top_up_url = nil
-          if e.is_a?(Clacky::InsufficientCreditError) && e.provider_id
-            preset = Clacky::Providers::PRESETS[e.provider_id]
-            top_up_url = preset && preset["website_url"]
-          elsif e.respond_to?(:action_url) && e.action_url
-            top_up_url = e.action_url
-          end
-          user_message = e.respond_to?(:display_message) && e.display_message ? e.display_message : e.message
-          raw_message  = e.respond_to?(:raw_message) ? e.raw_message : nil
-          next unless @registry.update_if_epoch(session_id, epoch, status: :error, error: user_message, error_code: code, top_up_url: top_up_url, raw_message: raw_message)
-          broadcast_session_update(session_id)
-          agent.record_error_event(user_message, code: code, top_up_url: top_up_url, raw_message: raw_message)
-          web_ui&.show_error(user_message, code: code, top_up_url: top_up_url, raw_message: raw_message)
-          @session_manager.save(agent.to_session_data(status: :error, error_message: user_message, raw_message: raw_message, updated_at: Time.now))
+          report_task_error(session_id, agent, e, web_ui, epoch: epoch)
         end
         # Register the thread only if we still own the epoch; a faster
         # superseding task may have already replaced it.

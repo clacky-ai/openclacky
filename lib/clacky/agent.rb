@@ -1317,6 +1317,18 @@ module Clacky
       @input_mutex.synchronize { @input_queue.shift }
     end
 
+    # Remove and return the first queued entry that belongs to a channel
+    # (group-chat queueing). Web entries ahead of it stay in the queue, so the
+    # web queue semantics are untouched; channel entries keep FIFO order.
+    def take_pending_channel_input
+      @input_mutex.synchronize do
+        index = @input_queue.index do |entry|
+          entry[:options].is_a?(Hash) && entry[:options][:source] == :channel
+        end
+        index ? @input_queue.delete_at(index) : nil
+      end
+    end
+
     def edit_pending_input(id, content)
       updated = @input_mutex.synchronize do
         entry = @input_queue.find { |item| item[:id] == id }
@@ -1348,7 +1360,13 @@ module Clacky
       @last_run_interrupted = false
       options = entry[:options].dup
       source = options.delete(:source) || :web
+      # Channel-only routing metadata is consumed by the UI hook and never
+      # passed through to Agent#run.
+      channel_context = options.delete(:channel_context)
       notify_input_queue
+      if @ui&.respond_to?(:show_queued_input_started)
+        @ui.show_queued_input_started(entry, channel_context: channel_context)
+      end
       @ui.show_user_message(options[:display_text] || entry[:content], created_at: options[:created_at],
                             files: options[:files] || [], source: source, steering: true,
                             **(!Array(options[:reference_contexts]).any? { |ref| ref.is_a?(Hash) } ? {} : { references: display_references(options[:reference_contexts]) })) if @ui&.respond_to?(:show_user_message)

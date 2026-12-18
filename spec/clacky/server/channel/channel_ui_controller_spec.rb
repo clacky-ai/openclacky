@@ -575,4 +575,97 @@ RSpec.describe Clacky::Channel::ChannelUIController do
       expect(sent).to eq([])
     end
   end
+
+  describe "queued group cards" do
+    let(:updates) { [] }
+    let(:sends) { [] }
+    let(:progress_adapter) do
+      ups = updates
+      sn = sends
+      double("progress adapter").tap do |a|
+        allow(a).to receive(:supports_progress_updates?).and_return(true)
+        allow(a).to receive(:send_progress) do |chat_id, text, reply_to: nil, state: :running|
+          sn << [chat_id, text, reply_to, state]
+          { progress_id: "queued_#{sn.size}", message_id: "qm_#{sn.size}" }
+        end
+        allow(a).to receive(:update_progress) do |chat_id, progress_id, text, state:, content: nil, history: nil|
+          ups << [chat_id, progress_id, text, state]
+          true
+        end
+        allow(a).to receive(:send_text)
+      end
+    end
+    let(:group_event) { event.merge(chat_type: :group) }
+    let(:controller) do
+      described_class.new(group_event, -> { progress_adapter }, -> { @status_enabled }, -> { @process_enabled }, -> { @cards_enabled })
+    end
+
+    it "sends a queued card and returns the context for the queued entry" do
+      card = controller.prepare_queued_card(group_event)
+
+      expect(sends).to eq([["chat_1", Clacky::I18n.translations("channel.progress.queued"), "msg_1", :queued]])
+      expect(card).to eq(progress_id: "queued_1", chat_id: "chat_1", message_id: "msg_1", chat_type: :group)
+    end
+
+    it "returns nil when progress cards are disabled" do
+      @cards_enabled = false
+      expect(controller.prepare_queued_card(group_event)).to be_nil
+      expect(sends).to be_empty
+    end
+
+    it "returns nil when sending the queued card fails" do
+      allow(progress_adapter).to receive(:send_progress).and_raise(StandardError, "boom")
+      expect(controller.prepare_queued_card(group_event)).to be_nil
+    end
+
+    it "adopts the queued card as the active progress card when the entry starts" do
+      card = controller.prepare_queued_card(group_event)
+
+      expect(controller.show_queued_input_started({}, channel_context: card)).to be true
+      expect(updates).to eq([["chat_1", "queued_1", progress_text("thinking"), :thinking]])
+
+      controller.show_assistant_message("Final answer", files: [])
+      expect(updates.last).to eq(["chat_1", "queued_1", "Final answer", :success])
+    end
+
+    it "tracks several queued cards independently and adopts only the matching one" do
+      first  = controller.prepare_queued_card(group_event.merge(user_id: "u1"))
+      second = controller.prepare_queued_card(group_event.merge(user_id: "u2"))
+
+      controller.show_queued_input_started({}, channel_context: second)
+      expect(updates.last[1]).to eq("queued_2")
+
+      updates.clear
+      controller.show_queued_input_started({}, channel_context: first)
+      expect(updates.last[1]).to eq("queued_1")
+    end
+
+    it "falls back to a fresh progress card when the queued card is unknown" do
+      expect(controller.show_queued_input_started({}, channel_context: { progress_id: "missing" })).to be_truthy
+      expect(sends.size).to eq(1)
+      expect(sends.first[1]).to eq(progress_text("thinking"))
+    end
+
+    it "marks a discarded queued card as interrupted" do
+      card = controller.prepare_queued_card(group_event)
+
+      controller.discard_queued_card(card[:progress_id])
+
+      expect(updates).to eq([["chat_1", "queued_1", progress_text("task_interrupted"), :interrupted]])
+    end
+
+    it "passes chat_type to interactive question cards in group chats" do
+      asked = []
+      allow(progress_adapter).to receive(:send_questions) do |chat_id, questions, context:, reply_to:, chat_type:|
+        asked << chat_id
+      end
+      allow(progress_adapter).to receive(:respond_to?).with(:send_questions).and_return(true)
+      questions = [{ question: "Pick one?", options: ["A", "B"] }]
+
+      controller.send(:send_questions, questions, "")
+
+      expect(asked).to eq(["chat_1"])
+      expect(progress_adapter).to have_received(:send_questions).with("chat_1", questions, context: "", reply_to: "msg_1", chat_type: :group)
+    end
+  end
 end

@@ -53,6 +53,8 @@ module Clacky
         @progress_chat_id         = nil
         @progress_state           = nil
         @progress_history         = []
+        @chat_type                = event[:chat_type]
+        @queued_cards             = {}
       end
 
       # Update the reply context for the current inbound message.
@@ -65,14 +67,49 @@ module Clacky
         @mutex.synchronize do
           @message_id = event[:message_id]
           @chat_id    = event[:chat_id] if event[:chat_id]
+          @chat_type  = event[:chat_type] if event[:chat_type]
         end
+      end
+
+      # Send a "queued" progress card for a group message that will wait behind
+      # the current task. Cards are keyed by the queued entry id so several
+      # people can queue at once; the card is adopted as the active progress
+      # card when its entry starts running (see #show_queued_input_started).
+      # Returns the channel_context hash to attach to the queued entry, or nil
+      # when progress cards are unavailable.
+      def prepare_queued_card(event)
+        return nil unless status_messages? && progress_cards?
+
+        adapter = @adapter_resolver.call
+        return nil unless progress_updates_supported?(adapter)
+
+        chat_id = event[:chat_id]
+        result = adapter.send_progress(chat_id, queued_progress_text, reply_to: event[:message_id], state: :queued)
+        progress_id = result && (result[:progress_id] || result["progress_id"] ||
+          result[:message_id] || result["message_id"])
+        if progress_id.to_s.empty?
+          Clacky::Logger.warn("[ChannelUI] queued card did not return a progress_id", platform: @platform)
+          return nil
+        end
+
+        card = {
+          progress_id: progress_id,
+          chat_id: chat_id,
+          message_id: event[:message_id],
+          chat_type: event[:chat_type]
+        }
+        @mutex.synchronize { @queued_cards[progress_id] = card }
+        card
+      rescue StandardError => e
+        Clacky::Logger.warn("[ChannelUI] queued card failed", platform: @platform, error: e)
+        nil
       end
 
       # === Output display ===
 
       # Start one low-frequency progress message for the current task. Platforms
       # without progress updates retain the existing standalone "Thinking..." UX.
-      def start_task(reply_to: :context)
+      def start_task(reply_to: :context, chat_type: nil)
         reset_progress
         return false unless status_messages?
 
@@ -84,6 +121,7 @@ module Clacky
 
         chat_id, context_reply_to = @mutex.synchronize { [@chat_id, @message_id] }
         reply_to = context_reply_to if reply_to == :context
+        @chat_type = chat_type if chat_type
         result = adapter.send_progress(chat_id, progress_text("thinking"), reply_to: reply_to, state: :running)
         progress_id = result && (result[:progress_id] || result["progress_id"] ||
           result[:message_id] || result["message_id"])
@@ -100,6 +138,59 @@ module Clacky
         Clacky::Logger.warn("[ChannelUI] progress card start failed", platform: @platform, error: e)
         send_text(plain_text(progress_text("thinking")), reply_to: nil)
         false
+      end
+
+      # Close and forget a queued card that was prepared but whose message was
+      # not queued after all (e.g. the session turned idle before enqueueing).
+      def discard_queued_card(progress_id)
+        return if progress_id.to_s.empty?
+
+        card = take_queued_card(progress_id)
+        return unless card
+
+        adapter = @adapter_resolver.call
+        return unless progress_updates_supported?(adapter)
+
+        adapter.update_progress(card[:chat_id], card[:progress_id], Clacky::I18n.translations("channel.progress.task_interrupted"),
+                                state: :interrupted)
+      rescue StandardError => e
+        Clacky::Logger.warn("[ChannelUI] discard queued card failed", platform: @platform, error: e)
+      end
+
+      # A queued input is about to run. Makes it the active task context: the
+      # queued card created in #prepare_queued_card (if any) becomes the active
+      # progress card and flips to "thinking"; otherwise a fresh card is sent.
+      def show_queued_input_started(entry, channel_context: nil)
+        ctx = normalize_channel_context(channel_context)
+        chat_id = ctx[:chat_id]
+        message_id = ctx[:message_id]
+        chat_type = ctx[:chat_type]
+
+        if chat_id
+          @mutex.synchronize do
+            @chat_id = chat_id
+            @message_id = message_id if message_id
+            @chat_type = chat_type if chat_type
+          end
+        end
+
+        card = ctx[:progress_id] ? take_queued_card(ctx[:progress_id]) : nil
+        # A card prepared for a group message carries its own reply context.
+        if card && card[:chat_id]
+          @mutex.synchronize do
+            @chat_id = card[:chat_id]
+            @message_id = card[:message_id] if card[:message_id]
+            @chat_type = card[:chat_type] if card[:chat_type]
+          end
+        end
+        if card
+          adopted = adopt_queued_card(card)
+          return true if adopted
+        end
+
+        # No prepared card (cards disabled, creation failed or raced): fall
+        # back to the normal task start.
+        start_task(reply_to: nil)
       end
 
       # Mark an active task as interrupted. Returns true only when an in-place
@@ -307,7 +398,10 @@ module Clacky
         adapter = @adapter_resolver.call
         return false unless adapter.respond_to?(:send_questions)
 
-        !adapter.send_questions(@chat_id, questions, context: context, reply_to: @message_id).nil?
+        chat_id, message_id, chat_type = @mutex.synchronize { [@chat_id, @message_id, @chat_type] }
+        options = { context: context, reply_to: message_id }
+        options[:chat_type] = chat_type if chat_type
+        !adapter.send_questions(chat_id, questions, **options).nil?
       rescue StandardError => e
         Clacky::Logger.warn("[ChannelUI] send_questions failed", platform: @platform, error: e)
         false
@@ -475,6 +569,50 @@ module Clacky
       rescue StandardError => e
         reset_progress
         Clacky::Logger.warn("[ChannelUI] progress card update failed", platform: @platform, error: e)
+        false
+      end
+
+      private def queued_progress_text
+        Clacky::I18n.localized do |locale|
+          Clacky::I18n.translate(locale, "channel.progress.queued")
+        end
+      end
+
+      # channel_context may arrive with symbol or string keys (e.g. after a
+      # WebUI/serializer round trip), so normalize to symbols.
+      private def normalize_channel_context(channel_context)
+        return {} unless channel_context.is_a?(Hash)
+
+        channel_context.each_with_object({}) { |(k, v), out| out[k.to_sym] = v }
+      end
+
+      private def take_queued_card(progress_id)
+        @mutex.synchronize { @queued_cards.delete(progress_id) }
+      end
+
+      private def adopt_queued_card(card)
+        adapter = @adapter_resolver.call
+        return false unless progress_updates_supported?(adapter)
+
+        updated = adapter.update_progress(
+          card[:chat_id],
+          card[:progress_id],
+          progress_text("thinking"),
+          state: :thinking,
+          content: nil,
+          history: nil
+        )
+        return false unless updated
+
+        @progress_mutex.synchronize do
+          @progress_id = card[:progress_id]
+          @progress_chat_id = card[:chat_id]
+          @progress_state = :thinking
+          @progress_history = []
+        end
+        true
+      rescue StandardError => e
+        Clacky::Logger.warn("[ChannelUI] queued card adopt failed", platform: @platform, error: e)
         false
       end
 

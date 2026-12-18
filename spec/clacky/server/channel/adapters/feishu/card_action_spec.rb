@@ -45,6 +45,16 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
       )
     end
 
+    it "routes the stored chat and chat_type of a group question card" do
+      allow(bot).to receive(:answer_question_card).with(callback)
+        .and_return(reply: { toast: { type: "success" } }, text: "Sushi",
+                    chat_id: "oc_group", chat_type: :group)
+
+      adapter.handle_card_action(callback)
+
+      expect(routed.first).to include(chat_id: "oc_group", text: "Sushi", chat_type: :group)
+    end
+
     it "answers the click without routing while questions remain" do
       allow(bot).to receive(:answer_question_card).and_return(reply: {}, text: nil)
 
