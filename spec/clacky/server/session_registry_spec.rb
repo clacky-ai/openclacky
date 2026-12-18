@@ -459,4 +459,30 @@ RSpec.describe Clacky::Server::SessionRegistry do
       end
     end
   end
+
+  describe "#create" do
+    it "defaults updated_at to the current time for a new session" do
+      Dir.mktmpdir("clacky_create_spec") do |dir|
+        manager  = Clacky::SessionManager.new(sessions_dir: dir)
+        registry = described_class.new(session_manager: manager, agent_config: default_config)
+
+        before = Time.now
+        registry.create(session_id: "fresh")
+
+        expect(registry.get("fresh")[:updated_at]).to be_between(before, Time.now)
+      end
+    end
+
+    it "accepts an explicit updated_at so restored sessions keep their last activity" do
+      Dir.mktmpdir("clacky_create_spec") do |dir|
+        manager  = Clacky::SessionManager.new(sessions_dir: dir)
+        registry = described_class.new(session_manager: manager, agent_config: default_config)
+
+        last_activity = Time.now - (5 * 24 * 60 * 60)
+        registry.create(session_id: "restored", updated_at: last_activity)
+
+        expect(registry.get("restored")[:updated_at]).to eq(last_activity)
+      end
+    end
+  end
 end

@@ -40,7 +40,10 @@ module Clacky
 
       # Create a new (empty) session entry and return its id.
       # agent/ui/thread are set later via with_session once they are constructed.
-      def create(session_id:)
+      # updated_at defaults to now for brand-new sessions; restore paths pass the
+      # session's last persisted activity so opening an old session for viewing
+      # does not refresh its activity time.
+      def create(session_id:, updated_at: Time.now)
         raise ArgumentError, "session_id is required" if session_id.nil? || session_id.empty?
 
         session = {
@@ -50,7 +53,7 @@ module Clacky
           error_code:           nil,
           top_up_url:           nil,
           raw_message:          nil,
-          updated_at:           Time.now,
+          updated_at:           updated_at,
           agent:                nil,
           ui:                   nil,
           thread:               nil,
