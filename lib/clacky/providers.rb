@@ -196,6 +196,9 @@ module Clacky
           # GPT-6.3 Astra reads video through the Responses API video_read
           # tool in client-execution mode; the Gemini aliases go through the
           # chat/completions image_url path already used by the sidecar.
+          # Not abs-gpt-6.3-astra: Bedrock's OpenAI endpoint rejects the
+          # client video_read tool ("requires video, image and audio input
+          # to be enabled") because the model has no audio input.
           "oc-gpt-6.3-astra"        => { "video" => "responses" }.freeze,
           "or-gemini-3-8-flash"     => { "video" => true }.freeze,
           "or-gemini-3-1-pro"       => { "video" => true }.freeze
