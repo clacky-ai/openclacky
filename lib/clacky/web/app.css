@@ -11039,6 +11039,12 @@ a.msg-mention-badge:hover { text-decoration: underline; }
 #code-editor-overlay {
   z-index: 150;
 }
+/* The shared confirm box can be opened from inside an extension panel dialog
+   (.kb-overlay is 120, the editor above is 150), so it gets its own tier —
+   above those, below toasts (200). */
+#modal-overlay {
+  z-index: 160;
+}
 @keyframes modal-overlay-in {
   from { opacity: 0; }
   to   { opacity: 1; }
