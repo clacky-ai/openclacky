@@ -1106,6 +1106,16 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).not_to include("cases.map(caseRow)")
     end
 
+    it "closes only the top-most dialog on Escape" do
+      script = File.expand_path("../support/knowledge_escape_stack_test.js", __dir__)
+      output, status = Open3.capture2e("node", script)
+      expect(status.success?).to be(true), output
+
+      expect(view).to include("const isTopDialog = (close) => dialogs[dialogs.length - 1] === close;",
+                              'if (e.key === "Escape" && isTopDialog(close)) close();',
+                              "if (ev.key !== \"Escape\" || !isTopDialog(close)) return;")
+    end
+
     it "edits the questions in a sheet instead of importing or exporting a file" do
       expect(view).to include('overlaySheet("kb-modal-cases")', "kb-cases-list")
       expect(view).to include("kb-case-edit", "kb-case-del")
