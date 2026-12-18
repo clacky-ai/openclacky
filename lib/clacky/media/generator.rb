@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require_relative "openai_compat"
+require_relative "openai_responses_video"
 require_relative "gemini"
 require_relative "dashscope"
 require_relative "volcengine"
@@ -203,13 +204,28 @@ module Clacky
           }
         end
 
-        provider = build_provider_for(entry)
+        provider = video_provider_for(entry)
         provider.understand_video(
           video_base64: video_base64,
           mime_type: mime_type,
           prompt: prompt,
           **kwargs
         )
+      end
+
+      # Native video understanding picks its transport from the provider's
+      # declared video capability: the OpenAI Responses video_read protocol
+      # needs its own adapter, everything else keeps the chat/completions
+      # image_url path.
+      private def video_provider_for(entry)
+        provider_id = Clacky::Providers.resolve_provider(
+          base_url: entry["base_url"], api_key: entry["api_key"]
+        )
+        if Clacky::Providers.video_protocol(provider_id, model_name: entry["model"]) == "responses"
+          OpenAIResponsesVideo.new(entry)
+        else
+          build_provider_for(entry)
+        end
       end
 
       # Pick the adapter class for a media model entry.

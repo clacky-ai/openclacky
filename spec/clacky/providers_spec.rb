@@ -989,4 +989,31 @@ RSpec.describe Clacky::Providers do
       expect(described_class::PRESETS["kimi"]["oauth"]["client_id"]).not_to eq("tampered")
     end
   end
+
+  describe "video capability (opt-in)" do
+    it "enables video only for models that declare it" do
+      expect(described_class.supports?("openclacky", :video, model_name: "oc-gpt-6.3-astra")).to be true
+      expect(described_class.supports?("openclacky", :video, model_name: "or-gemini-3-8-flash")).to be true
+      expect(described_class.supports?("openclacky", :video, model_name: "or-gemini-3-1-pro")).to be true
+    end
+
+    it "stays false for models and providers that never declare video" do
+      expect(described_class.supports?("openclacky", :video, model_name: "oc-kimi-k3")).to be false
+      expect(described_class.supports?("openclacky", :video)).to be false
+      expect(described_class.supports?("openai", :video, model_name: "gpt-5")).to be false
+      expect(described_class.supports?("nope", :video)).to be false
+    end
+
+    it "keeps non opt-in capabilities defaulting to true" do
+      expect(described_class.supports?("openclacky", :audio)).to be true
+      expect(described_class.supports?("nope", :vision)).to be true
+    end
+
+    it "reports the transport for models that read video" do
+      expect(described_class.video_protocol("openclacky", model_name: "oc-gpt-6.3-astra")).to eq("responses")
+      expect(described_class.video_protocol("openclacky", model_name: "or-gemini-3-8-flash")).to eq("chat")
+      expect(described_class.video_protocol("openclacky", model_name: "oc-kimi-k3")).to be_nil
+      expect(described_class.video_protocol("nope")).to be_nil
+    end
+  end
 end

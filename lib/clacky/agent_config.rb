@@ -922,8 +922,36 @@ module Clacky
 
       is_custom = sidecar_custom?(raw_entry)
       override_model = raw_entry && !is_custom ? raw_entry["model"] : nil
+      return raw_entry if is_custom
 
-      is_custom ? raw_entry : derive_media_model(kind, model_override: override_model)
+      if kind == "video_understanding" && override_model.to_s.strip.empty?
+        primary = derive_primary_video_model
+        return primary if primary
+      end
+
+      derive_media_model(kind, model_override: override_model)
+    end
+
+    # Derive a native video entry from the model the session is running on.
+    # Mirrors #derive_ocr_model: when the primary model reads video itself
+    # there is no sidecar hop, so the anchor entry is returned with
+    # "primary" => true. nil when the model is not video-capable.
+    private def derive_primary_video_model
+      anchor = current_model || find_model_by_type("default")
+      return nil unless anchor
+
+      provider_id = provider_id_for(anchor)
+      return nil unless provider_id
+      return nil unless Clacky::Providers.supports?(provider_id, :video, model_name: anchor["model"])
+
+      {
+        "model"         => anchor["model"],
+        "base_url"      => anchor["base_url"],
+        "api_key"       => anchor["api_key"],
+        "type"          => "video_understanding",
+        "auto_injected" => true,
+        "primary"       => true
+      }
     end
 
     def effective_ocr_entry
@@ -1007,6 +1035,7 @@ module Clacky
           "model"      => nil,
           "base_url"   => nil,
           "provider"   => nil,
+          "primary"    => false,
           "available"  => available,
           "aliases"    => aliases,
           "stale"      => false
@@ -1015,12 +1044,7 @@ module Clacky
 
       is_custom = sidecar_custom?(raw_entry)
       override_model = raw_entry && !is_custom ? raw_entry["model"] : nil
-
-      entry = if is_custom
-                raw_entry
-              else
-                derive_media_model(kind, model_override: override_model)
-              end
+      entry = effective_media_entry(kind)
 
       provider_id = if entry
                       provider_id_for(entry)
@@ -1043,6 +1067,7 @@ module Clacky
         "model"      => entry && entry["model"],
         "base_url"   => entry && entry["base_url"],
         "provider"   => provider_id,
+        "primary"    => !!(entry && entry["primary"]),
         "available"  => available,
         "aliases"    => aliases,
         "stale"      => stale,
@@ -1398,9 +1423,9 @@ module Clacky
     # should use instead of poking Providers directly. Benefits:
     #   - Always reflects the current model — switching with `/model` takes
     #     effect immediately, no caching, no stale warnings.
-    #   - Handles the "custom base_url / unknown provider" case with a
-    #     conservative default (assume supported), so self-hosted or new
-    #     providers don't get accidentally downgraded.
+    #   - Handles the "custom base_url / unknown provider" case: opt-in
+    #     capabilities (see OPT_IN_CAPABILITIES) default to false there,
+    #     everything else defaults to true.
     #
     # Resolution order (most specific wins):
     #   1. Explicit `capabilities` hash on the model entry itself — the
@@ -1410,18 +1435,18 @@ module Clacky
     #      inherit a preset's capability table (e.g. a DeepSeek relay with
     #      `provider_id: deepseekv4`).
     #   3. base_url match against the preset list.
-    #   4. Conservative default: true (unknown provider assumed capable).
+    #   4. Per-capability default: true, except for opt-in capabilities.
     #
     # @param capability [String, Symbol] capability name (e.g. :vision)
     # @return [Boolean] true if supported (or unknown); false only when the
     #   model entry or a preset explicitly declares the capability unsupported.
     def current_model_supports?(capability)
       m = current_model
+      key = capability.to_s
+      default = Clacky::Providers::OPT_IN_CAPABILITIES.include?(key) ? false : true
       # No model configured yet → nothing to judge; assume supported so we
       # don't preemptively downgrade before a model is even picked.
-      return true unless m && m["base_url"]
-
-      key = capability.to_s
+      return default unless m && m["base_url"]
 
       caps = m["capabilities"]
       if caps.is_a?(Hash) && caps.key?(key)
@@ -1435,9 +1460,10 @@ module Clacky
         return Clacky::Providers.supports?(provider_id, capability, model_name: m["model"])
       end
 
-      # Custom / self-hosted base_url not in our preset list → be conservative.
+      # Custom / self-hosted base_url not in our preset list → use the
+      # per-capability default (opt-in capabilities stay off).
       provider_id = Clacky::Providers.find_by_base_url(m["base_url"])
-      return true unless provider_id
+      return default unless provider_id
 
       Clacky::Providers.supports?(provider_id, capability, model_name: m["model"])
     end

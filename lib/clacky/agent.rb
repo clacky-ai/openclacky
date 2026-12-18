@@ -1054,6 +1054,7 @@ module Clacky
         video_description = nil
         video_sidecar_model = nil
         video_reason = nil
+        video_primary = false
         audio_transcript = nil
         audio_sidecar_model = nil
         audio_reason = nil
@@ -1061,7 +1062,7 @@ module Clacky
           size_bytes ||= File.size(path.to_s)
           mime_type = Utils::FileProcessor.detect_mime_type(path.to_s)
           unless video_resolved
-            video_description, video_sidecar_model, video_reason =
+            video_description, video_sidecar_model, video_reason, video_primary =
               resolve_video_description(path.to_s, mime_type, size_bytes)
             video_resolved = true
           end
@@ -1074,6 +1075,7 @@ module Clacky
           downgrade_reason: downgrade_reason, ocr_text: ocr_text, reference: reference,
           mime_type: mime_type, size_bytes: size_bytes, video_description: video_description,
           video_sidecar_model: video_sidecar_model, video_reason: video_reason,
+          video_primary: video_primary,
           audio_transcript: audio_transcript, audio_sidecar_model: audio_sidecar_model,
           audio_reason: audio_reason }
       end
@@ -1121,6 +1123,7 @@ module Clacky
           video_description = f[:video_description] || f["video_description"]
           video_sidecar_model = f[:video_sidecar_model] || f["video_sidecar_model"]
           video_reason = f[:video_reason] || f["video_reason"]
+          video_primary = f[:video_primary] || f["video_primary"]
           audio_transcript = f[:audio_transcript] || f["audio_transcript"]
           audio_sidecar_model = f[:audio_sidecar_model] || f["audio_sidecar_model"]
           audio_reason = f[:audio_reason] || f["audio_reason"]
@@ -1153,10 +1156,14 @@ module Clacky
           end
 
           if video_description && !video_description.strip.empty?
-            lines << "Video description (the current model cannot watch videos directly; this account of the visuals and audio was produced by sidecar #{video_sidecar_model}). Answer from it instead of decoding or sampling frames from the file yourself:"
+            if video_primary
+              lines << "Video description (you watched this video yourself with the video reader tool; this account of the visuals and audio is your own prior analysis). Answer from it instead of decoding or sampling frames from the file yourself:"
+            else
+              lines << "Video description (the current model cannot watch videos directly; this account of the visuals and audio was produced by sidecar #{video_sidecar_model}). Answer from it instead of decoding or sampling frames from the file yourself:"
+            end
             lines << video_description.strip
           elsif video_reason
-            lines << "Note: #{video_note_for(video_reason)}"
+            lines << "Note: #{video_note_for(video_reason, primary: video_primary)}"
           end
 
           # Already stripped and guaranteed non-empty by the sidecar resolver.
@@ -2639,16 +2646,18 @@ module Clacky
       [image_files, non_image_files]
     end
 
-    # @return [Array(String, String, Symbol)] [description, sidecar_model, reason]
+    # @return [Array(String, String, Symbol, Boolean)] [description, model, reason, primary]
     #   where reason is one of :video_resolved / :video_unavailable /
-    #   :video_call_failed / :video_empty / :video_too_large, and description is
-    #   non-nil only for :video_resolved. Every non-resolved reason still
-    #   reaches the prompt as a Note so the model never silently improvises
-    #   its own frame extraction.
+    #   :video_call_failed / :video_empty / :video_too_large, description is
+    #   non-nil only for :video_resolved, and primary is true when the current
+    #   chat model read the video itself (no sidecar). Every non-resolved
+    #   reason still reaches the prompt as a Note so the model never silently
+    #   improvises its own frame extraction.
     private def resolve_video_description(path, mime_type, size_bytes)
       entry = @config.effective_media_entry("video_understanding")
-      return [nil, nil, :video_unavailable] unless entry
+      return [nil, nil, :video_unavailable, false] unless entry
 
+      primary = !!(entry["primary"])
       progress_started = true
       @ui&.show_progress("Reading video…", progress_type: "video_vision", phase: "active")
 
@@ -2675,7 +2684,7 @@ module Clacky
       if oversized
         Clacky::Logger.warn("video_attachment_understanding.too_large",
                             size: payload_size, max: MAX_VIDEO_UNDERSTANDING_BYTES)
-        return [nil, entry["model"], :video_too_large]
+        return [nil, entry["model"], :video_too_large, primary]
       end
 
       require "base64"
@@ -2691,19 +2700,19 @@ module Clacky
       unless result["success"]
         Clacky::Logger.warn("video_attachment_understanding.call_failed",
                             error_type: result["error_type"], error: result["error"])
-        return [nil, entry["model"], :video_call_failed]
+        return [nil, entry["model"], :video_call_failed, primary]
       end
 
       description = truncate_video_description(result["analysis"])
       if description.nil? || description.empty?
         Clacky::Logger.warn("video_attachment_understanding.empty", model: entry["model"])
-        return [nil, entry["model"], :video_empty]
+        return [nil, entry["model"], :video_empty, primary]
       end
 
-      [description, entry["model"], :video_resolved]
+      [description, entry["model"], :video_resolved, primary]
     rescue => e
       Clacky::Logger.warn("video_attachment_understanding.failed", error: "#{e.class}: #{e.message}")
-      [nil, entry && entry["model"], :video_call_failed]
+      [nil, entry && entry["model"], :video_call_failed, !!(entry && entry["primary"])]
     ensure
       if compressed_path
         begin
@@ -2730,7 +2739,18 @@ module Clacky
       end
     end
 
-    private def video_note_for(reason)
+    private def video_note_for(reason, primary: false)
+      if primary
+        case reason&.to_sym
+        when :video_call_failed
+          return "The current model reads video natively, but the video reader call failed — the upstream may be down or rate-limited, or ffmpeg is missing locally. Report the failure to the user and let them pick what happens next: retry, or have you inspect the file locally. Do not guess what the video shows, and do not install or run local video processing tools unless the user asks you to."
+        when :video_empty
+          return "The current model reads video natively, but the video reader returned no description — the clip may be blank, or the upstream may have given up on it. Tell the user what happened and let them pick what happens next: retry, or have you inspect the file locally. Do not guess what the video shows, and do not install or run local video processing tools unless the user asks you to."
+        when :video_too_large
+          return "The current model reads video natively, but this file is too large to read. Tell the user and let them pick what happens next: trim or compress the video and re-upload, or have you inspect the file locally. Do not guess what the video shows, and do not install or run local video processing tools unless the user asks you to."
+        end
+      end
+
       case reason&.to_sym
       when :video_unavailable
         "The current model cannot watch videos and no video understanding sidecar is configured. Tell the user their options: (1) configure a video sidecar in Settings → Media → Video (any video-capable model works — e.g. gemini-3-8-flash), (2) switch the current model to a video-capable one, or (3) ask you to inspect the file locally. Do not guess what the video shows, and do not install or run local video processing tools unless the user asks you to."

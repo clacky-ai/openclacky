@@ -640,6 +640,107 @@ RSpec.describe "Agent file processing" do
     end
   end
 
+  describe "video understanding with the primary model" do
+    before do
+      allow(Clacky::Utils::VideoCompressor).to receive(:compress).and_return(nil)
+      allow(Clacky::Utils::VideoCompressor).to receive(:audio_stream?).and_return(nil)
+    end
+
+    let(:primary_entry) do
+      {
+        "model" => "oc-gpt-6.3-astra", "type" => "video_understanding",
+        "base_url" => "https://api.openclacky.com", "api_key" => "test-key",
+        "primary" => true
+      }
+    end
+
+    it "injects the primary model's own video analysis without blaming a sidecar" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mp4")
+        File.binwrite(path, "VIDEO_BYTES")
+        allow(config).to receive(:effective_media_entry).and_call_original
+        allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(primary_entry)
+
+        generator = instance_double(Clacky::Media::Generator)
+        expect(Clacky::Media::Generator).to receive(:new).with(config).and_return(generator)
+        expect(generator).to receive(:understand_video).and_return(
+          { "success" => true, "analysis" => "A red square moves on a blue background." }
+        )
+
+        stub_llm_reply("Done")
+        agent.run("What happens?", files: [{ name: "clip.mp4", path: path, mime_type: "video/mp4" }])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).to include("you watched this video yourself with the video reader tool")
+        expect(injected[:content]).to include("A red square moves on a blue background.")
+        expect(injected[:content]).not_to include("sidecar")
+      end
+    end
+
+    it "reports a native video reader failure without pointing at settings" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mp4")
+        File.binwrite(path, "VIDEO_BYTES")
+        allow(config).to receive(:effective_media_entry).and_call_original
+        allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(primary_entry)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        allow(generator).to receive(:understand_video).and_return(
+          { "success" => false, "error_type" => "api_error", "error" => "Upstream 500" }
+        )
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "clip.mp4", path: path, mime_type: "video/mp4" }])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).to include("reads video natively, but the video reader call failed")
+        expect(injected[:content]).not_to include("Settings → Media → Video")
+        expect(injected[:content]).to include("Do not guess what the video shows")
+      end
+    end
+
+    it "tells the model when the native reader returns no description" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "clip.mp4")
+        File.binwrite(path, "VIDEO_BYTES")
+        allow(config).to receive(:effective_media_entry).and_call_original
+        allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(primary_entry)
+
+        generator = instance_double(Clacky::Media::Generator)
+        allow(Clacky::Media::Generator).to receive(:new).and_return(generator)
+        allow(generator).to receive(:understand_video).and_return({ "success" => true, "analysis" => "   " })
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "clip.mp4", path: path, mime_type: "video/mp4" }])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).to include("reads video natively, but the video reader returned no description")
+        expect(injected[:content]).not_to include("Settings → Media → Video")
+      end
+    end
+
+    it "tells the model the video is too large for the native reader" do
+      Dir.mktmpdir do |dir|
+        path = File.join(dir, "large.mp4")
+        File.binwrite(path, "x")
+        allow(config).to receive(:effective_media_entry).and_call_original
+        allow(config).to receive(:effective_media_entry).with("video_understanding").and_return(primary_entry)
+        allow(File).to receive(:size).with(path).and_return(Clacky::Agent::MAX_VIDEO_UNDERSTANDING_BYTES + 1)
+
+        expect(Clacky::Media::Generator).not_to receive(:new)
+
+        stub_llm_reply("Done")
+        agent.run("Inspect this", files: [{ name: "large.mp4", path: path, mime_type: "video/mp4" }])
+
+        injected = agent.history.to_a.select { |event| event[:system_injected] }.last
+        expect(injected[:content]).not_to include("Video description (")
+        expect(injected[:content]).to include("reads video natively, but this file is too large to read")
+        expect(injected[:content]).not_to include("Settings → Media → Video")
+      end
+    end
+  end
+
   describe "video understanding progress lifecycle" do
     before do
       allow(Clacky::Utils::VideoCompressor).to receive(:compress).and_return(nil)

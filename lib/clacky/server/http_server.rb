@@ -2277,6 +2277,7 @@ module Clacky
             provider:   state["provider"],
             available:  state["available"],
             aliases:    state["aliases"] || {},
+            primary:    state["primary"] || false,
             stale:      state["stale"] || false,
             requested_model: state["requested_model"],
             configured: state["configured"]
@@ -7406,7 +7407,7 @@ module Clacky
         }
         Clacky::Providers::MEDIA_KINDS.each do |t|
           state = cfg.media_state(t)
-          out[t] = { configured: !!state["configured"], model: state["model"] }
+          out[t] = { configured: !!state["configured"], primary: !!state["primary"], model: state["model"] }
         end
         out
       end

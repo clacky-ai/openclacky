@@ -97,6 +97,48 @@ RSpec.describe Clacky::Media::Generator do
       expect(result["success"]).to be false
       expect(result["error_type"]).to eq("not_configured")
     end
+
+    it "routes a primary video-capable model to the Responses video adapter" do
+      config = Clacky::AgentConfig.new(models: [
+        { "type" => "default", "provider_id" => "openclacky", "model" => "oc-gpt-6.3-astra",
+          "base_url" => "https://api.openclacky.com", "api_key" => "clacky-test" },
+        { "type" => "video_understanding", "mode" => "auto" }
+      ])
+
+      fake_provider = instance_double(Clacky::Media::OpenAIResponsesVideo)
+      expect(Clacky::Media::OpenAIResponsesVideo).to receive(:new) do |entry|
+        expect(entry["model"]).to eq("oc-gpt-6.3-astra")
+        expect(entry["primary"]).to be true
+        fake_provider
+      end
+      expect(fake_provider).to receive(:understand_video).with(
+        video_base64: "encoded", mime_type: "video/mp4", prompt: "what happens?"
+      ).and_return({ "success" => true, "analysis" => "a red square" })
+
+      result = described_class.new(config).understand_video(
+        video_base64: "encoded", mime_type: "video/mp4", prompt: "what happens?"
+      )
+      expect(result["success"]).to be true
+      expect(result["analysis"]).to eq("a red square")
+    end
+
+    it "keeps the chat/completions adapter for a non-video primary model with a sidecar" do
+      config = Clacky::AgentConfig.new(models: [
+        { "type" => "default", "provider_id" => "openclacky", "model" => "oc-kimi-k3",
+          "base_url" => "https://api.openclacky.com", "api_key" => "clacky-test" },
+        { "type" => "video_understanding", "mode" => "custom", "model" => "gpt-4o",
+          "base_url" => "https://api.openai.com/v1", "api_key" => "sk-openai" }
+      ])
+
+      fake_provider = instance_double(Clacky::Media::OpenAICompat)
+      expect(Clacky::Media::OpenAICompat).to receive(:new).and_return(fake_provider)
+      expect(fake_provider).to receive(:understand_video).and_return({ "success" => true, "analysis" => "ok" })
+
+      result = described_class.new(config).understand_video(
+        video_base64: "encoded", mime_type: "video/mp4"
+      )
+      expect(result["success"]).to be true
+    end
   end
 
   describe "video provider routing" do

@@ -1773,4 +1773,114 @@ RSpec.describe Clacky::AgentConfig do
       expect(state["model"]).to eq("claude-haiku")
     end
   end
+
+  describe "video understanding primary model" do
+    let(:video_anchor) do
+      {
+        "type"        => "default",
+        "provider_id" => "openclacky",
+        "model"       => "oc-gpt-6.3-astra",
+        "base_url"    => "https://api.openclacky.com",
+        "api_key"     => "clacky-test"
+      }
+    end
+
+    let(:text_anchor) do
+      {
+        "type"        => "default",
+        "provider_id" => "openclacky",
+        "model"       => "oc-kimi-k3",
+        "base_url"    => "https://api.openclacky.com",
+        "api_key"     => "clacky-test"
+      }
+    end
+
+    it "uses the primary model as the video reader when it declares video support" do
+      config = described_class.new(models: [video_anchor, { "type" => "video_understanding", "mode" => "auto" }])
+
+      entry = config.effective_media_entry("video_understanding")
+      expect(entry["model"]).to eq("oc-gpt-6.3-astra")
+      expect(entry["type"]).to eq("video_understanding")
+      expect(entry["auto_injected"]).to be true
+      expect(entry["primary"]).to be true
+
+      state = config.media_state("video_understanding")
+      expect(state["source"]).to eq("auto")
+      expect(state["configured"]).to be true
+      expect(state["primary"]).to be true
+      expect(state["model"]).to eq("oc-gpt-6.3-astra")
+    end
+
+    it "skips the primary path when the model does not declare video support" do
+      config = described_class.new(models: [text_anchor, { "type" => "video_understanding", "mode" => "auto" }])
+
+      entry = config.effective_media_entry("video_understanding")
+      expect(entry.nil? || !entry["primary"]).to be true
+      expect(config.media_state("video_understanding")["primary"]).to be false
+    end
+
+    it "keeps an explicit custom video sidecar" do
+      custom = {
+        "type"     => "video_understanding",
+        "mode"     => "custom",
+        "model"    => "my-video-model",
+        "base_url" => "https://video.example.com/v1",
+        "api_key"  => "sk-custom"
+      }
+      config = described_class.new(models: [video_anchor, custom])
+
+      entry = config.effective_media_entry("video_understanding")
+      expect(entry["model"]).to eq("my-video-model")
+      expect(entry["base_url"]).to eq("https://video.example.com/v1")
+      expect(entry["primary"]).to be_nil
+
+      state = config.media_state("video_understanding")
+      expect(state["source"]).to eq("custom")
+      expect(state["primary"]).to be false
+    end
+
+    it "stays off when the video sidecar is explicitly disabled" do
+      config = described_class.new(models: [video_anchor, { "type" => "video_understanding", "mode" => "off" }])
+
+      expect(config.effective_media_entry("video_understanding")).to be_nil
+      state = config.media_state("video_understanding")
+      expect(state["source"]).to eq("off")
+      expect(state["primary"]).to be false
+    end
+
+    it "honors an explicit auto model override instead of the primary model" do
+      config = described_class.new(models: [
+        video_anchor,
+        { "type" => "video_understanding", "mode" => "auto", "model" => "oc-sidecar-video" }
+      ])
+      allow(Clacky::Providers).to receive(:media_models)
+        .with("openclacky", "video_understanding").and_return(["oc-sidecar-video"])
+
+      entry = config.effective_media_entry("video_understanding")
+      expect(entry["model"]).to eq("oc-sidecar-video")
+      expect(entry["primary"]).to be_nil
+      expect(config.media_state("video_understanding")["primary"]).to be false
+    end
+
+    it "reports video support only for models that opt in" do
+      video_config = described_class.new(models: [video_anchor])
+      text_config = described_class.new(models: [text_anchor])
+
+      expect(video_config.current_model_supports?(:video)).to be true
+      expect(text_config.current_model_supports?(:video)).to be false
+      expect(text_config.current_model_supports?(:vision)).to be true
+    end
+
+    it "treats an undeclared custom model as not supporting video" do
+      custom = {
+        "type"     => "default",
+        "model"    => "my-local-model",
+        "base_url" => "http://localhost:8000/v1",
+        "api_key"  => "local"
+      }
+      config = described_class.new(models: [custom])
+
+      expect(config.current_model_supports?(:video)).to be false
+    end
+  end
 end

@@ -187,7 +187,14 @@ module Clacky
           # Legacy alias still sent by sessions created before the rename.
           "dsk-deepseek-flash"      => { "vision" => true }.freeze,
           "dsk-deepseek-v4-pro"     => { "vision" => false }.freeze,
-          "oc-glm-5.3"              => { "vision" => false }.freeze
+          "oc-glm-5.3"              => { "vision" => false }.freeze,
+          # Native video understanding (opt-in, see OPT_IN_CAPABILITIES).
+          # GPT-6.3 Astra reads video through the Responses API video_read
+          # tool in client-execution mode; the Gemini aliases go through the
+          # chat/completions image_url path already used by the sidecar.
+          "oc-gpt-6.3-astra"        => { "video" => "responses" }.freeze,
+          "or-gemini-3-8-flash"     => { "video" => true }.freeze,
+          "or-gemini-3-1-pro"       => { "video" => true }.freeze
         }.freeze,
         # Bedrock GPT models (abs-gpt-*) are served through the OpenAI
         # Responses API — their Chat Completions endpoint rejects function
@@ -773,6 +780,12 @@ module Clacky
     # Sidecar `type` values: capability configs that are not chat models.
     SIDECAR_KINDS = (MEDIA_KINDS + ["ocr"]).freeze
 
+    # Capabilities that must be declared explicitly to count as supported.
+    # Unlike :vision (assumed supported so custom gateways keep working),
+    # native video understanding needs a dedicated ffmpeg + multi-round
+    # protocol, so an undeclared model must report false.
+    OPT_IN_CAPABILITIES = %w[video].freeze
+
     # Platform routing aliases tag an upstream model id with the gateway route
     # that serves it. The tag says nothing about the model's family, so callers
     # strip it before matching on the upstream id.
@@ -1315,22 +1328,38 @@ module Clacky
 
       # Check if a provider+model supports a capability.
       # Unknown provider / missing capability declaration → returns true
-      # (conservative default: assume supported unless we explicitly say otherwise).
+      # (conservative default: assume supported unless we explicitly say otherwise),
+      # except for OPT_IN_CAPABILITIES which default to false.
       # This keeps custom base_urls working and avoids over-aggressive downgrades.
       #
       # @param provider_id [String] The provider identifier
       # @param capability [String, Symbol] The capability name (e.g. :vision, "vision")
       # @param model_name [String, nil] Optional specific model name
-      # @return [Boolean] true unless the preset explicitly says false
+      # @return [Boolean] true unless the preset explicitly says false (or the
+      #   capability is opt-in and not declared)
       def supports?(provider_id, capability, model_name: nil)
-        preset = PRESETS[provider_id]
-        return true unless preset
-
         key = capability.to_s
+        default = OPT_IN_CAPABILITIES.include?(key) ? false : true
+
+        preset = PRESETS[provider_id]
+        return default unless preset
+
         caps = capabilities(provider_id, model_name: model_name)
-        # When the capability is not declared at either level, default to true.
-        return true unless caps.key?(key)
+        # When the capability is not declared at either level, use the default.
+        return default unless caps.key?(key)
         caps[key] != false
+      end
+
+      # Video understanding transport declared for a provider+model.
+      # Returns "responses" for the OpenAI Responses video_read protocol,
+      # "chat" for the OpenAI-compatible chat/completions image_url path, or
+      # nil when the model does not read video itself.
+      def video_protocol(provider_id, model_name: nil)
+        caps = capabilities(provider_id, model_name: model_name)
+        case caps["video"]
+        when "responses" then "responses"
+        when true then "chat"
+        end
       end
 
       # True when the preset declares native DeepSeek web tools (search + fetch).
