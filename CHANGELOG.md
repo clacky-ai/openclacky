@@ -4,6 +4,53 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.31] - 2026-12-18
+
+### Added
+- Queue group chat messages instead of interrupting: when several people write in an IM group at once, each message waits its turn and answers back on its own message
+- Drive the desktop by element and window rather than screen coordinates: read the accessibility tree, click a named button and type into a named field, on macOS and Windows alike
+- Answer knowledge recall from 400-character passages, and allow two passages per document, so the answering sentence is no longer buried behind the opening of a long entry
+- Search the whole knowledge base from the panel filter, with the folder each hit lives in shown on its row
+- Drag folders to reorder them inside the knowledge panel
+- Let a video-capable primary model read the video itself instead of handing it to the sidecar; the settings page marks the sidecar fields read-only when that happens
+- Carry a pinned sub-model from the new-session card into the session, so the first task already runs on it
+- Take the markdown editor fullscreen, and drag its split divider to resize the panes
+- Read an assistant reply aloud from its action bar
+- Remember the hidden workspace tree per session, with its own icon in the toolbar
+- Show a loading row in the Open With menu while the system looks up available apps
+- Serve oc-gpt-6.3-astra and abs-gpt-6.3-astra, and bring back the abs-gpt-6.2 Astra, Sol and Luna aliases
+
+### Improved
+- Explain what each tab on the profile panel controls, and label them in Chinese by default
+- Greet a new session with your own name
+- Show a hover time and copy bar under assistant replies, and refine the message actions
+- Match a knowledge question as a whole phrase rather than two-character fragments, and show why a row matched
+- Compress a video before the sidecar reads it, and give the sidecar more time
+- Show a plain explanation when a one-shot call returns a server error
+- Localize the test result shown for a secondary model
+- Give OCR a realistic time estimate and drop a timeout warning it could never reach
+- Strip the channel sender prefix from questions typed into the knowledge stats box
+- Keep agent-only notices out of the text a channel user sees
+
+### Fixed
+- Render inbound IM messages live in the Web UI instead of waiting for a session switch (#785 - @chengoak)
+- Stop a detached optimistic bubble from swallowing the live messages that arrive after it
+- Match a Chinese topic filter in the knowledge panel again by decoding query values as UTF-8
+- Expand a recall hit into the passage that matched instead of the whole document, and show a short excerpt centred on the match
+- Keep the parser's notice out of entries imported into the knowledge base
+- Colour the answer verdicts so a right and a wrong answer no longer look alike
+- Judge recall answers with a fresh semantic call, and align the grading wording with that judge
+- Close only the top-most dialog on Escape, and keep the code editor above extension dialogs
+- Stack the shared confirm dialog above extension dialogs
+- Keep the access-key dialog usable when you are locked out
+- Preserve a session's last activity time after it is restored
+- Fall back between skill agent profiles, and restore the brand skill frontmatter so its agent setting takes effect
+- Pick the browser flag that matches the installed chrome-devtools-mcp, so page routing keeps working on older builds
+
+### More
+- Remove the product-help built-in skill
+- Stop the test suite from loading fiddle when the macOS computer-use specs are skipped
+
 ## [1.5.30] - 2026-12-11
 
 ### Added
