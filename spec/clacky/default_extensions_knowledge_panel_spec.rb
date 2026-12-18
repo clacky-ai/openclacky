@@ -581,8 +581,22 @@ RSpec.describe "Knowledge management (store writes + API)" do
       end
       let(:server) { double("server").tap { |s| s.instance_variable_set(:@agent_config, config) } }
 
-      def answer_with(text)
-        allow(Clacky::Client).to receive(:new).and_return(double("client", send_message: text))
+      # The answer comes from the first call and the verdict from the second;
+      # both share one stubbed client, which hands the replies out in order.
+      def answer_with(text, verdict: nil)
+        judge = if verdict.is_a?(String) || verdict.is_a?(Exception)
+                  verdict
+                else
+                  JSON.generate(verdict || { missing: [], violated: [] })
+                end
+        replies = [text, judge]
+        client = double("client")
+        allow(client).to receive(:send_message) do
+          reply = replies.shift
+          raise reply if reply.is_a?(Exception)
+          reply
+        end
+        allow(Clacky::Client).to receive(:new).and_return(client)
       end
 
       before do
@@ -612,7 +626,8 @@ RSpec.describe "Knowledge management (store writes + API)" do
       end
 
       it "fails a reply that invents a fact listed as forbidden" do
-        answer_with("林鸿超是中央参议员，1913 年当选。")
+        answer_with("林鸿超是中央参议员，1913 年当选。",
+                    verdict: { "missing" => ["众议院议员"], "violated" => ["中央参议员"] })
 
         _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
         expect(data).to include("correct" => 0, "wrong" => 1)
@@ -621,17 +636,41 @@ RSpec.describe "Knowledge management (store writes + API)" do
       end
 
       it "fails a reply that leaves out the required fact" do
-        answer_with("林鸿超是福建永定人。")
+        answer_with("林鸿超是福建永定人。", verdict: { "missing" => ["1883"], "violated" => [] })
 
         _, data = call(:post, "/cases/grade", body: { "indexes" => [1] }, http_server: server)
         expect(data["results"].first).to include("verdict" => "wrong", "missing" => ["1883"])
       end
 
-      it "ignores punctuation and traditional characters when matching" do
-        answer_with("林鴻超曾任「中央眾議院議員」。")
+      it "trusts the judge when a forbidden phrase is mentioned only to deny it" do
+        answer_with("林鸿超曾任众议院议员，并非中央参议员。")
 
         _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
-        expect(data["results"].first).to include("verdict" => "correct", "missing" => [])
+        expect(data["results"].first).to include("verdict" => "correct", "violated" => [], "missing" => [])
+      end
+
+      it "drops terms the judge returns that the question never declared" do
+        answer_with("林鸿超曾任众议院议员。",
+                    verdict: { "missing" => ["2000"], "violated" => ["参议院"] })
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
+        expect(data["results"].first).to include("verdict" => "correct", "missing" => [], "violated" => [])
+      end
+
+      it "marks a row as an error when the verdict is not readable" do
+        answer_with("林鸿超是福建永定人。", verdict: "sorry, I cannot help with that")
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
+        expect(data).to include("correct" => 0, "wrong" => 0, "failed" => 1)
+        expect(data["results"].first).to include("verdict" => "error")
+      end
+
+      it "marks a row as an error when the judge call fails" do
+        answer_with("林鸿超是福建永定人。", verdict: RuntimeError.new("boom"))
+
+        _, data = call(:post, "/cases/grade", body: { "indexes" => [0] }, http_server: server)
+        expect(data).to include("correct" => 0, "wrong" => 0, "failed" => 1)
+        expect(data["results"].first).to include("verdict" => "error", "error" => "boom")
       end
 
       it "leaves a question with no rules unchecked instead of calling the model" do

@@ -239,9 +239,12 @@ class KnowledgeExt < Clacky::ApiExtension
   # POST /api/ext/knowledge/cases/grade  body: { indexes?: [0, 3, …] }
   # Recall only proves the right document came back; a grounded model can still
   # answer «中央参议员» when the entry says otherwise. This asks the question
-  # with the same passages the agent would have been given, then checks the
-  # reply against must (facts it has to state) and forbid (facts it must not
-  # state). One model call per question, so the panel sends batches.
+  # with the same passages the agent would have been given, then hands the
+  # reply to a fresh model call that judges it against must (facts it has to
+  # state) and forbid (facts it must not state). The judge sees only the
+  # question, the reply and the rules — no passages — so a phrase mentioned
+  # only to deny it is not mistaken for one stated as fact. Two calls per
+  # question, so the panel sends batches.
   post "/cases/grade", timeout: 120 do
     store = Clacky::Knowledge.store
     cases = store.recall_cases
@@ -273,9 +276,20 @@ class KnowledgeExt < Clacky::ApiExtension
       end
 
       answer = result["text"].to_s
-      flat = fold_answer(answer)
-      missing = must.reject { |t| flat.include?(fold_answer(t)) }
-      violated = forbid.select { |t| flat.include?(fold_answer(t)) }
+      verdict = call_llm(verdict_prompt(q, answer, must, forbid), max_tokens: 1000)
+      unless verdict["success"]
+        if verdict["error_type"] == "not_configured"
+          error!("No chat model is configured.", status: 422, error_type: "llm_not_configured")
+        end
+        next { index: i, q: q, verdict: "error", missing: [], violated: [], error: verdict["error"] }
+      end
+
+      missing, violated = parse_verdict(verdict["text"].to_s, must, forbid)
+      if missing.nil?
+        next { index: i, q: q, verdict: "error", missing: [], violated: [],
+               error: "unreadable verdict" }
+      end
+
       {
         index: i, q: q, answer: answer,
         verdict: missing.empty? && violated.empty? ? "correct" : "wrong",
@@ -321,13 +335,59 @@ class KnowledgeExt < Clacky::ApiExtension
     wanted.map { |i| i.to_i }.select { |i| i >= 0 && i < size }.uniq
   end
 
-  # The reply may come back in traditional characters, wrapped in quotes or
-  # split by a line break; folding those away keeps a correct answer from
-  # failing on punctuation alone.
-  private def fold_answer(text)
-    Clacky::Knowledge::T2S.convert(text.to_s)
-                        .gsub(/[\s\u3000]+/, "")
-                        .gsub(/[「」『』“”‘’"'`（）()【】\[\]{}，。、；：！？,.;:!?·—－…~]/, "")
+  # Judging is a separate, context-free call: the judge sees only the question,
+  # the reply and the rules — never the passages the reply was built from — so
+  # it has to read what the reply actually says, and a phrase mentioned only to
+  # deny it is not taken for one stated as fact.
+  private def verdict_prompt(question, answer, must, forbid)
+    bullets = lambda { |list| list.empty? ? "(none)" : list.map { |t| "- #{t}" }.join("\n") }
+    <<~MD.strip
+      Below is a question, the answer a model gave to it, and the rules for
+      grading that answer.
+
+      Question:
+      #{question}
+
+      Answer:
+      #{answer}
+
+      must (facts the answer has to state):
+      #{bullets.call(must)}
+
+      forbid (phrases the answer must not state as fact):
+      #{bullets.call(forbid)}
+
+      Judge only the answer itself:
+      - missing: entries of must the answer does not actually state. Denying,
+        doubting or quoting the rule itself does not count as stating it.
+      - violated: entries of forbid the answer states as fact. Mentioning one
+        only to deny it — "no X", "not X", "X has not been found" — does not
+        count as stating it.
+
+      Reply with JSON only, no prose and no code fence:
+      {"missing": ["..."], "violated": ["..."]}
+      Copy each entry exactly as written above; use an empty array when none apply.
+    MD
+  end
+
+  # The model returns the two lists as JSON, possibly wrapped in a code fence.
+  # Anything that fails to parse is an error rather than a guess, and only
+  # terms the question itself declared may come back: the model cannot invent
+  # a phrase and have it reported. nil means unreadable.
+  private def parse_verdict(text, must, forbid)
+    body = text.to_s.strip.sub(/\A```(?:json)?\s*/i, "").sub(/\s*```\z/, "")
+    start = body.index("{")
+    finish = body.rindex("}")
+    return nil unless start && finish && finish > start
+
+    data = JSON.parse(body[start..finish])
+    return nil unless data.is_a?(Hash)
+
+    missing = must & Array(data["missing"]).map { |t| t.to_s.strip }
+    violated = forbid & Array(data["violated"]).map { |t| t.to_s.strip }
+    [missing, violated]
+  rescue JSON::ParserError
+    nil
   end
 
   # An expected entry may be written as a path, a path without ".md", an id or
