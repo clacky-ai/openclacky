@@ -709,6 +709,8 @@ RSpec.describe Clacky::ModelPricing do
     
     context "with GPT-6.2 (Bedrock Global CRIS)" do
       it "resolves both aliases without stealing the 6.1 / 6.0 ids" do
+        expect(described_class.normalize_model_name("abs-gpt-6.3-astra")).to eq("gpt-6.3-astra")
+        expect(described_class.normalize_model_name("global.openai.gpt-6.3-astra")).to eq("gpt-6.3-astra")
         expect(described_class.normalize_model_name("abs-gpt-6.2-astra")).to eq("gpt-6.2-astra")
         expect(described_class.normalize_model_name("global.openai.gpt-6.2-sol")).to eq("gpt-6.2-sol")
         expect(described_class.normalize_model_name("abs-gpt-6-astra")).to eq("gpt-6-astra")

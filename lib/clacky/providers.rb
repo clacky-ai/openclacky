@@ -56,7 +56,11 @@ module Clacky
           "or-gemini-4-hydrogen",
           "or-gemini-4-argon",
           "or-gemini-3-1-pro",
-          "or-gemini-3-8-flash"
+          "or-gemini-3-8-flash",
+          "abs-gpt-6.3-astra",
+          "abs-gpt-6.2-astra",
+          "abs-gpt-6.2-sol",
+          "abs-gpt-6-luna"
         ],
         # Image generation models served by the openclacky platform
         # gateway. The gateway exposes a standard OpenAI-compatible
@@ -219,6 +223,9 @@ module Clacky
           "abs-claude-opus-4-8"   => "abs-claude-haiku-5-5",
           "abs-claude-sonnet-5-5" => "abs-claude-haiku-5-5",
           "abs-claude-sonnet-5"   => "abs-claude-haiku-5-5",
+          "abs-gpt-6.3-astra"     => "abs-gpt-6-luna",
+          "abs-gpt-6.2-astra"     => "abs-gpt-6-luna",
+          "abs-gpt-6.2-sol"       => "abs-gpt-6-luna",
           "oc-gpt-6.3-astra"      => "oc-gpt-6-luna",
           "oc-gpt-6.2-astra"      => "oc-gpt-6-luna",
           "oc-gpt-6.2-sol"        => "oc-gpt-6-luna",

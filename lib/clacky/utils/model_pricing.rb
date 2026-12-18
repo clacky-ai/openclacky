@@ -898,6 +898,27 @@ module Clacky
         }
       },
 
+      # GPT-6.3 Astra via Bedrock's OpenAI-compatible endpoint (Global CRIS).
+      # Same card as 6.2 Astra, tiered at 272K upstream (200K here, same
+      # over-estimation caveat as the other GPT-6 SKUs). Source: Bedrock
+      # model card, llm_proxy bedrock_openai pricing.
+      "gpt-6.3-astra" => {
+        input: {
+          default: 8.00,
+          over_200k: 16.00
+        },
+        output: {
+          default: 40.00,
+          over_200k: 60.00
+        },
+        cache: {
+          write_default: 10.00,
+          write_over_200k: 20.00,
+          read_default: 0.40,
+          read_over_200k: 0.80
+        }
+      },
+
       # GPT-6.2 Astra / Sol via Bedrock's OpenAI-compatible endpoint (Global
       # CRIS). Same 272K breakpoint and 200K–272K over-estimation caveat as
       # the GPT-6 SKUs below. USD per 1M tokens, source: llm_proxy
@@ -1767,6 +1788,8 @@ module Clacky
         # rules would otherwise miss them. GPT-5.6 additionally accepts the
         # "-pro" suffix (priced identically to the base tier). Batch ids
         # (":batch") stay unmatched - they bill at half price.
+        when /^(?:abs-|us\.openai\.|global\.openai\.|openai\/)?gpt-?6[.-]?3[.-]?astra$/i
+          "gpt-6.3-astra"
         when /^(?:abs-|us\.openai\.|global\.openai\.|openai\/)?gpt-?6[.-]?2[.-]?astra$/i
           "gpt-6.2-astra"
         when %r{^(?:abs-|us\.openai\.|global\.openai\.|openai/)?gpt-?6[\.-]?2[\.-]?sol(-pro)?$}i
