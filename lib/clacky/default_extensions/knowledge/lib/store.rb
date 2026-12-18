@@ -190,7 +190,7 @@ module Clacky
       # A case is a hash with "q" plus optional grading fields:
       #   expect  entry paths / ids / titles that must appear in the top-k hits
       #   must    facts the answer has to contain (checked at answer level)
-      #   forbid  phrases that must never appear (hard failure)
+      #   forbid  phrases the answer must not state as fact
       #   type    free-form label, e.g. 直答 / 易混淆 / 无答案
       # A bare string is still accepted and stored as a question-only case.
       MAX_CASES = 500
