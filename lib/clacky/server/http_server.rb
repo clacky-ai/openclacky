@@ -9809,7 +9809,7 @@ module Clacky
         # Register session atomically with a fully-built agent so no concurrent
         # caller ever sees agent=nil for this session. The duplicate-restore guard
         # is handled upstream by SessionRegistry#ensure via @restoring.
-        @registry.create(session_id: original_id)
+        @registry.create(session_id: original_id, updated_at: session_last_activity(session_data))
         @registry.with_session(original_id) do |s|
           s[:agent]      = agent
           s[:ui]         = ui
@@ -9817,6 +9817,18 @@ module Clacky
         end
 
         original_id
+      end
+
+      # Last real activity recorded on disk, used as the registry's activity
+      # clock when a session is restored for viewing. Legacy sessions without
+      # updated_at fall back to created_at, then to now.
+      private def session_last_activity(session_data)
+        stamp = session_data[:updated_at] || session_data[:created_at]
+        return Time.now if stamp.nil?
+
+        stamp.is_a?(Time) ? stamp : Time.parse(stamp.to_s)
+      rescue ArgumentError, TypeError
+        Time.now
       end
 
       # Build an IdleCompressionTimer for a session.
