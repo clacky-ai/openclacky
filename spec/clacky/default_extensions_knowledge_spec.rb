@@ -10,7 +10,12 @@ require File.join(KNOWLEDGE_EXT_DIR, "tools/kb_read")
 RSpec.describe "Knowledge default extension" do
   let(:root) { Dir.mktmpdir }
 
-  before { Clacky::Knowledge.root = root }
+  before do
+    Clacky::Knowledge.root = root
+    # Keep extension data (agent_settings.yml) inside the temp dir so loading
+    # the hook file never touches the real ~/.clacky/ext-data.
+    stub_const("Clacky::ExtensionLoader::DATA_DIR", File.join(root, "ext-data"))
+  end
   after do
     Clacky::Knowledge.root = nil
     FileUtils.remove_entry(root) if Dir.exist?(root)
@@ -83,6 +88,14 @@ RSpec.describe "Knowledge default extension" do
       expect(prompt).to include("这个问题和知识库无关，我无法回答", "This question is outside the knowledge base")
       expect(prompt.index("{{#if tools_restricted}}")).to be < prompt.index("这个问题和知识库无关，我无法回答")
       expect(prompt).not_to include("answer from general knowledge only if helpful", "suggest what you can help with instead")
+      # Follow-up suggestions go through ask_user, which stays whitelisted in
+      # restricted mode; refusals and empty answers must not ask.
+      expect(prompt).to include("Follow-up questions:", "ask_user", "2-3", "Do not call", "tools_restricted")
+      expect(prompt.index("Follow-up questions:")).to be < prompt.index("{{#if tools_restricted}}")
+      # The follow-up rule must apply to every grounded reply, and the shared
+      # prompt stays domain-neutral (no example-specific nouns).
+      expect(prompt).to include("short answers included", "earlier turn")
+      expect(prompt).not_to include("器物")
       panel = result.panels.find { |p| p.ext_id == "knowledge" }
       expect(panel.id).to eq("kb")
       expect(Array(panel.spec["attach"])).to be_empty
@@ -91,6 +104,34 @@ RSpec.describe "Knowledge default extension" do
       expect(view).to include('mount("sidebar.nav.bottom"', "order: 110", 'registerWorkspace(WS_ID')
     ensure
       FileUtils.remove_entry(tmp)
+    end
+  end
+
+  describe "follow-up question whitelist" do
+    it "keeps ask_user in the restricted tool set the settings API stores" do
+      expect(Clacky::Knowledge::RESTRICTED_TOOLS).to eq(%w[kb_search kb_read ask_user])
+      handler = File.read(File.join(KNOWLEDGE_EXT_DIR, "api/handler.rb"))
+      expect(handler).to include('"tools_allow" => Clacky::Knowledge::RESTRICTED_TOOLS')
+    end
+
+    it "adds ask_user to a whitelist stored by an older version" do
+      Clacky::ExtensionLoader.save_agent_settings(
+        "knowledge", "agents" => { "knowledge" => { "tools_allow" => %w[kb_search kb_read] } }
+      )
+
+      expect(Clacky::Knowledge.migrate_restricted_tools!).to be true
+      expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]["tools_allow"])
+        .to eq(%w[kb_search kb_read ask_user])
+    end
+
+    it "is idempotent and leaves unrestricted installs alone" do
+      expect(Clacky::Knowledge.migrate_restricted_tools!).to be false
+      expect(Clacky::ExtensionLoader.agent_settings("knowledge")).to eq({})
+
+      Clacky::ExtensionLoader.save_agent_settings(
+        "knowledge", "agents" => { "knowledge" => { "tools_allow" => %w[kb_search kb_read ask_user] } }
+      )
+      expect(Clacky::Knowledge.migrate_restricted_tools!).to be false
     end
   end
 

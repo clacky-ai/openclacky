@@ -156,6 +156,7 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
       allow(channel_ui).to receive(:update_message_context)
       allow(channel_ui).to receive(:interrupt_task)
       allow(channel_ui).to receive(:start_task)
+      allow(channel_ui).to receive(:show_queued_input_started)
       allow(agent).to receive(:enqueue_input) do |content, **opts|
         enqueued << [content, opts]
         1
@@ -198,13 +199,15 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
       manager.send(:route_message, adapter, group_event)
 
       expect(channel_ui).to have_received(:discard_queued_card).with("p1")
+      expect(channel_ui).to have_received(:start_task)
       expect(runs).to eq([:task])
     end
 
-    it "rejects the enqueue and discards the card when the session turned idle before enqueueing" do
+    it "reuses the prepared card instead of closing it when the session stopped running before enqueueing" do
       card = { progress_id: "p1", chat_id: "chat-1", message_id: "m1", chat_type: :group }
       allow(channel_ui).to receive(:prepare_queued_card) do
-        registry.with_session("s") { |s| s[:status] = :idle }
+        # The running task settled (e.g. ask_user awaiting feedback) mid-route.
+        registry.with_session("s") { |s| s[:status] = :awaiting_feedback }
         card
       end
       allow(manager).to receive(:ensure_channel_ui_subscribed)
@@ -213,7 +216,32 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
       manager.send(:route_message, adapter, group_event)
 
       expect(agent).not_to have_received(:enqueue_input)
+      expect(channel_ui).not_to have_received(:discard_queued_card)
+      expect(channel_ui).not_to have_received(:start_task)
+      expect(channel_ui).to have_received(:show_queued_input_started).with({}, channel_context: card)
+      expect(interrupts).to be_empty
+      expect(runs).to eq([:task])
+    end
+
+    it "closes the prepared card and interrupts when the session is running again by the time the card is reused" do
+      card = { progress_id: "p1", chat_id: "chat-1", message_id: "m1", chat_type: :group }
+      allow(channel_ui).to receive(:prepare_queued_card).and_return(card)
+      # The enqueue sees a non-running status, then the session turns running
+      # again before route_message reaches its running branch.
+      allow(agent).to receive(:enqueue_input) do
+        registry.with_session("s") { |s| s[:status] = :running }
+        raise "status flipped"
+      end
+      allow(manager).to receive(:ensure_channel_ui_subscribed)
+      allow(agent).to receive(:run)
+
+      manager.send(:route_message, adapter, group_event)
+
       expect(channel_ui).to have_received(:discard_queued_card).with("p1")
+      expect(channel_ui).to have_received(:interrupt_task)
+      expect(channel_ui).to have_received(:start_task)
+      expect(channel_ui).not_to have_received(:show_queued_input_started)
+      expect(interrupts).to eq(["s"])
       expect(runs).to eq([:task])
     end
 

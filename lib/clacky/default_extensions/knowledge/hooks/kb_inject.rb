@@ -10,6 +10,8 @@ require_relative "../lib/knowledge"
 # Loaded once at process start: create entries/ so there is an obvious place
 # to drop documents — no kb.yml needed.
 Clacky::Knowledge.store.ensure_dirs!
+# Add ask_user to whitelists stored by older versions (idempotent).
+Clacky::Knowledge.migrate_restricted_tools!
 
 Clacky::ExtensionHookRegistry.add do |user_input, agent, context|
   begin

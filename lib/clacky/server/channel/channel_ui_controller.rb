@@ -54,6 +54,7 @@ module Clacky
         @progress_state           = nil
         @progress_history         = []
         @chat_type                = event[:chat_type]
+        @user_id                  = event[:user_id]
         @queued_cards             = {}
       end
 
@@ -68,6 +69,7 @@ module Clacky
           @message_id = event[:message_id]
           @chat_id    = event[:chat_id] if event[:chat_id]
           @chat_type  = event[:chat_type] if event[:chat_type]
+          @user_id    = event[:user_id] if event[:user_id]
         end
       end
 
@@ -96,7 +98,8 @@ module Clacky
           progress_id: progress_id,
           chat_id: chat_id,
           message_id: event[:message_id],
-          chat_type: event[:chat_type]
+          chat_type: event[:chat_type],
+          user_id: event[:user_id]
         }
         @mutex.synchronize { @queued_cards[progress_id] = card }
         card
@@ -171,7 +174,12 @@ module Clacky
             @chat_id = chat_id
             @message_id = message_id if message_id
             @chat_type = chat_type if chat_type
+            @user_id = ctx[:user_id]
           end
+        else
+          # No context means the owner is unknown; drop the previous user so
+          # the question card falls back to chat-wide expiry.
+          @mutex.synchronize { @user_id = nil }
         end
 
         card = ctx[:progress_id] ? take_queued_card(ctx[:progress_id]) : nil
@@ -181,6 +189,7 @@ module Clacky
             @chat_id = card[:chat_id]
             @message_id = card[:message_id] if card[:message_id]
             @chat_type = card[:chat_type] if card[:chat_type]
+            @user_id = card[:user_id]
           end
         end
         if card
@@ -398,9 +407,10 @@ module Clacky
         adapter = @adapter_resolver.call
         return false unless adapter.respond_to?(:send_questions)
 
-        chat_id, message_id, chat_type = @mutex.synchronize { [@chat_id, @message_id, @chat_type] }
+        chat_id, message_id, chat_type, user_id = @mutex.synchronize { [@chat_id, @message_id, @chat_type, @user_id] }
         options = { context: context, reply_to: message_id }
         options[:chat_type] = chat_type if chat_type
+        options[:user_id] = user_id if user_id
         !adapter.send_questions(chat_id, questions, **options).nil?
       rescue StandardError => e
         Clacky::Logger.warn("[ChannelUI] send_questions failed", platform: @platform, error: e)

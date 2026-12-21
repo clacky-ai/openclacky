@@ -589,6 +589,27 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Bot do
       expect(click(untouched)[:text]).to eq("Hotpot")
     end
 
+    it "keeps another member's card when only one member answers by typing" do
+      bot.send_questions("oc_group", questions, chat_type: :group, user_id: "ou_a")
+      card_a = card_token
+      bot.send_questions("oc_group", questions, chat_type: :group, user_id: "ou_b")
+      card_b = card_token
+
+      bot.forget_question_cards("oc_group", user_id: "ou_b")
+
+      expect(click(card_b)[:reply][:toast][:type]).to eq("warning")
+      expect(click(card_a)[:text]).to eq("Hotpot")
+    end
+
+    it "clears cards without an owner even when a user_id is given" do
+      bot.send_questions("oc_group", questions)
+      ownerless = card_token
+
+      bot.forget_question_cards("oc_group", user_id: "ou_b")
+
+      expect(click(ownerless)[:reply][:toast][:type]).to eq("warning")
+    end
+
     it "forgets a card whose send failed so a later click cannot answer it" do
       allow(bot).to receive(:post) do |path, payload, params: {}|
         sent << [path, payload, params]

@@ -71,7 +71,7 @@ module Clacky
           QUESTION_CARD_TOKEN_KEY = "question_card"
           QUESTION_CARD_LIMIT = 50
           ProgressCardSession = Struct.new(:card_id, :sequence, :closed, :mutex, :process_panel)
-          QuestionCardSession = Struct.new(:token, :chat_id, :questions, :context, :answers, :selections, :chat_type)
+          QuestionCardSession = Struct.new(:token, :chat_id, :questions, :context, :answers, :selections, :chat_type, :user_id)
 
           def initialize(app_id:, app_secret:, domain: DEFAULT_DOMAIN)
             @app_id = app_id
@@ -193,11 +193,11 @@ module Clacky
           # Returns nil when the questions need interactions the card cannot
           # express, so the caller can fall back to plain text.
           # @return [Hash, nil] Response with :message_id
-          def send_questions(chat_id, questions, context: nil, reply_to: nil, chat_type: nil)
+          def send_questions(chat_id, questions, context: nil, reply_to: nil, chat_type: nil, user_id: nil)
             return nil unless question_card_supported?(questions)
 
             selections = questions.map { |q| q[:recommended] ? [q[:recommended]] : [] }
-            session = QuestionCardSession.new(SecureRandom.hex(8), chat_id, questions, context.to_s, {}, selections, chat_type)
+            session = QuestionCardSession.new(SecureRandom.hex(8), chat_id, questions, context.to_s, {}, selections, chat_type, user_id)
             payload = {
               receive_id: chat_id,
               msg_type: "interactive",
@@ -245,10 +245,16 @@ module Clacky
 
           # Drop the pending question cards of a chat: the user answered by
           # typing, so a later click on those buttons must not answer again.
+          # With user_id only that user's cards go, so one member typing in a
+          # group does not kill another member's card. Cards without an owner
+          # (or a nil user_id) still clear the whole chat.
           # @return [void]
-          def forget_question_cards(chat_id)
+          def forget_question_cards(chat_id, user_id: nil)
             @question_cards_mutex.synchronize do
-              @question_cards.delete_if { |_, session| session.chat_id == chat_id }
+              @question_cards.delete_if do |_, session|
+                session.chat_id == chat_id &&
+                  (user_id.nil? || session.user_id.nil? || session.user_id == user_id)
+              end
             end
           end
 

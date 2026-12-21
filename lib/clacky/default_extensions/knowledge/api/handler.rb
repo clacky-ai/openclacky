@@ -142,8 +142,9 @@ class KnowledgeExt < Clacky::ApiExtension
   # GET /api/ext/knowledge/settings
   # `allow_all_tools` mirrors the owner switch: on (the default) leaves the
   # Knowledge Base agent with every tool, memory and skills; off pins it to
-  # kb_search / kb_read. Rendered as the positive switch so "on" reads as the
-  # normal state; the whitelist itself is still stored as a `tools_allow` entry.
+  # the kb tools plus ask_user (follow-up questions). Rendered as the positive
+  # switch so "on" reads as the normal state; the whitelist itself is still
+  # stored as a `tools_allow` entry.
   get "/settings" do
     json(allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?)
   end
@@ -158,7 +159,7 @@ class KnowledgeExt < Clacky::ApiExtension
 
     Clacky::ExtensionLoader.save_agent_settings(
       "knowledge",
-      allow_all ? {} : { "agents" => { "knowledge" => { "tools_allow" => %w[kb_search kb_read] } } }
+      allow_all ? {} : { "agents" => { "knowledge" => { "tools_allow" => Clacky::Knowledge::RESTRICTED_TOOLS } } }
     )
     json(allow_all_tools: allow_all)
   end

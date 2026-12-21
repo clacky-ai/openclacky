@@ -9598,12 +9598,13 @@ module Clacky
               web_ui = s[:ui]
               awaiting = run_result.is_a?(Hash) && run_result[:awaiting_user_feedback]
               # Channel-queued (group chat) messages keep draining after every
-              # outcome — success, error or /stop — so one person's failure or
-              # interruption cannot strand everyone else's queued question.
+              # outcome — success, error, /stop or awaiting feedback — so one
+              # person's failure, interruption or open ask_user card cannot
+              # strand everyone else's queued question.
               # Web entries keep their existing semantics: drained only when the
               # task completed successfully.
               completed = Agent.task_completed?(run_result)
-              if !awaiting && agent.respond_to?(:take_pending_channel_input)
+              if agent.respond_to?(:take_pending_channel_input)
                 channel_pending = agent.take_pending_channel_input
                 pending = channel_pending if channel_pending
               end

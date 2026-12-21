@@ -81,11 +81,23 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
     end
   end
 
+  describe "#send_questions" do
+    it "forwards the sender user_id to the bot so the card is owner-scoped" do
+      expect(bot).to receive(:send_questions)
+        .with("oc_chat", [{ question: "Q?", options: ["A"] }], context: "ctx", reply_to: "om_1", chat_type: :group, user_id: "ou_a")
+        .and_return(message_id: "om_card")
+
+      expect(adapter.send_questions("oc_chat", [{ question: "Q?", options: ["A"] }],
+                                    context: "ctx", reply_to: "om_1", chat_type: :group, user_id: "ou_a"))
+        .to eq(message_id: "om_card")
+    end
+  end
+
   describe "#handle_message_event" do
     let(:message) { { type: :message, platform: :feishu, chat_id: "oc_chat", user_id: "ou_user", text: "Sushi", chat_type: :direct } }
 
-    it "forgets the pending cards of the chat so its buttons cannot answer again" do
-      expect(bot).to receive(:forget_question_cards).with("oc_chat")
+    it "forgets the sender's pending cards so their buttons cannot answer again" do
+      expect(bot).to receive(:forget_question_cards).with("oc_chat", user_id: "ou_user")
 
       adapter.handle_message_event(message)
 

@@ -795,9 +795,18 @@ module Clacky
           break
         end
 
-        # Show assistant message if there's content before tool calls
+        # Show assistant message if there's content before tool calls. Text
+        # emitted alongside a feedback tool (ask_user) is the user-facing
+        # answer, not interim narration: send it as a final message so IM
+        # channels render it as a reply card instead of folding it into the
+        # progress message.
         if response[:content] && !response[:content].empty?
-          emit_assistant_message(response[:content], reasoning_content: response[:reasoning_content], interim: true, created_at: response[:created_at])
+          awaiting_reply = Array(response[:tool_calls]).any? do |call|
+            call_name = call.is_a?(Hash) ? (call[:name] || call["name"]) : nil
+            Clacky::Tools::AskUser.feedback_tool?(call_name)
+          end
+          emit_assistant_message(response[:content], reasoning_content: response[:reasoning_content],
+                                 interim: !awaiting_reply, created_at: response[:created_at])
         end
 
         # Show token usage after assistant message (or immediately if no message).

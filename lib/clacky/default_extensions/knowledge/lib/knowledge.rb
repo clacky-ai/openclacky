@@ -32,6 +32,10 @@ module Clacky
     # and the whole chunk.
     EXCERPT_CHARS = 160
     EXCERPT_LEAD = 20
+    AGENT_ID = "knowledge"
+    # Tools the owner switch pins the agent to when "allow all tools" is
+    # off. ask_user stays in so the agent can offer follow-up questions.
+    RESTRICTED_TOOLS = %w[kb_search kb_read ask_user].freeze
     @mutex = Mutex.new
 
     class << self
@@ -110,7 +114,24 @@ module Clacky
         Array(hits).select { |h| Index.relevant?(question, h) }
       end
 
-      AGENT_ID = "knowledge"
+      # Installs that restricted the agent before ask_user joined the
+      # whitelist still carry the old two-tool list. Append what is missing
+      # and save; no-op for unrestricted installs and on every later start.
+      def migrate_restricted_tools!
+        settings = Clacky::ExtensionLoader.agent_settings(AGENT_ID)
+        agent = settings["agents"].is_a?(Hash) ? settings["agents"][AGENT_ID] : nil
+        return false unless agent.is_a?(Hash)
+        allow = agent["tools_allow"]
+        return false unless allow.is_a?(Array)
+        missing = RESTRICTED_TOOLS - allow
+        return false if missing.empty?
+        agent["tools_allow"] = allow + missing
+        Clacky::ExtensionLoader.save_agent_settings(AGENT_ID, settings)
+        true
+      rescue StandardError => e
+        Clacky::Logger.warn("knowledge.migrate_restricted_tools_failed", error: e) if defined?(Clacky::Logger)
+        false
+      end
 
       # Only the knowledge agent recalls automatically; subagents never do.
       # Making it the default agent in Settings › General is how it covers

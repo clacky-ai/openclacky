@@ -130,8 +130,8 @@ module Clacky
 
           # Send ask_user questions as a card with one button per option.
           # @return [Hash, nil] nil when the card cannot express the questions
-          def send_questions(chat_id, questions, context: nil, reply_to: nil, chat_type: nil)
-            @bot.send_questions(chat_id, questions, context: context, reply_to: reply_to, chat_type: chat_type)
+          def send_questions(chat_id, questions, context: nil, reply_to: nil, chat_type: nil, user_id: nil)
+            @bot.send_questions(chat_id, questions, context: context, reply_to: reply_to, chat_type: chat_type, user_id: user_id)
           end
 
           # Start a native CardKit session for task progress.
@@ -249,9 +249,10 @@ module Clacky
               return
             end
 
-            # The user is answering by typing, so pending card buttons must not
-            # be able to answer a second time.
-            @bot.forget_question_cards(event[:chat_id])
+            # The user is answering by typing, so their pending card buttons
+            # must not be able to answer a second time. Scoped to the sender so
+            # one member typing in a group does not drop another's card.
+            @bot.forget_question_cards(event[:chat_id], user_id: event[:user_id])
 
             # Download images and attach as file hashes
             image_files = []

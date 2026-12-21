@@ -595,7 +595,7 @@ RSpec.describe Clacky::Channel::ChannelUIController do
         allow(a).to receive(:send_text)
       end
     end
-    let(:group_event) { event.merge(chat_type: :group) }
+    let(:group_event) { event.merge(chat_type: :group, user_id: "ou_1") }
     let(:controller) do
       described_class.new(group_event, -> { progress_adapter }, -> { @status_enabled }, -> { @process_enabled }, -> { @cards_enabled })
     end
@@ -604,7 +604,7 @@ RSpec.describe Clacky::Channel::ChannelUIController do
       card = controller.prepare_queued_card(group_event)
 
       expect(sends).to eq([["chat_1", Clacky::I18n.translations("channel.progress.queued"), "msg_1", :queued]])
-      expect(card).to eq(progress_id: "queued_1", chat_id: "chat_1", message_id: "msg_1", chat_type: :group)
+      expect(card).to eq(progress_id: "queued_1", chat_id: "chat_1", message_id: "msg_1", chat_type: :group, user_id: "ou_1")
     end
 
     it "returns nil when progress cards are disabled" do
@@ -654,18 +654,41 @@ RSpec.describe Clacky::Channel::ChannelUIController do
       expect(updates).to eq([["chat_1", "queued_1", progress_text("task_interrupted"), :interrupted]])
     end
 
-    it "passes chat_type to interactive question cards in group chats" do
-      asked = []
-      allow(progress_adapter).to receive(:send_questions) do |chat_id, questions, context:, reply_to:, chat_type:|
-        asked << chat_id
-      end
-      allow(progress_adapter).to receive(:respond_to?).with(:send_questions).and_return(true)
+    it "passes chat_type and the sender user_id to interactive question cards in group chats" do
+      allow(progress_adapter).to receive(:respond_to?).and_return(true)
+      allow(progress_adapter).to receive(:send_questions)
       questions = [{ question: "Pick one?", options: ["A", "B"] }]
 
       controller.send(:send_questions, questions, "")
 
-      expect(asked).to eq(["chat_1"])
-      expect(progress_adapter).to have_received(:send_questions).with("chat_1", questions, context: "", reply_to: "msg_1", chat_type: :group)
+      expect(progress_adapter).to have_received(:send_questions)
+        .with("chat_1", questions, context: "", reply_to: "msg_1", chat_type: :group, user_id: "ou_1")
+    end
+
+    it "omits user_id when the sender is unknown" do
+      allow(progress_adapter).to receive(:respond_to?).and_return(true)
+      allow(progress_adapter).to receive(:send_questions)
+      questions = [{ question: "Pick one?", options: ["A", "B"] }]
+      unknown = described_class.new(event.merge(chat_type: :group), -> { progress_adapter }, -> { @status_enabled }, -> { @process_enabled }, -> { @cards_enabled })
+
+      unknown.send(:send_questions, questions, "")
+
+      expect(progress_adapter).to have_received(:send_questions)
+        .with("chat_1", questions, context: "", reply_to: "msg_1", chat_type: :group)
+    end
+
+    it "restores the queued sender's user_id for question cards started from the queue" do
+      allow(progress_adapter).to receive(:respond_to?).and_return(true)
+      allow(progress_adapter).to receive(:send_questions)
+      first  = controller.prepare_queued_card(group_event.merge(user_id: "u1"))
+      second = controller.prepare_queued_card(group_event.merge(user_id: "u2"))
+      questions = [{ question: "Pick one?", options: ["A", "B"] }]
+
+      controller.show_queued_input_started({}, channel_context: second)
+      controller.send(:send_questions, questions, "")
+
+      expect(progress_adapter).to have_received(:send_questions)
+        .with("chat_1", questions, context: "", reply_to: "msg_1", chat_type: :group, user_id: "u2")
     end
   end
 end
