@@ -177,6 +177,37 @@ RSpec.describe Clacky::Server::HttpServer, "provider OAuth login" do
 
       expect(payload).to include("ok" => false, "status" => "expired")
     end
+
+    it "surfaces a terminal error status and drops the flow" do
+      flow_id = open_flow
+      allow(flow).to receive(:poll).and_return(
+        Clacky::OAuth::DeviceFlow::Poll.new(:error, nil, "error", "login fail")
+      )
+
+      server.send(:api_oauth_poll, request(body: { "flow_id" => flow_id }), response)
+
+      expect(payload).to include("ok" => false, "status" => "error", "error" => "login fail")
+
+      allow(flow).to receive(:poll).and_return(Clacky::OAuth::DeviceFlow::Poll.new(:pending, nil, nil, nil))
+      server.send(:api_oauth_poll, request(body: { "flow_id" => flow_id }), response)
+
+      expect(payload["status"]).to eq("expired")
+    end
+
+    it "forwards the PKCE code verifier captured at start" do
+      allow(flow).to receive(:start).and_return(
+        Clacky::OAuth::DeviceFlow::Start.new("USER-1", "USER-1", "https://account.minimaxi.com/verify", "https://account.minimaxi.com/verify", 900, 3, "verifier-1")
+      )
+      server.send(:api_oauth_start, request(body: { "provider_id" => "minimax" }), response)
+      flow_id = payload["flow_id"]
+      expect(flow).to receive(:poll).with("USER-1", code_verifier: "verifier-1").and_return(
+        Clacky::OAuth::DeviceFlow::Poll.new(:pending, nil, "authorization_pending", nil)
+      )
+
+      server.send(:api_oauth_poll, request(body: { "flow_id" => flow_id }), response)
+
+      expect(payload).to include("status" => "pending")
+    end
   end
 
   describe "POST /api/config/oauth/probe" do
@@ -250,6 +281,15 @@ RSpec.describe Clacky::Server::HttpServer, "provider OAuth login" do
       stub_probe(500, "oops")
 
       server.send(:api_oauth_probe, request(body: { "provider_id" => "kimi" }), response)
+
+      expect(payload).to include("subscription" => "unknown")
+    end
+
+    it "reports unknown for MiniMax because login already requires a plan" do
+      token_manager.save("access_token" => "at-1", "expires_in" => 3600)
+      expect(Clacky::OAuth::Http).not_to receive(:request)
+
+      server.send(:api_oauth_probe, request(body: { "provider_id" => "minimax" }), response)
 
       expect(payload).to include("subscription" => "unknown")
     end

@@ -432,7 +432,37 @@ module Clacky
           "MiniMax-M3"         => { "vision" => true }.freeze
         }.freeze,
         "default_ocr_model" => "MiniMax-M3.1-Flash",
-        "website_url" => "https://platform.minimax.io/"
+        "website_url" => "https://platform.minimax.io/",
+        # Subscription login (OAuth device authorization grant) for the
+        # MiniMax coding plan. Credentials live in
+        # ~/.clacky/oauth/minimax-token-plan.json, never in config.yml.
+        # Protocol verified against MiniMax's own CLI and OpenClaw's MiniMax
+        # provider: PKCE S256 + state on /oauth2/device/code, user_code +
+        # code_verifier polling on /oauth2/token, and millisecond expiry and
+        # interval fields. CN only for now (matching Kimi's OAuth support).
+        # The subscription endpoint speaks anthropic-messages at /anthropic
+        # while the PAYG endpoint uses openai-completions at /v1 — same model
+        # ids on both, so routing must key off base_url, not model name.
+        "oauth" => {
+          "flow"                      => "device_code",
+          "client_id"                 => "659cf4c1-615c-45f6-a5f6-4bf15eb476e5",
+          "scope"                     => "openid profile coding_plan",
+          "pkce"                      => true,
+          "auth_host"                 => "https://account.minimaxi.com",
+          "device_authorization_path" => "/oauth2/device/code",
+          "token_path"                => "/oauth2/token",
+          "poll_code_field"           => "user_code",
+          "interval_ms"               => true,
+          "storage"                   => "minimax-token-plan",
+          # MiniMax only authorizes OAuth for accounts that already have an
+          # active plan, so there is no logged-in-but-unsubscribed state to
+          # probe; subscription_probe is intentionally omitted.
+          "plan_url"                  => "https://platform.minimaxi.com/subscribe/token-plan",
+          "base_url"                  => "https://api.minimaxi.com/anthropic",
+          "api"                       => "anthropic-messages",
+          "default_model"             => "MiniMax-M3.1-Flash",
+          "models"                    => ["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3"].freeze
+        }.freeze
       }.freeze,
 
       "openrouter" => {
@@ -925,7 +955,7 @@ module Clacky
       # @param user_override [String, nil] Explicit user-selected API format,
       #   wins over all preset resolution when present
       # @return [String, nil] The API type (e.g. "anthropic-messages")
-      def api_type_for_model(provider_id, model_name, user_override: nil)
+      def api_type_for_model(provider_id, model_name, user_override: nil, base_url: nil)
         return user_override unless user_override.nil? || user_override.to_s.strip.empty?
 
         preset = PRESETS[provider_id]
@@ -945,11 +975,24 @@ module Clacky
         end
 
         # A subscription endpoint speaks a different protocol than the same
-        # vendor's pay-per-token endpoint, and its model aliases exist only
-        # there — so the alias alone identifies the route.
+        # vendor's pay-per-token endpoint, and their model ids can overlap
+        # (MiniMax), so base_url is the reliable discriminator when present.
+        # When base_url is omitted (older callers), fall back to model-name
+        # matching for aliases that exist only on the subscription endpoint.
         oauth = preset["oauth"]
-        if oauth.is_a?(Hash) && model_name && Array(oauth["models"]).include?(model_name.to_s)
-          return oauth["api"] || preset["api"]
+        if oauth.is_a?(Hash)
+          oauth_endpoint = oauth["base_url"].to_s.chomp("/")
+          normalized_base = base_url.to_s.chomp("/")
+          if normalized_base.empty?
+            oauth_models = Array(oauth["models"])
+            preset_models = Array(preset["models"])
+            if model_name && oauth_models.include?(model_name.to_s) && !preset_models.include?(model_name.to_s)
+              return oauth["api"] || preset["api"]
+            end
+          elsif !oauth_endpoint.empty? &&
+                (normalized_base == oauth_endpoint || normalized_base.start_with?("#{oauth_endpoint}/"))
+            return oauth["api"] || preset["api"]
+          end
         end
 
         preset["api"]

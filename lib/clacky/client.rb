@@ -56,7 +56,7 @@ module Clacky
       # cache_control byte-for-byte) without any change to user YAML.
       effective_api_format = api_format
       effective_api_format ||= "anthropic-messages" if anthropic_format
-      resolved_type = Providers.api_type_for_model(provider_id, @model, user_override: effective_api_format)
+      resolved_type = Providers.api_type_for_model(provider_id, @model, user_override: effective_api_format, base_url: @base_url)
       @use_anthropic_format = resolved_type == "anthropic-messages"
       @use_responses_format = resolved_type == "openai-responses"
 

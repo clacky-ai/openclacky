@@ -3,6 +3,7 @@
 require "json"
 require "uri"
 require_relative "http"
+require_relative "expiry"
 require_relative "device_identity"
 require_relative "credential_store"
 
@@ -92,10 +93,8 @@ module Clacky
 
         response = @requester.call(
           "POST",
-          "#{auth_host}/api/oauth/token",
-          DeviceIdentity.headers(@config["device_headers"], home: @home)
-                         .merge("Content-Type" => "application/x-www-form-urlencoded",
-                                "Accept" => "application/json"),
+          token_url,
+          request_headers,
           URI.encode_www_form(
             "client_id"     => client_id,
             "grant_type"    => "refresh_token",
@@ -104,7 +103,7 @@ module Clacky
         )
         data = Http.parse_json(response)
 
-        unless response.status == 200 && data["access_token"]
+        if refresh_rejected?(response, data)
           Clacky::Logger.warn("[oauth] token refresh rejected", provider: @provider_key, status: response.status)
           return nil
         end
@@ -118,8 +117,8 @@ module Clacky
       end
 
       private def build_grant(data, previous: nil)
-        expires_in = data["expires_in"].to_i
         now = @clock.call
+        expires_in = Expiry.seconds(data, now: now) || 0
         grant = {
           "access_token" => data["access_token"].to_s,
           "expires_in"   => expires_in,
@@ -161,6 +160,33 @@ module Clacky
       rescue CredentialStore::Error => e
         Clacky::Logger.warn("[oauth] unreadable credential", provider: @provider_key, error: e.message)
         nil
+      end
+
+      private def refresh_rejected?(response, data)
+        return true unless response.status == 200 && data["access_token"].to_s != ""
+        return true if data["status"].to_s == "error"
+
+        base_resp = data["base_resp"]
+        return true if base_resp.is_a?(Hash) && base_resp.key?("status_code") && base_resp["status_code"].to_i != 0
+
+        false
+      end
+
+      private def request_headers
+        headers = {}
+        device_headers = @config["device_headers"]
+        if device_headers.is_a?(Hash) && !device_headers.empty?
+          headers = DeviceIdentity.headers(device_headers, home: @home)
+        end
+        headers.merge(
+          "Content-Type" => "application/x-www-form-urlencoded",
+          "Accept" => "application/json"
+        )
+      end
+
+      private def token_url
+        path = @config["token_path"] || "/api/oauth/token"
+        "#{auth_host}#{path}"
       end
 
       private def auth_host
