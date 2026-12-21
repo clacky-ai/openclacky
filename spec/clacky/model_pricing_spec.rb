@@ -755,16 +755,16 @@ RSpec.describe Clacky::ModelPricing do
         expect(result[:cost]).to be_within(0.0001).of(2.32)
       end
 
-      it "bills the platform aliases 1.2x list through the Bedrock lane" do
+      it "bills the platform aliases 1.12x list through the Bedrock lane" do
         usage = { prompt_tokens: 100_000, completion_tokens: 100_000 }
 
         # $0.20 in + $1.00 out at list.
         expect(described_class.calculate_cost(model: "abs-gpt-6.2-sol", usage: usage)[:cost])
-          .to be_within(0.0001).of(1.44)
+          .to be_within(0.0001).of(1.344)
         # $0.80 in + $4.00 out at list.
         expect(described_class.calculate_cost(model: "abs-gpt-6.2-astra", usage: usage)[:cost])
-          .to be_within(0.0001).of(5.76)
-        expect(described_class.markup_rate("abs-gpt-6.2-astra")).to eq(1.2)
+          .to be_within(0.0001).of(5.376)
+        expect(described_class.markup_rate("abs-gpt-6.2-astra")).to eq(1.12)
         expect(described_class.markup_rate("gpt-6.2-astra")).to eq(1.0)
       end
     end
@@ -802,17 +802,17 @@ RSpec.describe Clacky::ModelPricing do
         expect(result[:source]).to eq(:price)
       end
 
-      it "bills the platform alias 1.2x list through the Bedrock lane" do
+      it "bills the platform alias 1.12x list through the Bedrock lane" do
         usage = { prompt_tokens: 100_000, completion_tokens: 100_000 }
 
         # $0.20 in + $1.00 out at list, marked up by the gateway's Bedrock GPT lane.
         result = described_class.calculate_cost(model: "abs-gpt-6.1-sol", usage: usage)
-        expect(result[:cost]).to be_within(0.0001).of(1.44)
+        expect(result[:cost]).to be_within(0.0001).of(1.344)
       end
 
       it "matches the abs-gpt family only" do
-        expect(described_class.markup_rate("abs-gpt-6.1-sol")).to eq(1.2)
-        expect(described_class.markup_rate("abs-gpt-6.1-luna")).to eq(1.2)
+        expect(described_class.markup_rate("abs-gpt-6.1-sol")).to eq(1.12)
+        expect(described_class.markup_rate("abs-gpt-6.1-luna")).to eq(1.12)
         expect(described_class.markup_rate("gpt-6.1-sol")).to eq(1.0)
         expect(described_class.markup_rate("global.openai.gpt-6.1-sol")).to eq(1.0)
         expect(described_class.markup_rate("abs-claude-sonnet-5")).to eq(1.0)

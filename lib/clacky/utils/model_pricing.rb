@@ -1440,13 +1440,13 @@ module Clacky
     ].freeze
 
     # Lanes sold above the rates in PRICING_TABLE. Bedrock GPT is the only
-    # one: it bills at OpenAI list (Global CRIS carries no premium), so its
-    # 20% is a pricing decision on top of the standard 5% processing fee -
+    # one: Global CRIS bills at OpenAI list plus an AWS 6.6% fee, so the
+    # standard 5% would sell below cost. 12% keeps roughly 4.8% margin -
     # mirrored by bedrockOpenAIMarkup in llm_proxy. BYOK callers hit Bedrock
     # under their own account and keep the list price, so only the "abs-"
     # alias matches.
     MARKUP_RULES = [
-      { match: /\Aabs-gpt-/, rate: 1.2 }
+      { match: /\Aabs-gpt-/, rate: 1.12 }
     ].freeze
 
     class << self

@@ -176,9 +176,9 @@ RSpec.describe Clacky::Server::ModelPrices do
       it "applies the Bedrock markup instead of a discount" do
         result = described_class.build("abs-gpt-6.1-sol")
 
-        # $2 in / $10 out at list, billed at 1.2x by the Bedrock GPT lane.
+        # $2 in / $10 out at list, billed at 1.12x by the Bedrock GPT lane.
         expect(result[:prices]["abs-gpt-6.1-sol"]).to eq(
-          in: 2.4, out: 12.0, ratio: (2.4 + 12.0) / base_total
+          in: 2.24, out: 11.2, ratio: (2.24 + 11.2) / base_total
         )
         expect(result[:prices]["abs-gpt-6.1-sol"]).not_to have_key(:discount)
       end
