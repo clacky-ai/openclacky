@@ -1496,19 +1496,20 @@ module Clacky
     # and "or-*" aliases exist only on the platform side, so their rules stay
     # narrower than the BYOK ids leaning on the same list price.
     #
+    # The gateway owns the live list (modelPromoRuleSpecs in promo.go) and
+    # publishes it on GET /model-promos; Server::ModelPromos copies that metadata
+    # into server_promos= so the picker and cost estimates follow the server.
+    # This table is only the offline fallback (no gateway response /
+    # non-platform endpoints), so keep it aligned with those gateway rules.
+    #
     # Rates follow what the ciyuan upstream bills us. Claude (cc-max group)
     # costs 0.368x of list and Grok 4.7 (grok group) about 0.086x, so both
     # carry a deep cut; Kimi K3 (self-hosted tier) costs 0.6x and covers 10%,
     # while GLM still arrives at 0.8x under its own group and covers only 5%.
-    # Those four are "channel" discounts: they exist because a third-party
-    # channel serves the model below list, which is what the picker tooltip
-    # tells the user. The "or-*" lane is different - it is Google's own Vertex
-    # endpoint, billed at list, and its 20% launch promo lives in the
-    # gateway's VERTEX_DISCOUNT knob, which this table cannot read, so the two
-    # are kept in sync by hand. Vertex promos carry reason "promo" so the UI
-    # explains them as a limited-time offer instead of claiming the model is
-    # served through a third party.
-    # The gateway mirrors this list - see seriesDiscount in llm_proxy.
+    # Those four are "channel" discounts. The "or-*" lane is Google's own
+    # Vertex endpoint, billed at list, so its promo carries reason "promo"
+    # and the UI explains it as a limited-time offer instead of claiming the
+    # model is served through a third party.
     DISCOUNT_RULES = [
       { match: /\Aabs-claude-/,      rate: 0.50, reason: "channel" }, # Claude via ciyuan cc-max - 50% off
       { match: /\Aoc-glm-/,          rate: 0.95, reason: "channel" }, # GLM via ciyuan glm - 5% off
@@ -1529,6 +1530,21 @@ module Clacky
     ].freeze
 
     class << self
+      # Promotion metadata pushed from the gateway's GET /models. When set it
+      # is authoritative: models missing from the map carry no promotion, and
+      # DISCOUNT_RULES is used only as an offline fallback (nil).
+      def server_promos=(promos)
+        @server_promos = promos.nil? ? nil : normalize_server_promos(promos)
+      end
+
+      def server_promos
+        @server_promos
+      end
+
+      def clear_server_promos
+        @server_promos = nil
+      end
+
       # Matching promotion for a model alias, or nil when none applies.
       #   rate   - multiplier applied to the list price
       #   reason - "channel" when a third-party channel feeds the model below
@@ -1537,8 +1553,42 @@ module Clacky
         name = model.to_s.downcase
         return nil if name.empty?
 
+        unless @server_promos.nil?
+          promo = @server_promos[name]
+          return promo ? promo_to_discount_info(promo) : nil
+        end
+
         rule = DISCOUNT_RULES.find { |r| r[:match].match?(name) }
         rule ? { rate: rule[:rate], reason: rule[:reason] } : nil
+      end
+
+      def normalize_server_promos(promos)
+        normalized = {}
+        promos.each do |key, raw|
+          next unless raw.is_a?(Hash)
+          rate = (raw[:rate] || raw["rate"]).to_f
+          next unless rate.finite?
+          next if rate <= 0.0 || rate > 1.0
+
+          reason = (raw[:reason] || raw["reason"]).to_s.downcase == "channel" ? "channel" : "promo"
+          item = { rate: rate, reason: reason }
+          ends_at = raw[:ends_at] || raw["ends_at"]
+          item[:ends_at] = ends_at.to_s unless ends_at.to_s.empty?
+          starts_at = raw[:starts_at] || raw["starts_at"]
+          item[:starts_at] = starts_at.to_s unless starts_at.to_s.empty?
+          normalized[key.to_s.downcase] = item
+        end
+        normalized
+      end
+
+      def promo_to_discount_info(promo)
+        info = {
+          rate: promo[:rate].to_f,
+          reason: promo[:reason] || "promo"
+        }
+        info[:ends_at] = promo[:ends_at] if promo[:ends_at]
+        info[:starts_at] = promo[:starts_at] if promo[:starts_at]
+        info
       end
 
       # Multiplier applied to the final price for a model alias: 1.0 when no

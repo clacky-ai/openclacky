@@ -24,6 +24,7 @@ require_relative "dir_picker"
 require_relative "preview"
 require_relative "web_ui_controller"
 require_relative "model_prices"
+require_relative "models_client"
 require_relative "scheduler"
 require_relative "../work/service"
 require_relative "../brand_config"
@@ -758,7 +759,10 @@ module Clacky
         when ["GET",    "/api/skills"]         then api_list_skills(res)
         when ["GET",    "/api/agents"]         then api_list_agents(res)
         when ["GET",    "/api/config"]        then api_get_config(req, res)
-        when ["GET",    "/api/model_prices"]  then json_response(res, 200, Clacky::Server::ModelPrices.build(req.query["models"]))
+        when ["GET", "/api/model_prices"]
+          promos = Clacky::Server::ModelPromos.fetch
+          Clacky::ModelPricing.server_promos = promos
+          json_response(res, 200, Clacky::Server::ModelPrices.build(req.query["models"], promos: promos))
         when ["GET",    "/api/config/settings"]  then api_get_settings(res)
         when ["GET",    "/api/exchange-rate"]    then api_exchange_rate(req, res)
         when ["PATCH",  "/api/config/settings"]  then api_update_settings(req, res)
@@ -2341,67 +2345,8 @@ module Clacky
         json_response(res, 200, { ok: false, code: "unexpected_error", params: { message: e.message } })
       end
 
-      # Shared model-list fetch: GET <base_url>/models with Bearer auth. Used
-      # by the media preflight (POST /api/config/media/test) and model
-      # discovery (POST /api/config/models/list).
-      #
-      # Returns { ok: true, ids: [...] } when the endpoint answered — ids is []
-      # when the body exposes no model ids — or { ok: false, message: "...",
-      # code: "...", params: {...} } on network / auth / HTTP failures. The
-      # English message stays for /api/config/models/list; the media test
-      # endpoints only consume code/params so the UI can localize them.
-      private def fetch_remote_model_ids(base_url:, api_key:)
-        url = "#{base_url.chomp("/")}/models"
-        conn = Faraday.new(url: url) do |f|
-          f.options.timeout      = 10
-          f.options.open_timeout = 5
-        end
-
-        response =
-          begin
-            conn.get do |req|
-              req.headers["Authorization"] = "Bearer #{api_key}"
-              req.headers["Accept"]        = "application/json"
-            end
-          rescue Faraday::Error => e
-            return { ok: false, message: "Network error: #{e.message}",
-                     code: "network_error", params: { message: e.message } }
-          end
-
-        case response.status
-        when 401, 403
-          return { ok: false, message: "Authentication failed (HTTP #{response.status}). Check API key.",
-                   code: "auth_failed", params: { status: response.status } }
-        when 404
-          return { ok: false, message: "Endpoint not found at #{url}. Check Base URL.",
-                   code: "endpoint_not_found", params: { url: url } }
-        end
-
-        unless response.success?
-          body_text = response.body.to_s[0, 200]
-          return { ok: false, message: "HTTP #{response.status}: #{body_text}",
-                   code: "http_error", params: { status: response.status, message: body_text } }
-        end
-
-        body = JSON.parse(response.body) rescue nil
-        # Elements are usually {"id"=>...} hashes, but some gateways serve
-        # plain string arrays; `String#[]` would be a substring search there,
-        # so dispatch on type and drop entries without a usable id.
-        ids =
-          if body.is_a?(Hash) && body["data"].is_a?(Array)
-            body["data"].map { |m| m.is_a?(Hash) ? m["id"].to_s : m.to_s }
-          elsif body.is_a?(Array)
-            body.map { |m| m.is_a?(Hash) ? m["id"].to_s : m.to_s }
-          else
-            []
-          end
-        ids = ids.reject(&:empty?)
-
-        { ok: true, ids: ids }
-      end
-
       private def preflight_media_endpoint(base_url:, api_key:, model:)
-        fetch = fetch_remote_model_ids(base_url: base_url, api_key: api_key)
+        fetch = Clacky::Server::ModelsClient.model_ids(base_url: base_url, api_key: api_key)
         unless fetch[:ok]
           return { ok: false, code: fetch[:code], params: fetch[:params] }
         end
@@ -7894,7 +7839,7 @@ module Clacky
         api_format = normalize_api_format(body["api_format"])
         return json_response(res, 422, { error: "invalid api_format" }) if api_format == :invalid
 
-        result = fetch_remote_model_ids(base_url: base_url, api_key: api_key)
+        result = Clacky::Server::ModelsClient.model_ids(base_url: base_url, api_key: api_key)
         return json_response(res, 200, { ok: false, message: result[:message] }) unless result[:ok]
 
         models  = result[:ids]

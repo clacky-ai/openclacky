@@ -210,6 +210,38 @@ RSpec.describe Clacky::Server::ModelPrices do
       end
     end
 
+    context "with gateway promo metadata" do
+      it "uses the server rate instead of the local discount rule" do
+        promos = { "abs-claude-sonnet-5" => { rate: 0.4, reason: "promo" } }
+        result = described_class.build("abs-claude-sonnet-5", promos: promos)
+
+        expect(result[:prices]["abs-claude-sonnet-5"]).to eq(
+          in: 0.8, out: 4.0, ratio: (0.8 + 4.0) / 12.0,
+          discount: { rate: 0.4, reason: "promo" }
+        )
+      end
+
+      it "removes a local discount when the gateway omits the model" do
+        result = described_class.build("abs-claude-sonnet-5", promos: {})
+
+        expect(result[:prices]["abs-claude-sonnet-5"]).to eq(in: 2.0, out: 10.0, ratio: 1.0)
+      end
+
+      it "keeps lane markup for server promos" do
+        promos = { "abs-gpt-6.1-sol" => { rate: 0.5, reason: "promo" } }
+        discounted = described_class.build("abs-gpt-6.1-sol", promos: promos)
+        expect(discounted[:prices]["abs-gpt-6.1-sol"][:in]).to eq(1.12)
+        expect(discounted[:prices]["abs-gpt-6.1-sol"][:out]).to eq(5.6)
+      end
+
+      it "ignores malformed promo entries" do
+        promos = { "abs-claude-sonnet-5" => { rate: 2.0, reason: "promo" } }
+        result = described_class.build("abs-claude-sonnet-5", promos: promos)
+
+        expect(result[:prices]["abs-claude-sonnet-5"]).to eq(in: 2.0, out: 10.0, ratio: 1.0)
+      end
+    end
+
     context "with DeepSeek time-of-day tiers" do
       let(:peak_time)     { Time.utc(2026, 8, 17, 2, 0, 0) }  # 02:00 UTC -> peak
       let(:off_peak_time) { Time.utc(2026, 8, 17, 5, 0, 0) }  # 05:00 UTC -> off-peak

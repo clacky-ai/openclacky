@@ -1837,6 +1837,41 @@ RSpec.describe Clacky::ModelPricing do
     end
   end
 
+  describe "server-controlled promos" do
+    after { described_class.clear_server_promos }
+
+    let(:usage) { { prompt_tokens: 1_000_000, completion_tokens: 1_000_000 } }
+
+    it "uses the server rate over the built-in discount rules" do
+      described_class.server_promos = { "abs-claude-sonnet-5" => { rate: 0.4, reason: "promo" } }
+
+      info = described_class.discount_info("abs-claude-sonnet-5")
+      expect(info).to eq(rate: 0.4, reason: "promo")
+      expect(described_class.calculate_cost(model: "abs-claude-sonnet-5", usage: usage)[:cost]).to be_within(1e-9).of(4.8)
+    end
+
+    it "treats the server map as authoritative when a model is missing" do
+      described_class.server_promos = {}
+
+      expect(described_class.discount_info("abs-claude-sonnet-5")).to be_nil
+      expect(described_class.calculate_cost(model: "abs-claude-sonnet-5", usage: usage)[:cost]).to be_within(1e-9).of(12.0)
+    end
+
+    it "ignores invalid server rates" do
+      described_class.server_promos = { "oc-kimi-k3" => { rate: 0.0, reason: "promo" } }
+
+      expect(described_class.discount_info("oc-kimi-k3")).to be_nil
+    end
+
+    it "falls back to the built-in rules when promos are nil" do
+      described_class.server_promos = {}
+      expect(described_class.discount_info("abs-claude-sonnet-5")).to be_nil
+
+      described_class.server_promos = nil
+      expect(described_class.discount_info("abs-claude-sonnet-5")).to eq(rate: 0.5, reason: "channel")
+    end
+  end
+
   # Guards against accidentally billing unrelated model names at a
   # neighbouring model's rate — the anchored ^...$ regex in normalize_model_name
   # should reject fuzzy matches and fall through to nil (cost=N/A).
