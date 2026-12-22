@@ -7,8 +7,8 @@ require "clacky/server/model_prices"
 RSpec.describe Clacky::Server::ModelPrices do
   let(:panel_models) do
     %w[
-      abs-claude-fable-5-2 abs-claude-fable-5-1 abs-claude-fable-5 abs-claude-opus-5 abs-claude-opus-4-8 abs-claude-opus-4-7
-      abs-claude-opus-4-6 abs-claude-sonnet-5-5 abs-claude-sonnet-5 abs-claude-sonnet-4-6 abs-claude-sonnet-4-5
+      abs-claude-fable-5-2 abs-claude-fable-5-1 abs-claude-fable-5 abs-claude-opus-5-6 abs-claude-opus-5 abs-claude-opus-4-8 abs-claude-opus-4-7
+      abs-claude-opus-4-6 abs-claude-sonnet-5-6 abs-claude-sonnet-5-5 abs-claude-sonnet-5 abs-claude-sonnet-4-6 abs-claude-sonnet-4-5
       abs-claude-haiku-4-5 dsk-deepseek-v4-pro dsk-deepseek-v4-flash
       or-gemini-4-argon or-gemini-3-1-pro or-gemini-3-8-flash or-gemini-3-6-flash or-gemini-3-7-flash or-gemini-3-5-flash
     ]
@@ -82,6 +82,17 @@ RSpec.describe Clacky::Server::ModelPrices do
         )
         expect(result[:prices]["abs-claude-fable-5"]).to eq(
           in: 5.0, out: 25.0, ratio: (5.0 + 25.0) / base_total, discount: { rate: 0.5, reason: "channel" }
+        )
+      end
+
+      it "prices Opus 5.6 and Sonnet 5.6 off their new cards" do
+        result = described_class.build("abs-claude-opus-5-6,abs-claude-sonnet-5-6")
+
+        expect(result[:prices]["abs-claude-opus-5-6"]).to eq(
+          in: 2.0, out: 10.0, ratio: (2.0 + 10.0) / base_total, discount: { rate: 0.5, reason: "channel" }
+        )
+        expect(result[:prices]["abs-claude-sonnet-5-6"]).to eq(
+          in: 1.0, out: 5.0, ratio: (1.0 + 5.0) / base_total, discount: { rate: 0.5, reason: "channel" }
         )
       end
 

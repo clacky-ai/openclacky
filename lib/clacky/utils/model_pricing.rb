@@ -94,6 +94,24 @@ module Clacky
         }
       },
 
+      # Claude Sonnet 5.6 (2026) — same $2/$10 card as Sonnet 5.5: $2.50 cache
+      # write, $0.10 cache read. Own key so the dash-form alias never falls
+      # through to the Sonnet 5 branch below.
+      "claude-sonnet-5.6" => {
+        input: {
+          default: 2.00,               # $2/MTok, same for all tiers
+          over_200k: 2.00
+        },
+        output: {
+          default: 10.00,              # $10/MTok, same for all tiers
+          over_200k: 10.00
+        },
+        cache: {
+          write: 2.50,                 # $2.50/MTok cache write (5min TTL)
+          read: 0.10                   # $0.10/MTok cache read — 0.05x base input
+        }
+      },
+
       "claude-opus-5.5" => {
         input: {
           default: 4.00,               # $4/MTok, same for all tiers
@@ -106,6 +124,24 @@ module Clacky
         cache: {
           write: 5.00,                 # $5/MTok cache write (5min TTL)
           read: 0.20                   # $0.20/MTok cache read — 0.05x base input, not the usual 0.1x
+        }
+      },
+
+      # Claude Opus 5.6 (2026) — same $4/$20 card as Opus 5.5: $5 cache write,
+      # $0.20 cache read. Kept separate from "claude-opus-5" so its dash-form
+      # alias does not fall through to the $5/$25 Opus 5 card.
+      "claude-opus-5.6" => {
+        input: {
+          default: 4.00,               # $4/MTok, same for all tiers
+          over_200k: 4.00
+        },
+        output: {
+          default: 20.00,              # $20/MTok, same for all tiers
+          over_200k: 20.00
+        },
+        cache: {
+          write: 5.00,                 # $5/MTok cache write (5min TTL)
+          read: 0.20                   # $0.20/MTok cache read — 0.05x base input
         }
       },
 
@@ -1659,16 +1695,20 @@ module Clacky
         # with "sonnet-4-5" / "opus-4-5", which are handled by the 4.x
         # tiered-pricing branches below. Also matches Bedrock cross-region
         # prefixes like "global.anthropic.claude-sonnet-5".
-        # Claude Sonnet 5.5 must precede the branch below: its (?!\d)
-        # lookahead still accepts "sonnet-5-5" (a dash is not a digit), and
-        # 5.5's cache-read price diverged from 5's on 2026-10-07.
+        # Claude Sonnet 5.6 / 5.5 must precede the branches below: their
+        # (?!\d) lookahead still accepts "sonnet-5-6"/"sonnet-5-5" (a dash is
+        # not a digit), so without these branches they resolve to 5.
+        when /claude.*sonnet-5[.-]6/i
+          "claude-sonnet-5.6"
         when /claude.*sonnet-5[.-]5/i
           "claude-sonnet-5.5"
         when /claude.*sonnet-5(?!\d)/i
           "claude-sonnet-5"
-        # Claude Opus 5.5 (2026) must precede the "opus-5" branch below: its
-        # (?!\d) lookahead still accepts "opus-5-5" (a dash is not a digit),
-        # so without this branch 5.5 would resolve to 5.
+        # Claude Opus 5.6 / 5.5 (2026) must precede the "opus-5" branch below:
+        # its (?!\d) lookahead still accepts "opus-5-6"/"opus-5-5" (a dash is
+        # not a digit), so without these branches they resolve to 5.
+        when /claude.*opus-5[.-]6/i
+          "claude-opus-5.6"
         when /claude.*opus-5[.-]5/i
           "claude-opus-5.5"
         when /claude.*opus-5(?!\d)/i

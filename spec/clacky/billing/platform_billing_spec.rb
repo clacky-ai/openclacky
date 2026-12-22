@@ -295,6 +295,13 @@ RSpec.describe Clacky::Billing::PlatformBilling do
       expect(described_class.display_model("global.openai.gpt-6.1-terra")).to eq("abs-gpt-6.1-terra")
     end
 
+    it "maps the Claude 5.6 aliases to their global Anthropic ids and back" do
+      expect(described_class.real_model("abs-claude-opus-5-6")).to eq("global.anthropic.claude-opus-5-6")
+      expect(described_class.display_model("global.anthropic.claude-opus-5-6")).to eq("abs-claude-opus-5-6")
+      expect(described_class.real_model("abs-claude-sonnet-5-6")).to eq("global.anthropic.claude-sonnet-5-6")
+      expect(described_class.display_model("global.anthropic.claude-sonnet-5-6")).to eq("abs-claude-sonnet-5-6")
+    end
+
     it "resolves the oc- TokHub aliases as identities" do
       expect(described_class.real_model("oc-gpt-6.3-astra")).to eq("oc-gpt-6.3-astra")
       expect(described_class.display_model("oc-gpt-6.3-astra")).to eq("oc-gpt-6.3-astra")

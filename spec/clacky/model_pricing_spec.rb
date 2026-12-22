@@ -139,6 +139,42 @@ RSpec.describe Clacky::ModelPricing do
       end
     end
 
+    context "with Claude Sonnet 5.6" do
+      it "uses $2/$10 with $2.50 cache write and $0.10 cache read" do
+        pricing = described_class.get_pricing("claude-sonnet-5.6")
+
+        expect(pricing[:input][:default]).to eq(2.00)
+        expect(pricing[:output][:default]).to eq(10.00)
+        expect(pricing[:cache][:write]).to eq(2.50)
+        expect(pricing[:cache][:read]).to eq(0.10)
+      end
+
+      it "calculates cost with cache write and read" do
+        usage = {
+          prompt_tokens: 100_000,
+          completion_tokens: 50_000,
+          cache_creation_input_tokens: 20_000,
+          cache_read_input_tokens: 30_000
+        }
+
+        # Regular input (non-cached): (70,000 / 1,000,000) * $2 = $0.14
+        # Output: (50,000 / 1,000,000) * $10 = $0.50
+        # Cache write: (20,000 / 1,000,000) * $2.50 = $0.05
+        # Cache read: (30,000 / 1,000,000) * $0.10 = $0.003
+        # Total: $0.693
+        result = described_class.calculate_cost(model: "claude-sonnet-5.6", usage: usage)
+        expect(result[:cost]).to be_within(0.001).of(0.693)
+        expect(result[:source]).to eq(:price)
+      end
+
+      it "does not collide with claude-sonnet-5 or 5.5 (regression guard)" do
+        expect(described_class.normalize_model_name("abs-claude-sonnet-5-6")).to eq("claude-sonnet-5.6")
+        expect(described_class.normalize_model_name("global.anthropic.claude-sonnet-5-6")).to eq("claude-sonnet-5.6")
+        expect(described_class.normalize_model_name("abs-claude-sonnet-5-5")).to eq("claude-sonnet-5.5")
+        expect(described_class.normalize_model_name("abs-claude-sonnet-5")).to eq("claude-sonnet-5")
+      end
+    end
+
     context "with Claude Haiku 5.5" do
       it "prices the sub-100K and over-100K cards separately" do
         under = described_class.calculate_cost(
@@ -261,6 +297,42 @@ RSpec.describe Clacky::ModelPricing do
 
       it "does not collide with claude-opus-4-5 (regression guard)" do
         expect(described_class.normalize_model_name("abs-claude-opus-4-8")).to eq("claude-opus-4.5")
+        expect(described_class.normalize_model_name("abs-claude-opus-5")).to eq("claude-opus-5")
+      end
+    end
+
+    context "with Claude Opus 5.6" do
+      it "uses $4/$20 with $5 cache write and $0.20 cache read" do
+        pricing = described_class.get_pricing("claude-opus-5.6")
+
+        expect(pricing[:input][:default]).to eq(4.00)
+        expect(pricing[:output][:default]).to eq(20.00)
+        expect(pricing[:cache][:write]).to eq(5.00)
+        expect(pricing[:cache][:read]).to eq(0.20)
+      end
+
+      it "calculates cost with cache write and read" do
+        usage = {
+          prompt_tokens: 100_000,
+          completion_tokens: 50_000,
+          cache_creation_input_tokens: 20_000,
+          cache_read_input_tokens: 30_000
+        }
+
+        # Regular input (non-cached): (70,000 / 1,000,000) * $4 = $0.28
+        # Output: (50,000 / 1,000,000) * $20 = $1.00
+        # Cache write: (20,000 / 1,000,000) * $5 = $0.10
+        # Cache read: (30,000 / 1,000,000) * $0.20 = $0.006
+        # Total: $1.386
+        result = described_class.calculate_cost(model: "claude-opus-5.6", usage: usage)
+        expect(result[:cost]).to be_within(0.001).of(1.386)
+        expect(result[:source]).to eq(:price)
+      end
+
+      it "does not collide with claude-opus-5 or 5.5 (regression guard)" do
+        expect(described_class.normalize_model_name("abs-claude-opus-5-6")).to eq("claude-opus-5.6")
+        expect(described_class.normalize_model_name("global.anthropic.claude-opus-5-6")).to eq("claude-opus-5.6")
+        expect(described_class.normalize_model_name("abs-claude-opus-5-5")).to eq("claude-opus-5.5")
         expect(described_class.normalize_model_name("abs-claude-opus-5")).to eq("claude-opus-5")
       end
     end
@@ -1188,6 +1260,8 @@ RSpec.describe Clacky::ModelPricing do
     end
 
     it "matches the whole alias family and nothing else" do
+      expect(described_class.discount_rate("abs-claude-opus-5-6")).to eq(0.50)
+      expect(described_class.discount_rate("abs-claude-sonnet-5-6")).to eq(0.50)
       expect(described_class.discount_rate("abs-claude-opus-5-5")).to eq(0.50)
       expect(described_class.discount_rate("abs-claude-haiku-4-5")).to eq(0.50)
       expect(described_class.discount_rate("abs-claude-haiku-5-5")).to eq(0.50)
@@ -1212,6 +1286,8 @@ RSpec.describe Clacky::ModelPricing do
     end
 
     it "reports where a promotion comes from" do
+      expect(described_class.discount_info("abs-claude-opus-5-6")).to eq(rate: 0.50, reason: "channel")
+      expect(described_class.discount_info("abs-claude-sonnet-5-6")).to eq(rate: 0.50, reason: "channel")
       expect(described_class.discount_info("abs-claude-opus-5-5")).to eq(rate: 0.50, reason: "channel")
       expect(described_class.discount_info("oc-kimi-k3")).to eq(rate: 0.9, reason: "channel")
       expect(described_class.discount_info("oc-grok-4.7")).to eq(rate: 0.3, reason: "channel")
