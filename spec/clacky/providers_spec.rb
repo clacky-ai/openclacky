@@ -862,6 +862,7 @@ RSpec.describe Clacky::Providers do
     it "offers the OpenRouter families alongside Omni and Veo" do
       expect(described_class.video_models("openclacky")).to eq([
         "or-gemini-omni-flash",
+        "or-seedance-2-6",
         "or-seedance-2-5",
         "or-seedance-2-5-flash",
         "or-wan-3-0",
@@ -873,6 +874,7 @@ RSpec.describe Clacky::Providers do
 
     it "labels the OpenRouter aliases" do
       aliases = described_class.video_model_aliases("openclacky")
+      expect(aliases["or-seedance-2-6"]).to eq("Seedance 2.6")
       expect(aliases["or-seedance-2-5"]).to eq("Seedance 2.5")
       expect(aliases["or-seedance-2-5-flash"]).to eq("Seedance 2.5 Flash")
       expect(aliases["or-wan-3-0"]).to eq("Wan 3.0")

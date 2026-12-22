@@ -95,6 +95,7 @@ module Clacky
         "or-veo-3-1-fast" => "veo-3.1-fast-generate-001",
         "or-veo-3-1-lite" => "veo-3.1-lite-generate-001",
         "or-gemini-omni-flash" => "gemini-omni-1.2-flash",
+        "or-seedance-2-6"       => "bytedance/seedance-2.6",
         "or-seedance-2-5"       => "bytedance/seedance-2.5",
         "or-seedance-2-5-flash" => "bytedance/seedance-2.5-flash",
         "or-wan-3-0"            => "alibaba/wan-3.0",

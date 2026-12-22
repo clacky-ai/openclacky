@@ -109,6 +109,7 @@ module Clacky
         # but no longer offered: same price as 3.1 with older quality.
         "video_models" => [
           "or-gemini-omni-flash",
+          "or-seedance-2-6",
           "or-seedance-2-5",
           "or-seedance-2-5-flash",
           "or-wan-3-0",
@@ -118,6 +119,7 @@ module Clacky
         ],
         "video_model_aliases" => {
           "or-gemini-omni-flash"  => "Gemini Omni Flash",
+          "or-seedance-2-6"       => "Seedance 2.6",
           "or-seedance-2-5"       => "Seedance 2.5",
           "or-seedance-2-5-flash" => "Seedance 2.5 Flash",
           "or-wan-3-0"            => "Wan 3.0",

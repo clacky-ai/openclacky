@@ -198,6 +198,7 @@ configure a `type=video` model in settings (recommended: `or-gemini-omni-flash`)
 | Model                  | Duration | Notes |
 |------------------------|----------|-------|
 | `or-gemini-omni-flash` | 3–15 s   | Default. Newest, ~$0.07/s at 720p. |
+| `or-seedance-2-6`      | 4–30 s   | ByteDance. Newest Seedance, ~$0.28/s at 720p. See the Seedance section below. |
 | `or-seedance-2-5`      | 4–30 s   | ByteDance. Cinematic motion, ~$0.25/s at 720p. See the Seedance section below. |
 | `or-seedance-2-5-flash`| 4–30 s   | ByteDance. Faster and cheaper, ~$0.17/s at 720p. |
 | `or-wan-3-0`           | 2–30 s   | Alibaba. Cheapest per second, ~$0.11/s at 720p; first-frame image-to-video supported. |
