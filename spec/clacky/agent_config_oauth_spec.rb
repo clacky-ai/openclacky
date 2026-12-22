@@ -53,6 +53,17 @@ RSpec.describe Clacky::AgentConfig, "OAuth subscription credentials" do
       expect(config.client_options[:provider_id]).to eq("kimi")
     end
 
+    it "resolves a MiniMax subscription row from its anthropic base_url" do
+      models.replace([{
+        "id" => "m1", "model" => "MiniMax-M4", "base_url" => "https://api.minimaxi.com/anthropic",
+        "api_key" => "", "provider_id" => "minimax", "oauth" => true, "type" => "default"
+      }])
+      token_manager.save("access_token" => "at-minimax", "expires_in" => 3600)
+
+      expect(config.client_options[:api_key]).to eq("at-minimax")
+      expect(config.client_options[:provider_id]).to eq("minimax")
+    end
+
     it "prefers the entry's own key over the current model's" do
       models.replace([
         { "id" => "m1", "model" => "claude-sonnet-4-5", "base_url" => "https://api.anthropic.com", "api_key" => "sk-main", "type" => "default" },

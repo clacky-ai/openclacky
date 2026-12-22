@@ -117,4 +117,108 @@ RSpec.describe Clacky::OAuth::DeviceFlow do
       expect(calls.first[:url]).to start_with("https://auth.example.com")
     end
   end
+
+  describe "MiniMax dialect (PKCE + user_code polling)" do
+    let(:config) do
+      {
+        "auth_host"                 => "https://account.minimaxi.com",
+        "client_id"                 => "minimax-client",
+        "scope"                     => "openid profile coding_plan",
+        "pkce"                      => true,
+        "device_authorization_path" => "/oauth2/device/code",
+        "token_path"                => "/oauth2/token",
+        "poll_code_field"           => "user_code",
+        "interval_ms"               => true
+      }
+    end
+
+    it "starts with PKCE challenge, state, scope and no Kimi device headers" do
+      now = Time.now.to_i
+      # The state is generated per start call; echo it back from the request
+      # so the client can validate the response.
+      echo_requester = lambda do |method, url, headers, body|
+        calls << { method: method, url: url, headers: headers, body: body }
+        form = URI.decode_www_form(body).to_h
+        response(200, {
+                   "user_code"        => "YMVQ-2SHQ",
+                   "verification_uri" => "https://platform.minimaxi.com/oauth-authorize?user_code=YMVQ-2SHQ",
+                   "expired_in"       => (now + 600) * 1000,
+                   "interval"         => 3000,
+                   "state"            => form["state"]
+                 })
+      end
+      echo_flow = described_class.new(config: config, requester: echo_requester, home: dir)
+
+      start = echo_flow.start
+
+      expect(calls.first[:url]).to eq("https://account.minimaxi.com/oauth2/device/code")
+      form = URI.decode_www_form(calls.first[:body]).to_h
+      expect(form["client_id"]).to eq("minimax-client")
+      expect(form["scope"]).to eq("openid profile coding_plan")
+      expect(form["code_challenge_method"]).to eq("S256")
+      expect(form["code_challenge"].to_s).not_to be_empty
+      expect(form["state"].to_s).not_to be_empty
+
+      expect(start.device_code).to eq("YMVQ-2SHQ")
+      expect(start.user_code).to eq("YMVQ-2SHQ")
+      expect(start.verification_uri_complete).to include("user_code=YMVQ-2SHQ")
+      expect(start.expires_in).to be_within(5).of(600)
+      expect(start.interval).to eq(3)
+      expect(start.code_verifier.to_s).not_to be_empty
+      expect(calls.first[:headers].keys.grep(/X-Msh/)).to be_empty
+    end
+
+    it "rejects a mismatched state in the authorization response" do
+      responses << response(200, {
+                              "user_code"        => "YMVQ-2SHQ",
+                              "verification_uri" => "https://platform.minimaxi.com/oauth-authorize",
+                              "expired_in"       => (Time.now.to_i + 600) * 1000,
+                              "interval"         => 3000,
+                              "state"            => "wrong-state"
+                            })
+
+      expect { flow.start }.to raise_error(Clacky::OAuth::DeviceFlow::Error, /state mismatch/)
+    end
+
+    it "polls with user_code and code_verifier and keeps pending" do
+      responses << response(200, { "status" => "pending" })
+
+      result = flow.poll("YMVQ-2SHQ", code_verifier: "verifier-1")
+
+      expect(result.status).to eq(:pending)
+      expect(calls.first[:url]).to eq("https://account.minimaxi.com/oauth2/token")
+      form = URI.decode_www_form(calls.first[:body]).to_h
+      expect(form["client_id"]).to eq("minimax-client")
+      expect(form["user_code"]).to eq("YMVQ-2SHQ")
+      expect(form["code_verifier"]).to eq("verifier-1")
+      expect(form["grant_type"]).to eq(Clacky::OAuth::DeviceFlow::DEVICE_CODE_GRANT)
+      expect(calls.first[:headers].keys.grep(/X-Msh/)).to be_empty
+    end
+
+    it "returns success once MiniMax approves the login" do
+      responses << response(200, {
+                              "status"        => "success",
+                              "access_token"  => "at-minimax",
+                              "refresh_token" => "rt-minimax",
+                              "expired_in"    => (Time.now.to_i + 3600) * 1000
+                            })
+
+      result = flow.poll("YMVQ-2SHQ", code_verifier: "verifier-1")
+
+      expect(result.status).to eq(:success)
+      expect(result.token["access_token"]).to eq("at-minimax")
+    end
+
+    it "treats status=error as terminal with the server message" do
+      responses << response(200, {
+                              "status"    => "error",
+                              "base_resp" => { "status_code" => 1004, "status_msg" => "login fail" }
+                            })
+
+      result = flow.poll("YMVQ-2SHQ", code_verifier: "verifier-1")
+
+      expect(result.status).to eq(:error)
+      expect(result.error_description).to eq("login fail")
+    end
+  end
 end

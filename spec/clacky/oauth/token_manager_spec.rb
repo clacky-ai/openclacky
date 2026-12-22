@@ -172,4 +172,64 @@ RSpec.describe Clacky::OAuth::TokenManager do
       expect(store.exist?).to be(false)
     end
   end
+
+  describe "MiniMax dialect (expired_in + /oauth2/token)" do
+    let(:minimax_config) do
+      {
+        "auth_host"  => "https://account.minimaxi.com",
+        "client_id"  => "minimax-client",
+        "token_path" => "/oauth2/token",
+        "storage"    => "minimax-token-plan"
+      }
+    end
+    let(:minimax_manager) do
+      described_class.new(provider_key: "minimax", config: minimax_config, requester: requester, store: store, clock: clock)
+    end
+
+    it "stores expiry from MiniMax's absolute millisecond expired_in" do
+      minimax_manager.save("access_token" => "at-1", "refresh_token" => "rt-1", "expired_in" => (now + 900) * 1000)
+
+      expect(minimax_manager.status[:expires_at]).to eq(now + 900)
+      expect(store.load["expires_in"]).to eq(900)
+    end
+
+    it "refreshes through /oauth2/token without Kimi device headers" do
+      minimax_manager.save("access_token" => "at-1", "refresh_token" => "rt-1", "expired_in" => (now + 60) * 1000)
+      allow(clock).to receive(:call).and_return(now + 60)
+      responses << response(200, {
+                              "status"        => "success",
+                              "access_token"  => "at-2",
+                              "refresh_token" => "rt-2",
+                              "expired_in"    => (now + 60 + 3600) * 1000
+                            })
+
+      expect(minimax_manager.access_token).to eq("at-2")
+      expect(calls.first[:url]).to eq("https://account.minimaxi.com/oauth2/token")
+      expect(calls.first[:headers].keys.grep(/X-Msh/)).to be_empty
+      expect(store.load["refresh_token"]).to eq("rt-2")
+      expect(store.load["expires_at"]).to eq(now + 60 + 3600)
+    end
+
+    it "rejects a refresh response whose status is error" do
+      allow(Clacky::Logger).to receive(:warn)
+      minimax_manager.save("access_token" => "at-1", "refresh_token" => "rt-1", "expired_in" => (now + 60) * 1000)
+      allow(clock).to receive(:call).and_return(now + 60)
+      responses << response(200, { "status" => "error", "access_token" => "at-2" })
+
+      expect(minimax_manager.access_token).to eq("at-1")
+      expect(store.load["access_token"]).to eq("at-1")
+    end
+
+    it "rejects a refresh response with a non-zero base_resp.status_code" do
+      allow(Clacky::Logger).to receive(:warn)
+      minimax_manager.save("access_token" => "at-1", "refresh_token" => "rt-1", "expired_in" => (now + 60) * 1000)
+      allow(clock).to receive(:call).and_return(now + 60)
+      responses << response(200, {
+                              "access_token" => "at-2",
+                              "base_resp"    => { "status_code" => 1004, "status_msg" => "login fail" }
+                            })
+
+      expect(minimax_manager.access_token).to eq("at-1")
+    end
+  end
 end

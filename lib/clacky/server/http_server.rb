@@ -7940,10 +7940,11 @@ module Clacky
         lifetime = start.expires_in.positive? ? start.expires_in : 600
         @oauth_mutex.synchronize do
           @oauth_flows[flow_id] = {
-            provider_id: provider_id,
-            device_code: start.device_code,
-            interval:    start.interval,
-            deadline:    Time.now.to_i + lifetime
+            provider_id:   provider_id,
+            device_code:   start.device_code,
+            code_verifier: start.code_verifier,
+            interval:      start.interval,
+            deadline:      Time.now.to_i + lifetime
           }
         end
 
@@ -7972,7 +7973,10 @@ module Clacky
         end
 
         begin
-          result = Clacky::OAuth::Registry.device_flow(flow[:provider_id]).poll(flow[:device_code])
+          result = Clacky::OAuth::Registry.device_flow(flow[:provider_id]).poll(
+            flow[:device_code],
+            code_verifier: flow[:code_verifier]
+          )
         rescue Clacky::OAuth::DeviceFlow::Error, Clacky::OAuth::Http::Error => e
           return json_response(res, 502, { ok: false, status: "error", error: e.message })
         end
@@ -7985,6 +7989,11 @@ module Clacky
         when :expired
           @oauth_mutex.synchronize { @oauth_flows.delete(flow_id) }
           json_response(res, 200, { ok: false, status: "expired" })
+        when :error
+          @oauth_mutex.synchronize { @oauth_flows.delete(flow_id) }
+          message = result.error_description.to_s
+          message = result.error.to_s if message.empty?
+          json_response(res, 200, { ok: false, status: "error", error: message })
         else
           json_response(res, 200, { ok: true, status: "pending", interval: flow[:interval] })
         end

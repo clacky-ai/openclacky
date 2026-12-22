@@ -638,6 +638,24 @@ RSpec.describe Clacky::Providers do
           .to be(false)
         expect(described_class.default_ocr_model("minimax")).to eq("MiniMax-M3.1-Flash")
       end
+
+      it "recognises the subscription endpoint and its protocol" do
+        expect(described_class.find_by_base_url("https://api.minimaxi.com/anthropic")).to eq("minimax")
+        expect(described_class.oauth_config_for_base_url("https://api.minimaxi.com/anthropic")["api"])
+          .to eq("anthropic-messages")
+        expect(described_class.oauth_config_for_base_url("https://api.minimaxi.com/v1")).to be_nil
+      end
+
+      it "routes OAuth rows to anthropic-messages while PAYG rows stay on openai-completions" do
+        expect(described_class.api_type_for_model("minimax", "MiniMax-M4",
+                                                  base_url: "https://api.minimaxi.com/anthropic"))
+          .to eq("anthropic-messages")
+        expect(described_class.api_type_for_model("minimax", "MiniMax-M4",
+                                                  base_url: "https://api.minimaxi.com/v1"))
+          .to eq("openai-completions")
+        expect(described_class.api_type_for_model("minimax", "MiniMax-M4"))
+          .to eq("openai-completions")
+      end
     end
 
     context "Kimi (Moonshot) two regional endpoints" do
@@ -945,6 +963,7 @@ RSpec.describe Clacky::Providers do
   describe ".oauth?" do
     it "is true for providers that ship a device-code login" do
       expect(described_class.oauth?("kimi")).to be(true)
+      expect(described_class.oauth?("minimax")).to be(true)
     end
 
     it "is false for API-key providers" do
@@ -968,6 +987,22 @@ RSpec.describe Clacky::Providers do
       expect(config["subscription_probe"]).to include("/me")
       expect(config["subscription_inactive"]).to eq("user_level_name" => ["Free"])
       expect(config["plan_url"]).to eq("https://www.kimi.com/membership/pricing")
+    end
+
+    it "returns the MiniMax device-code dialect" do
+      config = described_class.oauth_config("minimax")
+
+      expect(config["flow"]).to eq("device_code")
+      expect(config["auth_host"]).to eq("https://account.minimaxi.com")
+      expect(config["device_authorization_path"]).to eq("/oauth2/device/code")
+      expect(config["token_path"]).to eq("/oauth2/token")
+      expect(config["pkce"]).to be(true)
+      expect(config["poll_code_field"]).to eq("user_code")
+      expect(config["interval_ms"]).to be(true)
+      expect(config["storage"]).to eq("minimax-token-plan")
+      expect(config["base_url"]).to eq("https://api.minimaxi.com/anthropic")
+      expect(config["api"]).to eq("anthropic-messages")
+      expect(config["subscription_probe"]).to be_nil
     end
 
     it "returns nil for providers without a login block" do
