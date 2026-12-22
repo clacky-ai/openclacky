@@ -142,26 +142,36 @@ class KnowledgeExt < Clacky::ApiExtension
   # GET /api/ext/knowledge/settings
   # `allow_all_tools` mirrors the owner switch: on (the default) leaves the
   # Knowledge Base agent with every tool, memory and skills; off pins it to
-  # the kb tools plus ask_user (follow-up questions). Rendered as the positive
-  # switch so "on" reads as the normal state; the whitelist itself is still
-  # stored as a `tools_allow` entry.
+  # the kb tools, plus ask_user when follow-up suggestions are on. Rendered as
+  # the positive switch so "on" reads as the normal state; the whitelist itself
+  # is still stored as a `tools_allow` entry. `follow_up_questions` is off by
+  # default and gates both the follow-up prompt and ask_user.
   get "/settings" do
-    json(allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?)
+    json(
+      allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?,
+      follow_up_questions: Clacky::Knowledge.follow_up_questions?
+    )
   end
 
-  # POST /api/ext/knowledge/settings  body: { allow_all_tools: true | false }
+  # POST /api/ext/knowledge/settings
+  # body: { allow_all_tools: true | false, follow_up_questions?: true | false }
   # Stored as owner data outside the package
   # (~/.clacky/ext-data/knowledge/agent_settings.yml), so an upgrade keeps it.
   # New sessions pick it up; running ones keep the profile they started with.
   post "/settings" do
-    allow_all = json_body["allow_all_tools"]
+    body = json_body
+    allow_all = body["allow_all_tools"]
     error!("allow_all_tools must be true or false", status: 422) unless [true, false].include?(allow_all)
 
-    Clacky::ExtensionLoader.save_agent_settings(
-      "knowledge",
-      allow_all ? {} : { "agents" => { "knowledge" => { "tools_allow" => Clacky::Knowledge::RESTRICTED_TOOLS } } }
-    )
-    json(allow_all_tools: allow_all)
+    follow_up = if body.key?("follow_up_questions")
+      body["follow_up_questions"]
+    else
+      Clacky::Knowledge.follow_up_questions?
+    end
+    error!("follow_up_questions must be true or false", status: 422) unless [true, false].include?(follow_up)
+
+    Clacky::Knowledge.save_settings(allow_all: allow_all, follow_up_questions: follow_up)
+    json(allow_all_tools: allow_all, follow_up_questions: follow_up)
   end
 
   # GET /api/ext/knowledge/cases   recall-test question list

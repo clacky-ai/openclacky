@@ -38,6 +38,7 @@ module Clacky
     # file serves both modes instead of duplicating the whole prompt:
     #   {{#if tools_restricted}}…{{/if}}    kept only with a tool whitelist
     #   {{#if !tools_restricted}}…{{/if}}   kept only without one
+    #   {{#if follow_up_questions}}…{{/if}} kept only when that owner setting is on
     PROMPT_CONDITIONAL = /\{\{#if (!?\w+)\}\}(.*?)\{\{\/if\}\}/m
 
     attr_reader :name, :description
@@ -314,9 +315,19 @@ module Clacky
       value =
         case negated ? flag.delete_prefix("!") : flag
         when "tools_restricted" then tools_restricted?
+        when "follow_up_questions" then owner_setting?("follow_up_questions")
         else true
         end
       negated ? !value : value
+    end
+
+    private def owner_setting?(key)
+      unit = @ext_unit || @base_unit
+      return false unless unit
+
+      agents = ExtensionLoader.agent_settings(unit.ext_id)["agents"]
+      entry = agents.is_a?(Hash) ? agents[unit.id] : nil
+      entry.is_a?(Hash) && entry[key] == true
     end
 
     private def load_profile_yml

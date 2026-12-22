@@ -88,9 +88,10 @@ RSpec.describe "Knowledge default extension" do
       expect(prompt).to include("这个问题和知识库无关，我无法回答", "This question is outside the knowledge base")
       expect(prompt.index("{{#if tools_restricted}}")).to be < prompt.index("这个问题和知识库无关，我无法回答")
       expect(prompt).not_to include("answer from general knowledge only if helpful", "suggest what you can help with instead")
-      # Follow-up suggestions go through ask_user, which stays whitelisted in
-      # restricted mode; refusals and empty answers must not ask.
-      expect(prompt).to include("Follow-up questions:", "ask_user", "2-3", "Do not call", "tools_restricted")
+      # Follow-up suggestions are gated by the owner setting and only then
+      # grant ask_user; refusals and empty answers must not ask.
+      expect(prompt).to include("{{#if follow_up_questions}}", "Follow-up questions:", "ask_user", "2-3", "Do not call", "tools_restricted")
+      expect(prompt.index("{{#if follow_up_questions}}")).to be < prompt.index("Follow-up questions:")
       expect(prompt.index("Follow-up questions:")).to be < prompt.index("{{#if tools_restricted}}")
       # The follow-up rule must apply to every grounded reply, and the shared
       # prompt stays domain-neutral (no example-specific nouns).
@@ -107,31 +108,68 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
-  describe "follow-up question whitelist" do
-    it "keeps ask_user in the restricted tool set the settings API stores" do
-      expect(Clacky::Knowledge::RESTRICTED_TOOLS).to eq(%w[kb_search kb_read ask_user])
-      handler = File.read(File.join(KNOWLEDGE_EXT_DIR, "api/handler.rb"))
-      expect(handler).to include('"tools_allow" => Clacky::Knowledge::RESTRICTED_TOOLS')
+  describe "follow-up question setting" do
+    it "is off by default and only grants ask_user when enabled" do
+      expect(Clacky::Knowledge.follow_up_questions?).to be false
+      expect(Clacky::Knowledge::RESTRICTED_TOOLS).to eq(%w[kb_search kb_read])
+      expect(Clacky::Knowledge.restricted_tools).to eq(%w[kb_search kb_read])
+      expect(Clacky::Knowledge.restricted_tools(follow_up: true)).to eq(%w[kb_search kb_read ask_user])
     end
 
-    it "adds ask_user to a whitelist stored by an older version" do
-      Clacky::ExtensionLoader.save_agent_settings(
-        "knowledge", "agents" => { "knowledge" => { "tools_allow" => %w[kb_search kb_read] } }
+    it "saves both switches and keeps ask_user out of the whitelist while off" do
+      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: false)
+      expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]).to eq(
+        "tools_allow" => %w[kb_search kb_read]
       )
 
-      expect(Clacky::Knowledge.migrate_restricted_tools!).to be true
-      expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]["tools_allow"])
-        .to eq(%w[kb_search kb_read ask_user])
+      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
+      entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
+      expect(entry["tools_allow"]).to eq(%w[kb_search kb_read ask_user])
+      expect(entry["follow_up_questions"]).to be true
+      expect(Clacky::Knowledge.follow_up_questions?).to be true
+
+      Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: true)
+      entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
+      expect(entry).to eq("follow_up_questions" => true)
     end
 
-    it "is idempotent and leaves unrestricted installs alone" do
-      expect(Clacky::Knowledge.migrate_restricted_tools!).to be false
+    it "deletes the settings file when both switches are back to defaults" do
+      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
+      Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: false)
       expect(Clacky::ExtensionLoader.agent_settings("knowledge")).to eq({})
+      expect(File).not_to exist(Clacky::ExtensionLoader.agent_settings_path("knowledge"))
+    end
 
+    it "keeps unrelated owner settings" do
       Clacky::ExtensionLoader.save_agent_settings(
-        "knowledge", "agents" => { "knowledge" => { "tools_allow" => %w[kb_search kb_read ask_user] } }
+        "knowledge",
+        "agents" => {
+          "knowledge" => { "tools_allow" => %w[kb_search kb_read], "custom" => "x" },
+          "other" => { "tools_allow" => ["kb_search"] }
+        },
+        "theme" => "dark"
       )
-      expect(Clacky::Knowledge.migrate_restricted_tools!).to be false
+      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
+      settings = Clacky::ExtensionLoader.agent_settings("knowledge")
+      expect(settings["theme"]).to eq("dark")
+      expect(settings["agents"]["other"]).to eq("tools_allow" => ["kb_search"])
+      expect(settings["agents"]["knowledge"]).to include("custom" => "x", "follow_up_questions" => true)
+      expect(settings["agents"]["knowledge"]["tools_allow"]).to eq(%w[kb_search kb_read ask_user])
+    end
+
+    it "injects the follow-up prompt only when the setting is on" do
+      prompt_abs = File.join(KNOWLEDGE_EXT_DIR, "agents/knowledge/system_prompt.md")
+      unit = Clacky::ExtensionLoader::Unit.new(
+        kind: :agent, id: "knowledge", ext_id: "knowledge", layer: :builtin, origin: "builtin",
+        dir: KNOWLEDGE_EXT_DIR,
+        spec: { "prompt" => "agents/knowledge/system_prompt.md", "prompt_abs" => prompt_abs, "tools" => [] }
+      )
+      allow(Clacky::ExtensionLoader).to receive(:last_result)
+        .and_return(double("result", agents: [unit]))
+
+      expect(Clacky::AgentProfile.load("knowledge").system_prompt).not_to include("Follow-up questions:")
+      Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: true)
+      expect(Clacky::AgentProfile.load("knowledge").system_prompt).to include("Follow-up questions:")
     end
   end
 

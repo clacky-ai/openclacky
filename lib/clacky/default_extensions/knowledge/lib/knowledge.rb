@@ -34,8 +34,9 @@ module Clacky
     EXCERPT_LEAD = 20
     AGENT_ID = "knowledge"
     # Tools the owner switch pins the agent to when "allow all tools" is
-    # off. ask_user stays in so the agent can offer follow-up questions.
-    RESTRICTED_TOOLS = %w[kb_search kb_read ask_user].freeze
+    # off. ask_user joins only when follow-up suggestions are enabled.
+    RESTRICTED_TOOLS = %w[kb_search kb_read].freeze
+    FOLLOW_UP_TOOL = "ask_user"
     @mutex = Mutex.new
 
     class << self
@@ -114,23 +115,52 @@ module Clacky
         Array(hits).select { |h| Index.relevant?(question, h) }
       end
 
-      # Installs that restricted the agent before ask_user joined the
-      # whitelist still carry the old two-tool list. Append what is missing
-      # and save; no-op for unrestricted installs and on every later start.
-      def migrate_restricted_tools!
+      # Owner setting: whether the knowledge agent appends 2-3 suggested
+      # follow-up questions to every knowledge-base answer. Off by default.
+      def follow_up_questions?
         settings = Clacky::ExtensionLoader.agent_settings(AGENT_ID)
-        agent = settings["agents"].is_a?(Hash) ? settings["agents"][AGENT_ID] : nil
-        return false unless agent.is_a?(Hash)
-        allow = agent["tools_allow"]
-        return false unless allow.is_a?(Array)
-        missing = RESTRICTED_TOOLS - allow
-        return false if missing.empty?
-        agent["tools_allow"] = allow + missing
-        Clacky::ExtensionLoader.save_agent_settings(AGENT_ID, settings)
-        true
-      rescue StandardError => e
-        Clacky::Logger.warn("knowledge.migrate_restricted_tools_failed", error: e) if defined?(Clacky::Logger)
+        agents = settings["agents"]
+        entry = agents.is_a?(Hash) ? agents[AGENT_ID] : nil
+        entry.is_a?(Hash) && entry["follow_up_questions"] == true
+      rescue StandardError
         false
+      end
+
+      # Tool whitelist used when "allow all tools" is off. ask_user is only
+      # granted when follow-up suggestions are enabled.
+      def restricted_tools(follow_up: follow_up_questions?)
+        follow_up ? RESTRICTED_TOOLS + [FOLLOW_UP_TOOL] : RESTRICTED_TOOLS.dup
+      end
+
+      # Persist both owner switches together without dropping unrelated
+      # settings from agent_settings.yml.
+      def save_settings(allow_all:, follow_up_questions:)
+        settings = Clacky::ExtensionLoader.agent_settings(AGENT_ID)
+        agents = settings["agents"].is_a?(Hash) ? settings["agents"] : {}
+        entry = agents[AGENT_ID].is_a?(Hash) ? agents[AGENT_ID] : {}
+
+        if allow_all
+          entry.delete("tools_allow")
+        else
+          entry["tools_allow"] = restricted_tools(follow_up: follow_up_questions)
+        end
+        if follow_up_questions
+          entry["follow_up_questions"] = true
+        else
+          entry.delete("follow_up_questions")
+        end
+
+        if entry.empty?
+          agents.delete(AGENT_ID)
+        else
+          agents[AGENT_ID] = entry
+        end
+        if agents.empty?
+          settings.delete("agents")
+        else
+          settings["agents"] = agents
+        end
+        Clacky::ExtensionLoader.save_agent_settings(AGENT_ID, settings)
       end
 
       # Only the knowledge agent recalls automatically; subagents never do.
