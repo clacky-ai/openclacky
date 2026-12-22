@@ -302,6 +302,8 @@ RSpec.describe Clacky::Billing::PlatformBilling do
       expect(described_class.display_model("oc-gpt-6.2-astra")).to eq("oc-gpt-6.2-astra")
       expect(described_class.real_model("oc-gpt-6.2-sol")).to eq("oc-gpt-6.2-sol")
       expect(described_class.display_model("oc-gpt-6.2-sol")).to eq("oc-gpt-6.2-sol")
+      expect(described_class.real_model("oc-gpt-6.1-terra")).to eq("oc-gpt-6.1-terra")
+      expect(described_class.display_model("oc-gpt-6.1-terra")).to eq("oc-gpt-6.1-terra")
       expect(described_class.real_model("oc-gpt-6-luna")).to eq("oc-gpt-6-luna")
       expect(described_class.display_model("oc-gpt-6-luna")).to eq("oc-gpt-6-luna")
     end

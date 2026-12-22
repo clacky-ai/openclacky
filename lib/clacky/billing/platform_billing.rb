@@ -58,6 +58,7 @@ module Clacky
         "oc-gpt-6.3-astra"      => "oc-gpt-6.3-astra",
         "oc-gpt-6.2-astra"      => "oc-gpt-6.2-astra",
         "oc-gpt-6.2-sol"        => "oc-gpt-6.2-sol",
+        "oc-gpt-6.1-terra"      => "oc-gpt-6.1-terra",
         "oc-gpt-6-luna"         => "oc-gpt-6-luna",
         "oc-glm-5.3"            => "oc-glm-5.3",
         "oc-kimi-k3"            => "oc-kimi-k3",

@@ -119,6 +119,11 @@ RSpec.describe Clacky::Providers do
                                          model_name: "oc-gpt-6.2-sol")).to be true
       end
 
+      it "returns true for openclacky + oc-gpt-6.1-terra (accepts image input)" do
+        expect(described_class.supports?("openclacky", :vision,
+                                         model_name: "oc-gpt-6.1-terra")).to be true
+      end
+
       it "returns true for openclacky + oc-gpt-6-luna (accepts image input)" do
         expect(described_class.supports?("openclacky", :vision,
                                          model_name: "oc-gpt-6-luna")).to be true

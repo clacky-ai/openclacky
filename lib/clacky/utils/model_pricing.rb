@@ -520,6 +520,27 @@ module Clacky
         tier_threshold: 272_000
       },
 
+      # GPT-6.1 Terra rides the same ciyuan gpt group and 272K breakpoint as
+      # Sol/Astra: $1.00 in / $5.00 out below 272K, doubling prompt/cache and
+      # lifting output to $7.50 above it.
+      "oc-gpt-6.1-terra" => {
+        input: {
+          default: 1.00,                   # $1.00/MTok
+          over_272k: 2.00                  # $2.00/MTok
+        },
+        output: {
+          default: 5.00,                   # $5.00/MTok
+          over_272k: 7.50                  # $7.50/MTok
+        },
+        cache: {
+          write_default: 1.25,             # $1.25/MTok cache write
+          write_over_272k: 2.50,
+          read_default: 0.05,              # $0.05/MTok cache hit
+          read_over_272k: 0.10
+        },
+        tier_threshold: 272_000
+      },
+
       # GPT-6 Luna rides the same ciyuan gpt group and 272K breakpoint as
       # Sol/Astra, but sits at the cheap end: $0.10 in / $0.50 out.
       "oc-gpt-6-luna" => {

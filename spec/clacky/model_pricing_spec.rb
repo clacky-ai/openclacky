@@ -1130,6 +1130,18 @@ RSpec.describe Clacky::ModelPricing do
         .to be_within(0.001).of(2.70 * 0.3)
     end
 
+    it "bills GPT-6.1 Terra on its own 272K tier at the gpt promo rate" do
+      # GPT-6.1 Terra lists at $1.00 in / $5.00 out below 272K; above it
+      # prompt and cache write double and output rises to $7.50.
+      short = { prompt_tokens: 200_000, completion_tokens: 100_000 }
+      long = { prompt_tokens: 300_000, completion_tokens: 100_000 }
+
+      expect(described_class.calculate_cost(model: "oc-gpt-6.1-terra", usage: short)[:cost])
+        .to be_within(0.001).of((0.20 + 0.50) * 0.3)
+      expect(described_class.calculate_cost(model: "oc-gpt-6.1-terra", usage: long)[:cost])
+        .to be_within(0.001).of((0.60 + 0.75) * 0.3)
+    end
+
     it "bills GPT-6.2 Astra on the same 272K breakpoint with its own card" do
       # Astra lists at $8.00 in / $40.00 out below 272K and $16.00 / $60.00
       # above it, while riding the oc-gpt- 0.3 series discount.
@@ -1184,6 +1196,7 @@ RSpec.describe Clacky::ModelPricing do
       expect(described_class.discount_rate("oc-kimi-k3")).to eq(0.9)
       expect(described_class.discount_rate("oc-grok-4.7")).to eq(0.3)
       expect(described_class.discount_rate("oc-gpt-6.2-sol")).to eq(0.3)
+      expect(described_class.discount_rate("oc-gpt-6.1-terra")).to eq(0.3)
       expect(described_class.discount_rate("oc-gpt-6.2-astra")).to eq(0.3)
       expect(described_class.discount_rate("oc-gpt-6-luna")).to eq(0.3)
       expect(described_class.discount_rate("or-gemini-4-argon")).to eq(0.8)
@@ -1203,6 +1216,7 @@ RSpec.describe Clacky::ModelPricing do
       expect(described_class.discount_info("oc-kimi-k3")).to eq(rate: 0.9, reason: "channel")
       expect(described_class.discount_info("oc-grok-4.7")).to eq(rate: 0.3, reason: "channel")
       expect(described_class.discount_info("oc-gpt-6.2-sol")).to eq(rate: 0.3, reason: "channel")
+      expect(described_class.discount_info("oc-gpt-6.1-terra")).to eq(rate: 0.3, reason: "channel")
       expect(described_class.discount_info("oc-gpt-6.2-astra")).to eq(rate: 0.3, reason: "channel")
       expect(described_class.discount_info("oc-gpt-6-luna")).to eq(rate: 0.3, reason: "channel")
       expect(described_class.discount_info("abs-gpt-6.1-sol")).to be_nil
