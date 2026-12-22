@@ -60,6 +60,7 @@ module Clacky
           "abs-gpt-6.3-astra",
           "abs-gpt-6.2-astra",
           "abs-gpt-6.2-sol",
+          "abs-gpt-6.1-terra",
           "abs-gpt-6-luna"
         ],
         # Image generation models served by the openclacky platform
@@ -229,6 +230,7 @@ module Clacky
           "abs-gpt-6.3-astra"     => "abs-gpt-6-luna",
           "abs-gpt-6.2-astra"     => "abs-gpt-6-luna",
           "abs-gpt-6.2-sol"       => "abs-gpt-6-luna",
+          "abs-gpt-6.1-terra"     => "abs-gpt-6-luna",
           "oc-gpt-6.3-astra"      => "oc-gpt-6-luna",
           "oc-gpt-6.2-astra"      => "oc-gpt-6-luna",
           "oc-gpt-6.2-sol"        => "oc-gpt-6-luna",

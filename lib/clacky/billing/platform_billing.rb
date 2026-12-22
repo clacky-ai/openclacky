@@ -30,6 +30,7 @@ module Clacky
         "abs-gpt-6.2-astra" => "global.openai.gpt-6.2-astra",
         "abs-gpt-6.2-sol"   => "global.openai.gpt-6.2-sol",
         "abs-gpt-6-astra"  => "global.openai.gpt-6-astra",
+        "abs-gpt-6.1-terra" => "global.openai.gpt-6.1-terra",
         "abs-gpt-6.1-sol"  => "global.openai.gpt-6.1-sol",
         "abs-gpt-6-sol"    => "global.openai.gpt-6-sol",
         "abs-gpt-6-luna"   => "global.openai.gpt-6-luna",

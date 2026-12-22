@@ -291,6 +291,8 @@ RSpec.describe Clacky::Billing::PlatformBilling do
       expect(described_class.display_model("global.openai.gpt-6.2-astra")).to eq("abs-gpt-6.2-astra")
       expect(described_class.real_model("abs-gpt-6.2-sol")).to eq("global.openai.gpt-6.2-sol")
       expect(described_class.display_model("global.openai.gpt-6.2-sol")).to eq("abs-gpt-6.2-sol")
+      expect(described_class.real_model("abs-gpt-6.1-terra")).to eq("global.openai.gpt-6.1-terra")
+      expect(described_class.display_model("global.openai.gpt-6.1-terra")).to eq("abs-gpt-6.1-terra")
     end
 
     it "resolves the oc- TokHub aliases as identities" do

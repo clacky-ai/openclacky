@@ -957,6 +957,28 @@ module Clacky
         }
       },
 
+      # GPT-6.1 Terra via Bedrock's OpenAI-compatible endpoint (Global CRIS).
+      # Tiered at 272K input tokens like the other GPT-6 SKUs. Cache read is
+      # billed at 0.05x input, cache write at 1.25x input. USD per 1M tokens,
+      # source: Bedrock model card, llm_proxy bedrock_openai pricing.
+      "gpt-6.1-terra" => {
+        input: {
+          default: 1.00,
+          over_272k: 2.00
+        },
+        output: {
+          default: 5.00,
+          over_272k: 7.50
+        },
+        cache: {
+          write_default: 1.25,
+          write_over_272k: 2.50,
+          read_default: 0.05,
+          read_over_272k: 0.10
+        },
+        tier_threshold: 272_000
+      },
+
       # GPT-6.1 Sol via Bedrock's OpenAI-compatible endpoint (Global CRIS).
       # Tiered at 272K input tokens like the other GPT-6 SKUs, so the
       # 200K–272K band is slightly over-estimated. Cache read is billed at
@@ -1796,6 +1818,8 @@ module Clacky
           "gpt-6.2-sol"
         when /^(?:abs-|us\.openai\.|global\.openai\.|openai\/)?gpt-?6[.-]?astra$/i
           "gpt-6-astra"
+        when %r{^(?:abs-|us\.openai\.|global\.openai\.|openai/)?gpt-?6[\.-]?1[\.-]?terra(-pro)?$}i
+          "gpt-6.1-terra"
         when %r{^(?:abs-|us\.openai\.|global\.openai\.|openai/)?gpt-?6[\.-]?1[\.-]?sol(-pro)?$}i
           "gpt-6.1-sol"
         when %r{^(?:abs-|us\.openai\.|global\.openai\.|openai/)?gpt-?6[\.-]?sol(-pro)?$}i

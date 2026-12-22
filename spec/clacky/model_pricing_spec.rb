@@ -769,6 +769,53 @@ RSpec.describe Clacky::ModelPricing do
       end
     end
 
+    context "with GPT-6.1 Terra (Bedrock Global CRIS)" do
+      it "resolves the gateway alias and the Bedrock usage key to one rate" do
+        expect(described_class.normalize_model_name("abs-gpt-6.1-terra")).to eq("gpt-6.1-terra")
+        expect(described_class.normalize_model_name("global.openai.gpt-6.1-terra")).to eq("gpt-6.1-terra")
+      end
+
+      it "bills the short-context tier with cache read" do
+        usage = {
+          prompt_tokens: 150_000,
+          completion_tokens: 100_000,
+          cache_read_input_tokens: 50_000
+        }
+
+        # Regular input: (150_000 - 50_000)/1M * $1.00 = $0.10
+        # Cache read:      50_000 /1M * $0.05         = $0.0025
+        # Output:         100_000 /1M * $5.00         = $0.50
+        # Total: $0.6025
+        result = described_class.calculate_cost(model: "gpt-6.1-terra", usage: usage)
+        expect(result[:cost]).to be_within(0.0001).of(0.6025)
+        expect(result[:source]).to eq(:price)
+      end
+
+      it "bills the long-context tier once input passes 272K" do
+        usage = { prompt_tokens: 300_000, completion_tokens: 100_000 }
+
+        # Input:  300_000/1M * $2.00 = $0.60
+        # Output: 100_000/1M * $7.50 = $0.75
+        # Total: $1.35
+        result = described_class.calculate_cost(model: "global.openai.gpt-6.1-terra", usage: usage)
+        expect(result[:cost]).to be_within(0.0001).of(1.35)
+        expect(result[:source]).to eq(:price)
+      end
+
+      it "bills the platform alias 1.12x list through the Bedrock lane" do
+        usage = { prompt_tokens: 100_000, completion_tokens: 100_000 }
+
+        # $0.10 in + $0.50 out at list, marked up by the gateway's Bedrock GPT lane.
+        result = described_class.calculate_cost(model: "abs-gpt-6.1-terra", usage: usage)
+        expect(result[:cost]).to be_within(0.0001).of(0.672)
+      end
+
+      it "matches the abs-gpt family only" do
+        expect(described_class.markup_rate("abs-gpt-6.1-terra")).to eq(1.12)
+        expect(described_class.markup_rate("gpt-6.1-terra")).to eq(1.0)
+      end
+    end
+
     context "with GPT-6.1 Sol (Bedrock Global CRIS)" do
       it "resolves the gateway alias and the Bedrock usage key to one rate" do
         expect(described_class.normalize_model_name("abs-gpt-6.1-sol")).to eq("gpt-6.1-sol")
