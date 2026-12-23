@@ -795,7 +795,6 @@ RSpec.describe "Knowledge management (store writes + API)" do
     describe "agent settings" do
       before do
         stub_const("Clacky::ExtensionLoader::DATA_DIR", File.join(root, "ext-data"))
-        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(false)
         allow(Clacky::AgentProfile).to receive(:load).with("knowledge") do
           agents = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]
           entry = agents.is_a?(Hash) ? agents["knowledge"] : nil
@@ -803,49 +802,22 @@ RSpec.describe "Knowledge management (store writes + API)" do
         end
       end
 
-      it "defaults to every tool allowed and follow-up suggestions off" do
-        expect(call(:get, "/settings")).to eq(
-          [200, { "allow_all_tools" => true, "follow_up_questions" => false, "follow_up_available" => true }]
-        )
+      it "returns only the tool-access setting, enabled by default" do
+        expect(call(:get, "/settings")).to eq([200, { "allow_all_tools" => true }])
       end
 
-      it "reports follow-up suggestions unavailable while the advisor extension is disabled" do
-        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(true)
-        expect(call(:get, "/settings").last["follow_up_available"]).to be false
-      end
+      it "limits access to kb tools and lets the owner restore full access" do
+        expect(call(:post, "/settings", body: { "allow_all_tools" => false })).to eq([200, { "allow_all_tools" => false }])
+        expect(call(:get, "/settings")).to eq([200, { "allow_all_tools" => false }])
+        expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"])
+          .to eq("tools_allow" => %w[kb_search kb_read])
 
-      it "stores the restricted whitelist without ask_user whatever the follow-up switch says" do
-        call(:post, "/settings", body: { "allow_all_tools" => false, "follow_up_questions" => false })
-        entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-        expect(entry["tools_allow"]).to eq(%w[kb_search kb_read])
-        expect(entry).not_to have_key("follow_up_questions")
-
-        status, data = call(:post, "/settings", body: { "allow_all_tools" => false, "follow_up_questions" => true })
-        expect(status).to eq(200)
-        expect(data).to eq("allow_all_tools" => false, "follow_up_questions" => true, "follow_up_available" => true)
-        entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-        expect(entry["tools_allow"]).to eq(%w[kb_search kb_read])
-        expect(entry["follow_up_questions"]).to be true
-
-        call(:post, "/settings", body: { "allow_all_tools" => true, "follow_up_questions" => true })
-        entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-        expect(entry).not_to have_key("tools_allow")
-        expect(entry["follow_up_questions"]).to be true
-      end
-
-      it "keeps the existing follow-up setting when an older client omits it" do
-        call(:post, "/settings", body: { "allow_all_tools" => false, "follow_up_questions" => true })
-        status, data = call(:post, "/settings", body: { "allow_all_tools" => false })
-        expect(status).to eq(200)
-        expect(data["follow_up_questions"]).to be true
-        expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]["tools_allow"])
-          .to eq(%w[kb_search kb_read])
+        expect(call(:post, "/settings", body: { "allow_all_tools" => true })).to eq([200, { "allow_all_tools" => true }])
+        expect(call(:get, "/settings")).to eq([200, { "allow_all_tools" => true }])
       end
 
       it "rejects non-boolean values" do
-        status, = call(:post, "/settings", body: { "allow_all_tools" => "yes", "follow_up_questions" => false })
-        expect(status).to eq(422)
-        status, = call(:post, "/settings", body: { "allow_all_tools" => true, "follow_up_questions" => "yes" })
+        status, = call(:post, "/settings", body: { "allow_all_tools" => "yes" })
         expect(status).to eq(422)
       end
     end
@@ -1403,36 +1375,26 @@ RSpec.describe "Knowledge management (store writes + API)" do
     let(:view) { File.read(File.join(KB_PANEL_EXT_DIR, "panels/kb/view.js")) }
 
     it "exposes a positive switch from the header actions, in both languages" do
-      expect(view).to include('t("btn.settings")', 't("set.allTools")', 't("set.followUp")')
+      expect(view).to include('t("btn.settings")', 't("set.allTools")')
       expect(view).to include('"btn.settings": "Settings"', '"btn.settings": "设置"')
       expect(view).to include('"set.allTools": "Allow every tool"', '"set.allTools": "允许使用全部工具"')
-      expect(view).to include('"set.followUp": "Suggest follow-up questions"', '"set.followUp": "推荐后续问题"')
+      expect(view).not_to include("set.followUp", "follow_up_questions")
     end
 
-    it "defaults allow-all to on and follow-up suggestions to off" do
-      expect(view).to include('settings.allow_all_tools !== false', 'settings.follow_up_questions === true')
+    it "defaults allow-all to on" do
+      expect(view).to include('settings.allow_all_tools !== false')
     end
 
     it "keeps one description of what turning it off does, instead of rewording it per state" do
       expect(view).to include('t("set.allTools.desc")')
       expect(view).to include('"set.allTools.desc": "关闭后，该 Agent 只能检索和阅读这里的资料')
       expect(view).not_to include("set.allTools.on", "set.allTools.off")
-      expect(view).to include('t("set.followUp.desc")')
-      expect(view).to include('"set.followUp.desc": "开启后，每次基于知识库回答都会附带 2-3 个推荐后续问题。"')
     end
 
     it "reads and writes the setting through the API and says it lands on new sessions" do
-      expect(view).to include('call("GET", "/settings")', 'call("POST", "/settings", { allow_all_tools: allowAll, follow_up_questions: followUp })')
-      expect(view).to include('"set.saved": "已保存，新会话生效。"')
+      expect(view).to include('call("GET", "/settings")', 'call("POST", "/settings", { allow_all_tools: allowAll })')
+      expect(view).to include('"set.toolsSaved": "已保存，工具权限变更仅对新会话生效。"')
       expect(view).to include(".kb-switch.on { background: var(--color-accent-primary); }")
-    end
-
-    it "locks the follow-up switch and links to the extension page when the advisor extension is unavailable" do
-      expect(view).to include("settings.follow_up_available !== false")
-      expect(view).to include('"set.followUp.unavailable": "需先在扩展管理中安装并启用「工作建议」扩展，后续问题由它生成。"')
-      expect(view).to include('"set.followUp.goExt": "去扩展管理"')
-      expect(view).to include('location.hash = "#extensions/advisor"')
-      expect(view).to include("switchButton(followUp, (v) => { followUp = v; }, !followUpAvailable)")
     end
   end
 

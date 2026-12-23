@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "clacky/server/channel"
 require File.expand_path("../../lib/clacky/default_extensions/advisor/hooks/advisor.rb", __dir__)
 
 RSpec.describe "Advisor default extension" do
@@ -68,41 +69,16 @@ RSpec.describe "Advisor default extension" do
         expect(described_class.enabled_for?(agent)).to be false
       end
 
-      it "returns false for a normal agent with default config" do
+      it "requires the master switch and the Advisor extension to be enabled" do
         agent = double("agent")
         allow(agent).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
-        allow(agent).to receive(:config).and_return(double("config"))
+        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(false)
+
         expect(described_class.enabled_for?(agent)).to be false
-      end
-
-      it "follows the knowledge follow-up switch for the knowledge profile, not the global flag" do
-        profile = double("profile", name: "knowledge")
-        agent = double("knowledge-agent", agent_profile: profile)
-        allow(agent).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
-
-        allow(described_class).to receive(:knowledge_follow_up?).and_return(true)
+        allow(described_class).to receive(:user_config).and_return("enabled" => true)
         expect(described_class.enabled_for?(agent)).to be true
-
-        allow(described_class).to receive(:knowledge_follow_up?).and_return(false)
+        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(true)
         expect(described_class.enabled_for?(agent)).to be false
-      end
-
-      it "keeps the global flag for every other profile" do
-        profile = double("profile", name: "general")
-        agent = double("general-agent", agent_profile: profile)
-        allow(agent).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
-        allow(described_class).to receive(:enabled?).and_return(true)
-
-        expect(described_class.enabled_for?(agent)).to be true
-      end
-
-      it "reads the knowledge follow-up setting from the knowledge extension" do
-        stub_const("Clacky::Knowledge", double("knowledge"))
-        allow(Clacky::Knowledge).to receive(:follow_up_questions?).and_return(true)
-        expect(described_class.knowledge_follow_up?).to be true
-
-        allow(Clacky::Knowledge).to receive(:follow_up_questions?).and_return(false)
-        expect(described_class.knowledge_follow_up?).to be false
       end
     end
   end
@@ -137,6 +113,7 @@ RSpec.describe "Advisor default extension" do
     end
 
     before do
+      allow(Clacky::Advisor).to receive(:enabled?).and_return(true)
       # Run analyses synchronously in tests (real ThreadRegistry threads would
       # race the assertions).
       allow(Clacky::ThreadRegistry).to receive(:spawn) { |**kw, &block| block.call }
@@ -184,7 +161,7 @@ RSpec.describe "Advisor default extension" do
       worker.finish_run(run_id: "2")
 
       expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-      expect(events[1][1]).to eq(reason: "superseded")
+      expect(events[1][1]).to eq(reason: "superseded", run_id: "2")
     end
 
     it "recommends after a round with no tool calls at all (the first 'hi')" do
@@ -210,7 +187,7 @@ RSpec.describe "Advisor default extension" do
 
     it "emits the advice once per completed round" do
       events = []
-      allow(agent).to receive(:emit_event).with("ext.advisor.recommendations", options: advice_options) { |_, options:| events << options }
+      allow(agent).to receive(:emit_event).with("ext.advisor.recommendations", run_id: nil, options: advice_options) { |_, options:, **| events << options }
 
       observe_tool("write", "wrote lib/a.rb")
       observe_tool("grep")
@@ -285,69 +262,66 @@ RSpec.describe "Advisor default extension" do
       expect(calls[0]).to include("- assistant: Hello! What can I help you with?")
     end
 
-    describe "knowledge profile" do
-      let(:knowledge_agent) do
-        profile = double("profile", name: "knowledge")
-        a = double("knowledge-agent", session_id: "s1", config: config, history: history,
-                   working_dir: "/tmp/proj", agent_profile: profile)
-        allow(a).to receive(:instance_variable_get).with(:@client).and_return(client)
-        allow(a).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
-        allow(a).to receive(:instance_variable_get).with(:@advisor_worker).and_return(nil)
-        allow(a).to receive(:instance_variable_set).with(:@advisor_worker, anything)
-        allow(a).to receive(:emit_event).and_return(nil)
-        a
+    describe "Feishu suggestions after a completed answer" do
+      let(:completion_hook) do
+        registry = Clacky::ExtensionHookRegistry
+        callbacks = registry.callbacks[:on_complete].dup
+        registry.current_event = :on_complete
+        load File.join(ext_root, "advisor/hooks/advisor_complete.rb")
+        registry.callbacks[:on_complete].last
+      ensure
+        registry.current_event = nil
+        registry.callbacks[:on_complete].replace(callbacks)
       end
-      let(:knowledge_worker) { described_class.new(knowledge_agent) }
-      let(:follow_up_reply) { '[{"action":"Q1","reason":"R1"},{"action":"Q2","reason":"R2"}]' }
+      let(:context) { { status: "completed", run_id: 42 } }
+      let(:bot) { instance_double(Clacky::Channel::Adapters::Feishu::Bot) }
 
-      it "uses the knowledge rule file instead of the coding one" do
-        captured = []
-        allow(client).to receive(:send_messages) do |messages, **|
-          captured << messages[0][:content]
-          follow_up_reply
-        end
-
-        knowledge_worker.finish_run
-
-        expect(captured[0]).to include("Knowledge Base")
-        expect(captured[0]).not_to include("senior engineering advisor")
-        expect(File.read(Clacky::Advisor::KNOWLEDGE_RULE_PATH)).to include("follow-up question")
+      before do
+        adapter = Clacky::Channel::Adapters::Feishu::Adapter.new(app_id: "cli_test", app_secret: "secret")
+        adapter.instance_variable_set(:@bot, bot)
+        event = { platform: :feishu, chat_id: "oc_chat", message_id: "om_question", chat_type: :group, user_id: "ou_user" }
+        ui = Clacky::Server::WebUIController.new("s1", ->(_session_id, _event) {})
+        ui.subscribe_channel(Clacky::Channel::ChannelUIController.new(event, -> { adapter }))
+        allow(agent).to receive(:emit_event) { |type, **data| ui.emit(type, **data) }
+        allow(agent).to receive(:current_task_id).and_return(42)
       end
 
-      it "sends only the conversation in the brief, without project or tool state" do
-        allow(history).to receive(:to_a).and_return([
-          { role: "user", content: "What is our refund policy?" },
-          { role: "assistant", content: "Refunds are accepted within 30 days." }
-        ])
-        captured = []
-        allow(client).to receive(:send_messages) do |messages, **|
-          captured << messages[1][:content]
-          follow_up_reply
+      %w[general knowledge].each do |profile|
+        it "delivers one card for a #{profile} question using the same Advisor hook" do
+          allow(agent).to receive(:agent_profile).and_return(double("profile", name: profile))
+          allow(Clacky::ExtensionLoader).to receive(:disabled?).with("knowledge").and_return(profile == "general")
+          question = { role: "user", content: [{ type: "text", text: "Refund policy?" }] }
+          answer = { role: "assistant", content: "Refunds: " + ("detail " * 70) }
+          internal_messages = profile == "knowledge" ? [
+            { role: "user", content: "Internal recall", system_injected: true },
+            { role: "assistant", content: "Searching", tool_calls: [{}] }
+          ] + Array.new(8) { { role: "tool", content: "Tool result" } } : []
+          allow(history).to receive(:to_a).and_return([question, *internal_messages, answer])
+          expect(client).to receive(:send_messages).once do |messages, **|
+            expect(messages[0][:content]).to include("suggest natural follow-up questions")
+            expect(messages[1][:content]).to include("Refund policy?", "detail " * 50)
+            expect(messages[1][:content]).not_to match(/Internal recall|Searching|Tool result/)
+            '[{"action":"How long does a refund take?","reason":"Clarify the timing"}]'
+          end
+          expect(bot).to receive(:send_suggestions).with(
+            "oc_chat", [{ action: "How long does a refund take?", reason: "Clarify the timing" }],
+            reply_to: "om_question", chat_type: :group, user_id: "ou_user"
+          ).once.and_return(message_id: "om_card")
+
+          completion_hook.call({ status: :success }, agent, context)
         end
-
-        knowledge_worker.finish_run
-
-        expect(captured[0]).to include("- user: What is our refund policy?")
-        expect(captured[0]).to include("- assistant: Refunds are accepted within 30 days.")
-        expect(captured[0]).not_to include("Project:")
-        expect(captured[0]).not_to include("Tools used this round")
-        expect(captured[0]).not_to include("Recent actions")
       end
 
-      it "keeps a long knowledge answer instead of truncating it at 200 chars" do
-        allow(history).to receive(:to_a).and_return([
-          { role: "user", content: "退款政策是什么？" },
-          { role: "assistant", content: "退款政策：" + ("细" * 400) }
-        ])
-        captured = []
-        allow(client).to receive(:send_messages) do |messages, **|
-          captured << messages[1][:content]
-          follow_up_reply
-        end
+      it "does not call the model when the master switch is off" do
+        allow(Clacky::Advisor).to receive(:enabled?).and_return(false)
+        completion_hook.call({ status: :success }, agent, context)
+        expect(client).not_to have_received(:send_messages)
+      end
 
-        knowledge_worker.finish_run
-
-        expect(captured[0]).to include("细" * 300)
+      it "does not request suggestions for handled or awaiting-feedback rounds" do
+        completion_hook.call({ status: :success }, agent, context.merge(handled: true))
+        completion_hook.call({ status: :success }, agent, context.merge(status: "awaiting_user"))
+        expect(client).not_to have_received(:send_messages)
       end
     end
 
@@ -435,7 +409,7 @@ RSpec.describe "Advisor default extension" do
       worker.finish_run
 
       expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-      expect(events[1][1]).to eq(reason: "empty")
+      expect(events[1][1]).to eq(reason: "empty", run_id: nil)
     end
 
     describe "recommendation parsing" do
@@ -482,7 +456,7 @@ RSpec.describe "Advisor default extension" do
         worker.finish_run
 
         expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-        expect(events[1][1]).to eq(reason: "empty")
+        expect(events[1][1]).to eq(reason: "empty", run_id: nil)
       end
 
       # Weak models drift out of JSON. A rough clickable option beats showing
@@ -543,7 +517,7 @@ RSpec.describe "Advisor default extension" do
           worker.finish_run
 
           expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-          expect(events[1][1]).to eq(reason: "empty")
+          expect(events[1][1]).to eq(reason: "empty", run_id: nil)
         end
 
         it "keeps list options that appear after an unclosed think block is dropped" do
@@ -697,11 +671,9 @@ RSpec.describe "Advisor default extension" do
   describe "advisor panel view" do
     let(:view) { File.read(File.expand_path("../../lib/clacky/default_extensions/advisor/panels/advisor/view.js", __dir__)) }
 
-    it "hides the global off button on knowledge sessions and keeps the global off switch from hiding them" do
-      expect(view).to include('ctx.agentProfile === "knowledge"')
-      expect(view).to include("if (!isKnowledge(ctx.sessionId)) {")
-      expect(view).to include("function suppressed(sid)")
-      expect(view).to include("return state.off && !isKnowledge(sid);")
+    it "matches terminal events to the pending round without special-casing profiles" do
+      expect(view).to include("s.runId = payload.run_id", "s.runId !== payload.run_id")
+      expect(view).not_to include("agentProfile")
     end
   end
 end

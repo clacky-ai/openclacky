@@ -144,19 +144,12 @@ class KnowledgeExt < Clacky::ApiExtension
   # Knowledge Base agent with every tool, memory and skills; off pins it to
   # the kb tools. Rendered as the positive switch so "on" reads as the normal
   # state; the whitelist itself is still stored as a `tools_allow` entry.
-  # `follow_up_questions` is off by default and asks the advisor extension to
-  # suggest follow-up questions after each answer. `follow_up_available` is
-  # false while that extension is disabled — the switch has no effect then.
   get "/settings" do
-    json(
-      allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?,
-      follow_up_questions: Clacky::Knowledge.follow_up_questions?,
-      follow_up_available: Clacky::Knowledge.follow_up_available?
-    )
+    json(allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?)
   end
 
   # POST /api/ext/knowledge/settings
-  # body: { allow_all_tools: true | false, follow_up_questions?: true | false }
+  # body: { allow_all_tools: true | false }
   # Stored as owner data outside the package
   # (~/.clacky/ext-data/knowledge/agent_settings.yml), so an upgrade keeps it.
   # New sessions pick it up; running ones keep the profile they started with.
@@ -165,19 +158,8 @@ class KnowledgeExt < Clacky::ApiExtension
     allow_all = body["allow_all_tools"]
     error!("allow_all_tools must be true or false", status: 422) unless [true, false].include?(allow_all)
 
-    follow_up = if body.key?("follow_up_questions")
-      body["follow_up_questions"]
-    else
-      Clacky::Knowledge.follow_up_questions?
-    end
-    error!("follow_up_questions must be true or false", status: 422) unless [true, false].include?(follow_up)
-
-    Clacky::Knowledge.save_settings(allow_all: allow_all, follow_up_questions: follow_up)
-    json(
-      allow_all_tools: allow_all,
-      follow_up_questions: follow_up,
-      follow_up_available: Clacky::Knowledge.follow_up_available?
-    )
+    Clacky::Knowledge.save_settings(allow_all: allow_all)
+    json(allow_all_tools: allow_all)
   end
 
   # GET /api/ext/knowledge/cases   recall-test question list

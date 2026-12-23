@@ -105,41 +105,10 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
-  describe "follow-up question setting" do
-    it "is off by default and keeps the whitelist on the kb tools" do
-      expect(Clacky::Knowledge.follow_up_questions?).to be false
-      expect(Clacky::Knowledge::RESTRICTED_TOOLS).to eq(%w[kb_search kb_read])
-      expect(Clacky::Knowledge.restricted_tools).to eq(%w[kb_search kb_read])
-    end
-
-    it "is available unless the advisor extension is disabled" do
-      allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(false)
-      expect(Clacky::Knowledge.follow_up_available?).to be true
-
-      allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(true)
-      expect(Clacky::Knowledge.follow_up_available?).to be false
-    end
-
-    it "saves both switches without adding ask_user to the whitelist" do
-      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: false)
-      expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]).to eq(
-        "tools_allow" => %w[kb_search kb_read]
-      )
-
-      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
-      entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-      expect(entry["tools_allow"]).to eq(%w[kb_search kb_read])
-      expect(entry["follow_up_questions"]).to be true
-      expect(Clacky::Knowledge.follow_up_questions?).to be true
-
-      Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: true)
-      entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-      expect(entry).to eq("follow_up_questions" => true)
-    end
-
-    it "deletes the settings file when both switches are back to defaults" do
-      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
-      Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: false)
+  describe "tool settings" do
+    it "deletes the settings file when tool access is reset to default" do
+      Clacky::Knowledge.save_settings(allow_all: false)
+      Clacky::Knowledge.save_settings(allow_all: true)
       expect(Clacky::ExtensionLoader.agent_settings("knowledge")).to eq({})
       expect(File).not_to exist(Clacky::ExtensionLoader.agent_settings_path("knowledge"))
     end
@@ -153,28 +122,12 @@ RSpec.describe "Knowledge default extension" do
         },
         "theme" => "dark"
       )
-      Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
+      Clacky::Knowledge.save_settings(allow_all: false)
       settings = Clacky::ExtensionLoader.agent_settings("knowledge")
       expect(settings["theme"]).to eq("dark")
       expect(settings["agents"]["other"]).to eq("tools_allow" => ["kb_search"])
-      expect(settings["agents"]["knowledge"]).to include("custom" => "x", "follow_up_questions" => true)
+      expect(settings["agents"]["knowledge"]).to include("custom" => "x")
       expect(settings["agents"]["knowledge"]["tools_allow"]).to eq(%w[kb_search kb_read])
-    end
-
-    it "leaves the system prompt the same whether the setting is on or off" do
-      prompt_abs = File.join(KNOWLEDGE_EXT_DIR, "agents/knowledge/system_prompt.md")
-      unit = Clacky::ExtensionLoader::Unit.new(
-        kind: :agent, id: "knowledge", ext_id: "knowledge", layer: :builtin, origin: "builtin",
-        dir: KNOWLEDGE_EXT_DIR,
-        spec: { "prompt" => "agents/knowledge/system_prompt.md", "prompt_abs" => prompt_abs, "tools" => [] }
-      )
-      allow(Clacky::ExtensionLoader).to receive(:last_result)
-        .and_return(double("result", agents: [unit]))
-
-      off_prompt = Clacky::AgentProfile.load("knowledge").system_prompt
-      Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: true)
-      expect(Clacky::AgentProfile.load("knowledge").system_prompt).to eq(off_prompt)
-      expect(off_prompt).not_to include("ask_user", "follow_up_questions")
     end
   end
 

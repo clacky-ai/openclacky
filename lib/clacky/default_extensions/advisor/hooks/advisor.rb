@@ -14,11 +14,9 @@
 module Clacky
   module Advisor
     RULE_PATH = File.expand_path("../advisors/general.md", __dir__)
-    KNOWLEDGE_RULE_PATH = File.expand_path("../advisors/knowledge.md", __dir__)
     USER_CONFIG_PATH = File.expand_path("~/.clacky/advisor.yml")
     AGENTS_DIR = File.expand_path("~/.clacky/agents")
     PROFILE_CHARS = 1000
-    KNOWLEDGE_PROFILE = "knowledge"
 
     DEFAULTS = {
       "enabled" => false,
@@ -30,11 +28,7 @@ module Clacky
     BRIEF_ACTIONS = 8
     CONVERSATION_TURNS = 8
     SUMMARY_LIMIT = 200
-    MESSAGE_LIMIT = 200
-    # Knowledge answers are long, and the follow-up questions build on the
-    # whole reply, so the latest exchange is kept with a much larger budget.
-    KNOWLEDGE_CONVERSATION_TURNS = 4
-    KNOWLEDGE_MESSAGE_LIMIT = 1200
+    MESSAGE_LIMIT = 1200
     MAX_OPTIONS = 3
     ACTION_LIMIT = 500
     REASON_LIMIT = 200
@@ -55,32 +49,12 @@ module Clacky
     FALLBACK_LIST_MARKER = /\A(?:[-*•]|\d+[.)])\s+/.freeze
     FALLBACK_BRACKETED = /\A\[([^\]]+)\]\s*(.*)\z/m.freeze
     class << self
-      # Suggestions differ per profile: subagents never get them; the
-      # knowledge agent follows the knowledge extension's follow-up switch
-      # (independent of the global advisor.yml flag); every other profile
-      # follows the global flag.
       def enabled_for?(agent)
-        return false if agent.instance_variable_get(:@is_subagent)
-        return knowledge_follow_up? if knowledge_agent?(agent)
-        enabled?
-      end
-
-      def knowledge_agent?(agent)
-        profile = agent.respond_to?(:agent_profile) ? agent.agent_profile : nil
-        !profile.nil? && profile.name.to_s == KNOWLEDGE_PROFILE
-      rescue StandardError
-        false
-      end
-
-      def knowledge_follow_up?
-        return false unless defined?(Clacky::Knowledge)
-        Clacky::Knowledge.follow_up_questions?
-      rescue StandardError
-        false
+        !agent.instance_variable_get(:@is_subagent) && enabled?
       end
 
       def enabled?
-        config_for(nil)["enabled"] != false
+        !Clacky::ExtensionLoader.disabled?("advisor") && config_for(nil)["enabled"] != false
       end
 
       def config_for(_agent)
@@ -132,7 +106,6 @@ module Clacky
     class Worker
       def initialize(agent)
         @agent = agent
-        @knowledge = Advisor.knowledge_agent?(agent)
         @mutex = Mutex.new
         @trail = []
         @tools_this_run = 0
@@ -148,64 +121,51 @@ module Clacky
         end
       end
 
-      # on_complete callback: a run ended. Snapshot this round's state and
-      # analyse asynchronously — one recommendation per round, including
-      # rounds with no tool calls at all (e.g. the very first "hi"). The
-      # pending event is emitted synchronously so the UI can show a "working"
-      # state immediately instead of the card popping in out of nowhere.
-      # Channel-queued rounds (group chat) are skipped: only the last queued
-      # question should produce suggestions, otherwise every intermediate
-      # answer stacks another suggestion card in the chat.
       def finish_run(analyze: true, run_id: nil)
         snapshot = @mutex.synchronize do
-          snap = {
-            tools: @tools_this_run,
-            trail: @trail.dup,
-            user_message: recent_user_message,
-            conversation: recent_conversation
-          }
+          snap = { tools: @tools_this_run, trail: @trail.dup }
           @trail.clear
           @tools_this_run = 0
           snap
         end
-        return unless analyze
+        return unless analyze && Advisor.enabled?
+
+        snapshot[:conversation] = recent_conversation
+        schedule(build_brief(snapshot), run_id)
+      end
+
+      private def schedule(brief, run_id)
         return if superseded?(run_id)
-        Clacky::Logger.info("[Advisor] finish_run",
-                            session: @agent.session_id.to_s,
-                            tools: snapshot[:tools],
-                            trail: snapshot[:trail].size,
-                            user: snapshot[:user_message].to_s[0, 80])
-        emit_pending
+
+        Clacky::Logger.info("[Advisor] finish_run", session: @agent.session_id.to_s, run_id: run_id)
+        @agent.emit_event("ext.advisor.pending", run_id: run_id)
         ThreadRegistry.spawn(name: "advisor-#{@agent.session_id}", daemon: true) do
-          analyze(snapshot, run_id)
+          analyze(brief, run_id)
         end
       rescue StandardError => e
         warn_error("schedule", e)
+        @agent.emit_event("ext.advisor.done", run_id: run_id, reason: "error", message: e.message.to_s[0, 200])
       end
 
-      private def analyze(snapshot, run_id = nil)
-        if superseded?(run_id)
-          @agent.emit_event("ext.advisor.done", reason: "superseded")
+      private def analyze(brief, run_id)
+        if superseded?(run_id) || !Advisor.enabled?
+          @agent.emit_event("ext.advisor.done", run_id: run_id, reason: "superseded")
           return
         end
         cfg = Advisor.config_for(@agent)
-        advice = generate_advice(cfg, snapshot)
+        advice = generate_advice(cfg, brief)
         options = parse_options(advice)
-        Clacky::Logger.info("[Advisor] analyze",
-                            session: @agent.session_id.to_s,
-                            len: advice.length,
-                            options: options.size,
-                            head: advice[0, 100].to_s)
-        if superseded?(run_id)
-          @agent.emit_event("ext.advisor.done", reason: "superseded")
+        Clacky::Logger.info("[Advisor] analyze", session: @agent.session_id.to_s, options: options.size)
+        if superseded?(run_id) || !Advisor.enabled?
+          @agent.emit_event("ext.advisor.done", run_id: run_id, reason: "superseded")
         elsif options.empty?
-          @agent.emit_event("ext.advisor.done", reason: "empty")
+          @agent.emit_event("ext.advisor.done", run_id: run_id, reason: "empty")
         else
-          push_advice(options)
+          @agent.emit_event("ext.advisor.recommendations", run_id: run_id, options: options)
         end
       rescue StandardError => e
         warn_error("analyze", e)
-        @agent.emit_event("ext.advisor.done", reason: "error", message: e.message.to_s[0, 200])
+        @agent.emit_event("ext.advisor.done", run_id: run_id, reason: "error", message: e.message.to_s[0, 200])
       end
 
       # True when this round is no longer the latest one: a channel message is
@@ -220,21 +180,19 @@ module Clacky
         @agent.current_task_id.to_s != run_id.to_s
       end
 
-      private def generate_advice(cfg, snapshot)
-        rule_path = @knowledge ? KNOWLEDGE_RULE_PATH : RULE_PATH
-        rule = File.file?(rule_path) ? File.read(rule_path) : ""
+      private def generate_advice(cfg, brief)
         client = advisor_client(cfg)
         return "" unless client
 
         # The main agent sees SOUL.md/USER.md (language preference, persona);
         # the advisor call must too, or recommendations ignore the user's
         # language/style expectations.
-        system = rule.dup
+        system = File.read(RULE_PATH)
         ctx = profile_context
         system = "#{system}\n\n#{ctx}" unless ctx.empty?
 
         raw = client.send_messages(
-          [{ role: "system", content: system }, { role: "user", content: build_brief(snapshot) }],
+          [{ role: "system", content: system }, { role: "user", content: brief }],
           model: advisor_model_name(cfg),
           max_tokens: cfg["max_tokens"],
           reasoning_effort: "low"
@@ -279,12 +237,6 @@ module Clacky
             main_client
           end
         end
-      end
-
-      private def emit_pending
-        @agent.emit_event("ext.advisor.pending")
-      rescue StandardError
-        nil
       end
 
       # Turn the raw model reply into [{ action:, reason: }, ...]. The JSON path
@@ -366,10 +318,6 @@ module Clacky
         [action.to_s.strip, reason.to_s.strip]
       end
 
-      private def push_advice(options)
-        @agent.emit_event("ext.advisor.recommendations", options: options)
-      end
-
       private def advisor_model_name(cfg)
         explicit = cfg["model"].to_s
         return explicit unless explicit.empty?
@@ -379,8 +327,6 @@ module Clacky
       end
 
       private def build_brief(snapshot)
-        return knowledge_brief(snapshot) if @knowledge
-
         parts = []
         parts << "[Advisor brief]"
         parts << "Project: #{File.basename(@agent.working_dir.to_s)}"
@@ -402,43 +348,28 @@ module Clacky
         parts.join("\n")
       end
 
-      # The knowledge advisor only needs the exchange that just happened: the
-      # follow-up questions build on the answer, not on project or tool state.
-      private def knowledge_brief(snapshot)
-        parts = []
-        parts << "[Advisor brief]"
-        parts << "Recent conversation (most recent last):"
-        if snapshot[:conversation].empty?
-          parts << "(empty)"
-        else
-          snapshot[:conversation].each { |role, text| parts << "- #{role}: #{text}" }
-        end
-        parts.join("\n")
-      end
-
-      private def recent_user_message
-        conversation = recent_conversation
-        msg = conversation.reverse.find { |role, _| role == "user" }
-        msg ? msg[1] : "—"
-      end
-
       private def recent_conversation
         history = @agent.history
         return [] unless history
 
-        turns = @knowledge ? KNOWLEDGE_CONVERSATION_TURNS : CONVERSATION_TURNS
-        limit = @knowledge ? KNOWLEDGE_MESSAGE_LIMIT : MESSAGE_LIMIT
-        history.to_a.last(turns).filter_map do |m|
+        messages = []
+        history.to_a.reverse_each do |m|
+          next if m[:system_injected] || m[:tool_calls]
+
           role = m[:role].to_s
           next unless %w[user assistant].include?(role)
 
           content = m[:content]
-          content = content.join("\n") if content.is_a?(Array)
+          if content.is_a?(Array)
+            content = content.filter_map { |part| part[:text] || part["text"] if part.is_a?(Hash) }.join(" ")
+          end
           text = content.to_s.gsub(/\s+/, " ").strip
           next if text.empty?
 
-          [role, text.length > limit ? "#{text[0, limit]}…" : text]
+          messages << [role, text.length > MESSAGE_LIMIT ? "#{text[0, MESSAGE_LIMIT]}…" : text]
+          break if messages.length == CONVERSATION_TURNS
         end
+        messages.reverse
       end
 
       private def summarize(result)
