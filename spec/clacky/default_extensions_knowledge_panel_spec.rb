@@ -795,6 +795,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
     describe "agent settings" do
       before do
         stub_const("Clacky::ExtensionLoader::DATA_DIR", File.join(root, "ext-data"))
+        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(false)
         allow(Clacky::AgentProfile).to receive(:load).with("knowledge") do
           agents = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]
           entry = agents.is_a?(Hash) ? agents["knowledge"] : nil
@@ -804,19 +805,26 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
       it "defaults to every tool allowed and follow-up suggestions off" do
         expect(call(:get, "/settings")).to eq(
-          [200, { "allow_all_tools" => true, "follow_up_questions" => false }]
+          [200, { "allow_all_tools" => true, "follow_up_questions" => false, "follow_up_available" => true }]
         )
       end
 
-      it "stores ask_user only when both restriction and follow-up suggestions are on" do
+      it "reports follow-up suggestions unavailable while the advisor extension is disabled" do
+        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(true)
+        expect(call(:get, "/settings").last["follow_up_available"]).to be false
+      end
+
+      it "stores the restricted whitelist without ask_user whatever the follow-up switch says" do
         call(:post, "/settings", body: { "allow_all_tools" => false, "follow_up_questions" => false })
         entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
         expect(entry["tools_allow"]).to eq(%w[kb_search kb_read])
         expect(entry).not_to have_key("follow_up_questions")
 
-        call(:post, "/settings", body: { "allow_all_tools" => false, "follow_up_questions" => true })
+        status, data = call(:post, "/settings", body: { "allow_all_tools" => false, "follow_up_questions" => true })
+        expect(status).to eq(200)
+        expect(data).to eq("allow_all_tools" => false, "follow_up_questions" => true, "follow_up_available" => true)
         entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-        expect(entry["tools_allow"]).to eq(%w[kb_search kb_read ask_user])
+        expect(entry["tools_allow"]).to eq(%w[kb_search kb_read])
         expect(entry["follow_up_questions"]).to be true
 
         call(:post, "/settings", body: { "allow_all_tools" => true, "follow_up_questions" => true })
@@ -831,7 +839,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
         expect(status).to eq(200)
         expect(data["follow_up_questions"]).to be true
         expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]["tools_allow"])
-          .to eq(%w[kb_search kb_read ask_user])
+          .to eq(%w[kb_search kb_read])
       end
 
       it "rejects non-boolean values" do
@@ -1417,6 +1425,14 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).to include('call("GET", "/settings")', 'call("POST", "/settings", { allow_all_tools: allowAll, follow_up_questions: followUp })')
       expect(view).to include('"set.saved": "已保存，新会话生效。"')
       expect(view).to include(".kb-switch.on { background: var(--color-accent-primary); }")
+    end
+
+    it "locks the follow-up switch and links to the extension page when the advisor extension is unavailable" do
+      expect(view).to include("settings.follow_up_available !== false")
+      expect(view).to include('"set.followUp.unavailable": "需先在扩展管理中安装并启用「工作建议」扩展，后续问题由它生成。"')
+      expect(view).to include('"set.followUp.goExt": "去扩展管理"')
+      expect(view).to include('location.hash = "#extensions/advisor"')
+      expect(view).to include("switchButton(followUp, (v) => { followUp = v; }, !followUpAvailable)")
     end
   end
 

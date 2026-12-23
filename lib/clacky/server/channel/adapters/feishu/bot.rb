@@ -70,8 +70,11 @@ module Clacky
           CARDKIT_SUMMARY_MAX_LENGTH = 50
           QUESTION_CARD_TOKEN_KEY = "question_card"
           QUESTION_CARD_LIMIT = 50
+          SUGGESTION_CARD_TOKEN_KEY = "suggestion_card"
+          SUGGESTION_CARD_LIMIT = 50
           ProgressCardSession = Struct.new(:card_id, :sequence, :closed, :mutex, :process_panel)
           QuestionCardSession = Struct.new(:token, :chat_id, :questions, :context, :answers, :selections, :chat_type, :user_id)
+          SuggestionCardSession = Struct.new(:token, :chat_id, :options, :chat_type, :user_id)
 
           def initialize(app_id:, app_secret:, domain: DEFAULT_DOMAIN)
             @app_id = app_id
@@ -83,6 +86,8 @@ module Clacky
             @progress_cards_mutex = Mutex.new
             @question_cards = {}
             @question_cards_mutex = Mutex.new
+            @suggestion_cards = {}
+            @suggestion_cards_mutex = Mutex.new
 
           end
 
@@ -216,6 +221,88 @@ module Clacky
             end
 
             { message_id: response.dig("data", "message_id") }
+          end
+
+          # Send advisor follow-up suggestions as a card with one tap-to-send
+          # button per option. Returns nil on failure so the caller falls back
+          # to plain text.
+          # @return [Hash, nil] Response with :message_id
+          def send_suggestions(chat_id, options, reply_to: nil, chat_type: nil, user_id: nil)
+            list = normalize_suggestion_options(options)
+            return nil if list.empty?
+
+            # Only the latest suggestions stay live: an older card's buttons
+            # answer with the expired toast instead of sending a stale question.
+            forget_suggestion_cards(chat_id)
+            session = SuggestionCardSession.new(SecureRandom.hex(8), chat_id, list, chat_type, user_id)
+            payload = {
+              receive_id: chat_id,
+              msg_type: "interactive",
+              content: JSON.generate(build_suggestion_card(session))
+            }
+            payload[:reply_to_message_id] = reply_to if reply_to
+
+            # Registered up front: a click can reach us before the send call returns.
+            register_suggestion_card(session)
+            response = post("/open-apis/im/v1/messages", payload, params: { receive_id_type: "chat_id" })
+            if response["code"] != 0
+              Clacky::Logger.warn("[feishu] send_suggestions failed",
+                code: response["code"], msg: response["msg"], chat_id: chat_id)
+              @suggestion_cards_mutex.synchronize { @suggestion_cards.delete(session.token) }
+              return nil
+            end
+
+            { message_id: response.dig("data", "message_id") }
+          end
+
+          # Route a card callback to the card kind that owns the value. Both
+          # kinds share the callback endpoint, so the token key picks the handler.
+          # @return [Hash] see #answer_question_card / #answer_suggestion_card
+          def answer_card_action(callback)
+            value = callback.dig("event", "action", "value")
+            value = (JSON.parse(value) rescue nil) if value.is_a?(String)
+            return { reply: {} } unless value.is_a?(Hash)
+
+            return answer_suggestion_card(value) if value.key?(SUGGESTION_CARD_TOKEN_KEY)
+            answer_question_card(callback)
+          end
+
+          # One tap on a suggestion button: drop the card so a second tap is
+          # stale, and hand the question text back to send as the user's next
+          # message.
+          # @return [Hash] :reply for the callback response, plus :text/:chat_id
+          #   when the tap is accepted.
+          def answer_suggestion_card(value)
+            token = value[SUGGESTION_CARD_TOKEN_KEY].to_s
+            return { reply: {} } if token.empty?
+
+            @suggestion_cards_mutex.synchronize do
+              session = @suggestion_cards.delete(token)
+              next { reply: { toast: suggestion_card_toast("expired", "warning") } } unless session
+
+              option = session.options[value["option"].to_i]
+              next { reply: { toast: suggestion_card_toast("expired", "warning") } } unless option
+
+              {
+                reply: { toast: suggestion_card_toast("picked", "success"), card: suggestion_card_reply(option) },
+                text: option[:action],
+                chat_id: session.chat_id,
+                chat_type: session.chat_type
+              }
+            end
+          end
+
+          # Drop the live suggestion cards of a chat: the user typed their own
+          # message, so the cards from the previous answer are stale. Scoped to
+          # the sender for the same reason as #forget_question_cards.
+          # @return [void]
+          def forget_suggestion_cards(chat_id, user_id: nil)
+            @suggestion_cards_mutex.synchronize do
+              @suggestion_cards.delete_if do |_, session|
+                session.chat_id == chat_id &&
+                  (user_id.nil? || session.user_id.nil? || session.user_id == user_id)
+              end
+            end
           end
 
           # Record one click on a question card: an option pick, or the submit
@@ -739,6 +826,75 @@ module Clacky
             @question_cards_mutex.synchronize do
               @question_cards[session.token] = session
               @question_cards.shift while @question_cards.size > QUESTION_CARD_LIMIT
+            end
+          end
+
+          # Advisor options arrive from a hook, so keys may be symbols or strings.
+          private def normalize_suggestion_options(options)
+            return [] unless options.is_a?(Array)
+
+            options.each_with_object([]) do |option, out|
+              next unless option.is_a?(Hash)
+
+              action = (option[:action] || option["action"]).to_s.strip
+              next if action.empty?
+
+              reason = (option[:reason] || option["reason"]).to_s.strip
+              out << { action: action, reason: reason }
+              break out if out.size >= 3
+            end
+          end
+
+          private def build_suggestion_card(session)
+            elements = [
+              markdown_element(Clacky::I18n.translations("channel.advisor.title")) { |label| "**#{label}**" }
+            ]
+            session.options.each_with_index do |option, index|
+              elements << suggestion_option_button(session.token, index, option[:action])
+              next if option[:reason].empty?
+
+              elements << markdown_element(option[:reason], text_size: "notation") { |t| sanitize_images_for_card(t) }
+            end
+            { schema: "2.0", body: { elements: elements } }
+          end
+
+          private def suggestion_option_button(token, option_index, label)
+            {
+              tag: "button",
+              type: option_index.zero? ? "primary" : "default",
+              size: "small",
+              width: "fill",
+              text: { tag: "plain_text", content: label },
+              behaviors: [{
+                type: "callback",
+                value: { SUGGESTION_CARD_TOKEN_KEY => token, "option" => option_index }
+              }]
+            }
+          end
+
+          # Receipt card after a tap: the picked question stays visible but no
+          # button remains, so the card cannot fire again.
+          private def suggestion_card_reply(option)
+            elements = [
+              markdown_element(Clacky::I18n.translations("channel.advisor.title")) { |label| "**#{label}**" },
+              markdown_element(option[:action]) { |t| "✅ #{sanitize_images_for_card(t)}" }
+            ]
+            { type: "raw", data: { schema: "2.0", body: { elements: elements } } }
+          end
+
+          private def suggestion_card_toast(key, type)
+            text = Clacky::I18n.translations("channel.advisor.#{key}")
+            {
+              type: type,
+              content: text.fetch(Clacky::I18n::DEFAULT_LOCALE),
+              i18n: text.map { |code, value| [CARDKIT_LOCALE_CODES.fetch(code), value] }.to_h
+            }
+          end
+
+          private def register_suggestion_card(session)
+            @suggestion_cards_mutex.synchronize do
+              @suggestion_cards[session.token] = session
+              @suggestion_cards.shift while @suggestion_cards.size > SUGGESTION_CARD_LIMIT
             end
           end
 

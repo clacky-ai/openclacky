@@ -1815,46 +1815,6 @@ RSpec.describe Clacky::Agent do
     end
   end
 
-  describe "assistant text accompanying tool calls" do
-    let(:ui) { double("ui").as_null_object }
-
-    before do
-      agent.instance_variable_set(:@ui, ui)
-      allow(ui).to receive(:with_progress).and_yield
-      allow(client).to receive(:format_tool_results).and_return([])
-      allow(agent).to receive(:run_skill_evolution_hooks)
-      allow(agent).to receive(:run_memory_update_subagent)
-    end
-
-    it "emits the text next to ask_user as a final message instead of interim" do
-      config.ask_user_timeout_seconds = 37
-      allow(ui).to receive(:request_feedback_with_countdown).and_return(:timeout)
-      allow(client).to receive(:send_messages_with_tools).and_return(
-        mock_api_response(content: "Here is the answer.",
-                          tool_calls: [mock_tool_call(name: "ask_user", args: JSON.generate(question: "What next?"))]),
-        mock_api_response(content: "Done.")
-      )
-
-      expect(ui).to receive(:show_assistant_message)
-        .with("Here is the answer.", hash_including(files: [], interim: false))
-      agent.run("Question")
-    end
-
-    it "keeps the text next to ordinary tool calls as interim" do
-      allow(client).to receive(:send_messages_with_tools).and_return(
-        mock_api_response(content: "Let me check.",
-                          tool_calls: [mock_tool_call(name: "todo_manager", args: '{"action":"list"}')]),
-        mock_api_response(content: "The result is 2")
-      )
-
-      expect(ui).to receive(:show_assistant_message)
-        .with("Let me check.", hash_including(files: [], interim: true)).ordered
-      expect(ui).to receive(:show_assistant_message)
-        .with("The result is 2", hash_including(files: [], interim: false)).ordered
-      agent.run("1+1")
-    end
-  end
-
   describe "ask_user countdown" do
     [:timeout, :intervened].each do |outcome|
       it "uses the configured timeout and continues after #{outcome}" do

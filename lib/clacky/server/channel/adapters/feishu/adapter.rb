@@ -134,6 +134,13 @@ module Clacky
             @bot.send_questions(chat_id, questions, context: context, reply_to: reply_to, chat_type: chat_type, user_id: user_id)
           end
 
+          # Send advisor follow-up suggestions as a card with one tap-to-send
+          # button per option.
+          # @return [Hash, nil] nil when the card could not be sent
+          def send_suggestions(chat_id, options, reply_to: nil, chat_type: nil, user_id: nil)
+            @bot.send_suggestions(chat_id, options, reply_to: reply_to, chat_type: chat_type, user_id: user_id)
+          end
+
           # Start a native CardKit session for task progress.
           def send_progress(chat_id, text, reply_to: nil, state: :running)
             @bot.send_progress_card(chat_id, text, reply_to: reply_to, state: state)
@@ -200,7 +207,7 @@ module Clacky
             allowed_users = @config[:allowed_users]
             return {} if allowed_users && !allowed_users.empty? && !allowed_users.include?(user_id)
 
-            result = @bot.answer_question_card(callback)
+            result = @bot.answer_card_action(callback)
             dispatch_card_answer(callback, user_id, result) if result[:text]
 
             result[:reply] || {}
@@ -250,9 +257,11 @@ module Clacky
             end
 
             # The user is answering by typing, so their pending card buttons
-            # must not be able to answer a second time. Scoped to the sender so
-            # one member typing in a group does not drop another's card.
+            # (question cards, advisor suggestion cards) must not fire again.
+            # Scoped to the sender so one member typing in a group does not
+            # drop another's card.
             @bot.forget_question_cards(event[:chat_id], user_id: event[:user_id])
+            @bot.forget_suggestion_cards(event[:chat_id], user_id: event[:user_id])
 
             # Download images and attach as file hashes
             image_files = []

@@ -241,6 +241,28 @@ RSpec.describe Clacky::Channel::ChannelUIController do
       expect(sent).to be_empty
     end
 
+    it "sends a second final message as text once the card is already finalized" do
+      progress_controller.start_task
+      # Text emitted alongside ask_user finalizes the card; the answer the model
+      # produces after the countdown times out must still reach the chat.
+      progress_controller.show_assistant_message("Answer body", files: [])
+      progress_controller.show_assistant_message("Answer after timeout", files: [])
+
+      expect(progress_updates).to eq([
+        ["chat_1", "card_1", "Answer body", :success]
+      ])
+      expect(sent).to eq(["Answer after timeout"])
+    end
+
+    it "sends an error as text once the card is already finalized" do
+      progress_controller.start_task
+      progress_controller.show_assistant_message("Answer body", files: [])
+
+      progress_controller.show_error("boom")
+
+      expect(sent).to eq(["Error: boom"])
+    end
+
     it "detaches a finished progress card so the next web turn's reply is sent as text" do
       progress_controller.start_task
       progress_controller.show_assistant_message("First result", files: [])
@@ -689,6 +711,88 @@ RSpec.describe Clacky::Channel::ChannelUIController do
 
       expect(progress_adapter).to have_received(:send_questions)
         .with("chat_1", questions, context: "", reply_to: "msg_1", chat_type: :group, user_id: "u2")
+    end
+  end
+
+  describe "#emit" do
+    let(:options) do
+      [
+        { action: "退款需要多久到账？", reason: "答案里只说了受理时限" },
+        { "action" => "  能退运费吗？  ", "reason" => "政策没覆盖" }
+      ]
+    end
+    let(:card_adapter) do
+      rec = sent
+      double("card adapter").tap do |a|
+        allow(a).to receive(:send_suggestions).and_return(message_id: "card_1")
+        allow(a).to receive(:send_text) { |_chat_id, text, _opts| rec << text }
+      end
+    end
+
+    it "sends a native suggestion card when the adapter supports it" do
+      subject = described_class.new(event.merge(chat_type: :group, user_id: "ou_1"),
+                                    -> { card_adapter }, -> { @status_enabled }, -> { @process_enabled })
+
+      subject.emit("ext.advisor.recommendations", options: options)
+
+      expect(card_adapter).to have_received(:send_suggestions).with(
+        "chat_1",
+        [{ action: "退款需要多久到账？", reason: "答案里只说了受理时限" },
+         { action: "能退运费吗？", reason: "政策没覆盖" }],
+        reply_to: "msg_1", chat_type: :group, user_id: "ou_1"
+      )
+      expect(sent).to be_empty
+    end
+
+    it "falls back to a plain-text list when the adapter has no suggestion cards" do
+      controller.emit("ext.advisor.recommendations", options: options)
+
+      expect(sent.size).to eq(1)
+      expect(sent[0].lines.first.strip).to eq(Clacky::I18n.t("channel.advisor.title"))
+      expect(sent[0]).to include("- 退款需要多久到账？ · 答案里只说了受理时限")
+      expect(sent[0]).to include("- 能退运费吗？ · 政策没覆盖")
+    end
+
+    it "falls back to plain text when the card call returns nil" do
+      allow(card_adapter).to receive(:send_suggestions).and_return(nil)
+      subject = described_class.new(event, -> { card_adapter }, -> { @status_enabled }, -> { @process_enabled })
+
+      subject.emit("ext.advisor.recommendations", options: options)
+
+      expect(sent.size).to eq(1)
+      expect(sent[0]).to include("- 退款需要多久到账？")
+    end
+
+    it "flushes buffered previews before the suggestions" do
+      controller.buffer_line("create: a.rb")
+
+      controller.emit("ext.advisor.recommendations", options: options)
+
+      expect(sent.first).to eq("create: a.rb")
+      expect(sent.size).to eq(2)
+    end
+
+    it "keeps at most three usable options" do
+      many = (1..5).map { |i| { action: "Q#{i}", reason: "R#{i}" } }
+
+      controller.emit("ext.advisor.recommendations", options: many)
+
+      expect(sent[0]).to include("- Q3 · R3")
+      expect(sent[0]).not_to include("Q4")
+    end
+
+    it "ignores other extension events" do
+      controller.emit("ext.something.else", options: options)
+
+      expect(sent).to be_empty
+    end
+
+    it "sends nothing when there is no usable option" do
+      controller.emit("ext.advisor.recommendations", options: [])
+      controller.emit("ext.advisor.recommendations", options: [{ action: "   " }, "junk", nil])
+      controller.emit("ext.advisor.recommendations")
+
+      expect(sent).to be_empty
     end
   end
 end

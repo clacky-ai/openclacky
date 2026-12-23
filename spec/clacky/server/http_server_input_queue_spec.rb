@@ -344,22 +344,9 @@ RSpec.describe Clacky::Server::HttpServer, "queued input during task finalizatio
       expect(registry.get("s")[:status]).to eq(:idle)
     end
 
-    it "drains channel-queued messages while awaiting user feedback, but not web-queued ones" do
+    it "does not drain channel-queued messages when awaiting user feedback" do
       expect(agent).not_to receive(:take_pending_input)
-      expect(agent).to receive(:take_pending_channel_input).and_return(channel_entry, nil)
-      expect(agent).to receive(:run_pending_input).with(channel_entry)
-        .and_return({ status: :success, awaiting_user_feedback: true })
-      allow(agent).to receive(:to_session_data).and_return({})
-
-      server.send(:run_agent_task, "s", agent) { { status: :success, awaiting_user_feedback: true } }
-
-      expect(registry.get("s")[:thread].join(2)).not_to be_nil
-      expect(registry.get("s")[:status]).to eq(:awaiting_feedback)
-    end
-
-    it "stays awaiting feedback when nothing is channel-queued" do
-      expect(agent).to receive(:take_pending_channel_input).and_return(nil)
-      expect(agent).not_to receive(:take_pending_input)
+      expect(agent).not_to receive(:take_pending_channel_input)
 
       server.send(:run_agent_task, "s", agent) { { status: :success, awaiting_user_feedback: true } }
 

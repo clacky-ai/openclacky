@@ -14,9 +14,11 @@
 module Clacky
   module Advisor
     RULE_PATH = File.expand_path("../advisors/general.md", __dir__)
+    KNOWLEDGE_RULE_PATH = File.expand_path("../advisors/knowledge.md", __dir__)
     USER_CONFIG_PATH = File.expand_path("~/.clacky/advisor.yml")
     AGENTS_DIR = File.expand_path("~/.clacky/agents")
     PROFILE_CHARS = 1000
+    KNOWLEDGE_PROFILE = "knowledge"
 
     DEFAULTS = {
       "enabled" => false,
@@ -29,6 +31,10 @@ module Clacky
     CONVERSATION_TURNS = 8
     SUMMARY_LIMIT = 200
     MESSAGE_LIMIT = 200
+    # Knowledge answers are long, and the follow-up questions build on the
+    # whole reply, so the latest exchange is kept with a much larger budget.
+    KNOWLEDGE_CONVERSATION_TURNS = 4
+    KNOWLEDGE_MESSAGE_LIMIT = 1200
     MAX_OPTIONS = 3
     ACTION_LIMIT = 500
     REASON_LIMIT = 200
@@ -49,9 +55,28 @@ module Clacky
     FALLBACK_LIST_MARKER = /\A(?:[-*•]|\d+[.)])\s+/.freeze
     FALLBACK_BRACKETED = /\A\[([^\]]+)\]\s*(.*)\z/m.freeze
     class << self
+      # Suggestions differ per profile: subagents never get them; the
+      # knowledge agent follows the knowledge extension's follow-up switch
+      # (independent of the global advisor.yml flag); every other profile
+      # follows the global flag.
       def enabled_for?(agent)
         return false if agent.instance_variable_get(:@is_subagent)
+        return knowledge_follow_up? if knowledge_agent?(agent)
         enabled?
+      end
+
+      def knowledge_agent?(agent)
+        profile = agent.respond_to?(:agent_profile) ? agent.agent_profile : nil
+        !profile.nil? && profile.name.to_s == KNOWLEDGE_PROFILE
+      rescue StandardError
+        false
+      end
+
+      def knowledge_follow_up?
+        return false unless defined?(Clacky::Knowledge)
+        Clacky::Knowledge.follow_up_questions?
+      rescue StandardError
+        false
       end
 
       def enabled?
@@ -107,6 +132,7 @@ module Clacky
     class Worker
       def initialize(agent)
         @agent = agent
+        @knowledge = Advisor.knowledge_agent?(agent)
         @mutex = Mutex.new
         @trail = []
         @tools_this_run = 0
@@ -127,7 +153,10 @@ module Clacky
       # rounds with no tool calls at all (e.g. the very first "hi"). The
       # pending event is emitted synchronously so the UI can show a "working"
       # state immediately instead of the card popping in out of nowhere.
-      def finish_run(analyze: true)
+      # Channel-queued rounds (group chat) are skipped: only the last queued
+      # question should produce suggestions, otherwise every intermediate
+      # answer stacks another suggestion card in the chat.
+      def finish_run(analyze: true, run_id: nil)
         snapshot = @mutex.synchronize do
           snap = {
             tools: @tools_this_run,
@@ -140,6 +169,7 @@ module Clacky
           snap
         end
         return unless analyze
+        return if superseded?(run_id)
         Clacky::Logger.info("[Advisor] finish_run",
                             session: @agent.session_id.to_s,
                             tools: snapshot[:tools],
@@ -147,13 +177,17 @@ module Clacky
                             user: snapshot[:user_message].to_s[0, 80])
         emit_pending
         ThreadRegistry.spawn(name: "advisor-#{@agent.session_id}", daemon: true) do
-          analyze(snapshot)
+          analyze(snapshot, run_id)
         end
       rescue StandardError => e
         warn_error("schedule", e)
       end
 
-      private def analyze(snapshot)
+      private def analyze(snapshot, run_id = nil)
+        if superseded?(run_id)
+          @agent.emit_event("ext.advisor.done", reason: "superseded")
+          return
+        end
         cfg = Advisor.config_for(@agent)
         advice = generate_advice(cfg, snapshot)
         options = parse_options(advice)
@@ -162,7 +196,9 @@ module Clacky
                             len: advice.length,
                             options: options.size,
                             head: advice[0, 100].to_s)
-        if options.empty?
+        if superseded?(run_id)
+          @agent.emit_event("ext.advisor.done", reason: "superseded")
+        elsif options.empty?
           @agent.emit_event("ext.advisor.done", reason: "empty")
         else
           push_advice(options)
@@ -172,8 +208,21 @@ module Clacky
         @agent.emit_event("ext.advisor.done", reason: "error", message: e.message.to_s[0, 200])
       end
 
+      # True when this round is no longer the latest one: a channel message is
+      # still queued behind it, or a newer task has started while it was being
+      # analysed.
+      private def superseded?(run_id)
+        if @agent.respond_to?(:pending_channel_input?) && @agent.pending_channel_input?
+          return true
+        end
+        return false unless run_id && @agent.respond_to?(:current_task_id)
+
+        @agent.current_task_id.to_s != run_id.to_s
+      end
+
       private def generate_advice(cfg, snapshot)
-        rule = File.file?(RULE_PATH) ? File.read(RULE_PATH) : ""
+        rule_path = @knowledge ? KNOWLEDGE_RULE_PATH : RULE_PATH
+        rule = File.file?(rule_path) ? File.read(rule_path) : ""
         client = advisor_client(cfg)
         return "" unless client
 
@@ -330,6 +379,8 @@ module Clacky
       end
 
       private def build_brief(snapshot)
+        return knowledge_brief(snapshot) if @knowledge
+
         parts = []
         parts << "[Advisor brief]"
         parts << "Project: #{File.basename(@agent.working_dir.to_s)}"
@@ -351,6 +402,20 @@ module Clacky
         parts.join("\n")
       end
 
+      # The knowledge advisor only needs the exchange that just happened: the
+      # follow-up questions build on the answer, not on project or tool state.
+      private def knowledge_brief(snapshot)
+        parts = []
+        parts << "[Advisor brief]"
+        parts << "Recent conversation (most recent last):"
+        if snapshot[:conversation].empty?
+          parts << "(empty)"
+        else
+          snapshot[:conversation].each { |role, text| parts << "- #{role}: #{text}" }
+        end
+        parts.join("\n")
+      end
+
       private def recent_user_message
         conversation = recent_conversation
         msg = conversation.reverse.find { |role, _| role == "user" }
@@ -361,7 +426,9 @@ module Clacky
         history = @agent.history
         return [] unless history
 
-        history.to_a.last(CONVERSATION_TURNS).filter_map do |m|
+        turns = @knowledge ? KNOWLEDGE_CONVERSATION_TURNS : CONVERSATION_TURNS
+        limit = @knowledge ? KNOWLEDGE_MESSAGE_LIMIT : MESSAGE_LIMIT
+        history.to_a.last(turns).filter_map do |m|
           role = m[:role].to_s
           next unless %w[user assistant].include?(role)
 
@@ -370,7 +437,7 @@ module Clacky
           text = content.to_s.gsub(/\s+/, " ").strip
           next if text.empty?
 
-          [role, text.length > MESSAGE_LIMIT ? "#{text[0, MESSAGE_LIMIT]}…" : text]
+          [role, text.length > limit ? "#{text[0, limit]}…" : text]
         end
       end
 

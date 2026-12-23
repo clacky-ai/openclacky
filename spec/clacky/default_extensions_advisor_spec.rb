@@ -74,6 +74,36 @@ RSpec.describe "Advisor default extension" do
         allow(agent).to receive(:config).and_return(double("config"))
         expect(described_class.enabled_for?(agent)).to be false
       end
+
+      it "follows the knowledge follow-up switch for the knowledge profile, not the global flag" do
+        profile = double("profile", name: "knowledge")
+        agent = double("knowledge-agent", agent_profile: profile)
+        allow(agent).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
+
+        allow(described_class).to receive(:knowledge_follow_up?).and_return(true)
+        expect(described_class.enabled_for?(agent)).to be true
+
+        allow(described_class).to receive(:knowledge_follow_up?).and_return(false)
+        expect(described_class.enabled_for?(agent)).to be false
+      end
+
+      it "keeps the global flag for every other profile" do
+        profile = double("profile", name: "general")
+        agent = double("general-agent", agent_profile: profile)
+        allow(agent).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
+        allow(described_class).to receive(:enabled?).and_return(true)
+
+        expect(described_class.enabled_for?(agent)).to be true
+      end
+
+      it "reads the knowledge follow-up setting from the knowledge extension" do
+        stub_const("Clacky::Knowledge", double("knowledge"))
+        allow(Clacky::Knowledge).to receive(:follow_up_questions?).and_return(true)
+        expect(described_class.knowledge_follow_up?).to be true
+
+        allow(Clacky::Knowledge).to receive(:follow_up_questions?).and_return(false)
+        expect(described_class.knowledge_follow_up?).to be false
+      end
     end
   end
 
@@ -129,6 +159,32 @@ RSpec.describe "Advisor default extension" do
       expect(worker.instance_variable_get(:@tools_this_run)).to eq(0)
       worker.finish_run
       expect(Clacky::ThreadRegistry).to have_received(:spawn).once
+    end
+
+    it "skips advice while a channel message is still queued behind the round" do
+      allow(agent).to receive(:pending_channel_input?).and_return(true)
+      allow(agent).to receive(:current_task_id).and_return(3)
+      expect(Clacky::ThreadRegistry).not_to receive(:spawn)
+      expect(agent).not_to receive(:emit_event)
+
+      worker.finish_run(run_id: "3")
+    end
+
+    it "drops advice when a newer task starts while the round is being analysed" do
+      task_id = 2
+      allow(agent).to receive(:pending_channel_input?).and_return(false)
+      allow(agent).to receive(:current_task_id) { task_id }
+      allow(client).to receive(:send_messages) do
+        task_id = 3
+        advice
+      end
+      events = []
+      allow(agent).to receive(:emit_event) { |type, **data| events << [type, data] }
+
+      worker.finish_run(run_id: "2")
+
+      expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
+      expect(events[1][1]).to eq(reason: "superseded")
     end
 
     it "recommends after a round with no tool calls at all (the first 'hi')" do
@@ -227,6 +283,72 @@ RSpec.describe "Advisor default extension" do
 
       expect(calls[0]).to include("- user: hi")
       expect(calls[0]).to include("- assistant: Hello! What can I help you with?")
+    end
+
+    describe "knowledge profile" do
+      let(:knowledge_agent) do
+        profile = double("profile", name: "knowledge")
+        a = double("knowledge-agent", session_id: "s1", config: config, history: history,
+                   working_dir: "/tmp/proj", agent_profile: profile)
+        allow(a).to receive(:instance_variable_get).with(:@client).and_return(client)
+        allow(a).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
+        allow(a).to receive(:instance_variable_get).with(:@advisor_worker).and_return(nil)
+        allow(a).to receive(:instance_variable_set).with(:@advisor_worker, anything)
+        allow(a).to receive(:emit_event).and_return(nil)
+        a
+      end
+      let(:knowledge_worker) { described_class.new(knowledge_agent) }
+      let(:follow_up_reply) { '[{"action":"Q1","reason":"R1"},{"action":"Q2","reason":"R2"}]' }
+
+      it "uses the knowledge rule file instead of the coding one" do
+        captured = []
+        allow(client).to receive(:send_messages) do |messages, **|
+          captured << messages[0][:content]
+          follow_up_reply
+        end
+
+        knowledge_worker.finish_run
+
+        expect(captured[0]).to include("Knowledge Base")
+        expect(captured[0]).not_to include("senior engineering advisor")
+        expect(File.read(Clacky::Advisor::KNOWLEDGE_RULE_PATH)).to include("follow-up question")
+      end
+
+      it "sends only the conversation in the brief, without project or tool state" do
+        allow(history).to receive(:to_a).and_return([
+          { role: "user", content: "What is our refund policy?" },
+          { role: "assistant", content: "Refunds are accepted within 30 days." }
+        ])
+        captured = []
+        allow(client).to receive(:send_messages) do |messages, **|
+          captured << messages[1][:content]
+          follow_up_reply
+        end
+
+        knowledge_worker.finish_run
+
+        expect(captured[0]).to include("- user: What is our refund policy?")
+        expect(captured[0]).to include("- assistant: Refunds are accepted within 30 days.")
+        expect(captured[0]).not_to include("Project:")
+        expect(captured[0]).not_to include("Tools used this round")
+        expect(captured[0]).not_to include("Recent actions")
+      end
+
+      it "keeps a long knowledge answer instead of truncating it at 200 chars" do
+        allow(history).to receive(:to_a).and_return([
+          { role: "user", content: "退款政策是什么？" },
+          { role: "assistant", content: "退款政策：" + ("细" * 400) }
+        ])
+        captured = []
+        allow(client).to receive(:send_messages) do |messages, **|
+          captured << messages[1][:content]
+          follow_up_reply
+        end
+
+        knowledge_worker.finish_run
+
+        expect(captured[0]).to include("细" * 300)
+      end
     end
 
     describe "user profile context" do
@@ -569,6 +691,17 @@ RSpec.describe "Advisor default extension" do
       ui.emit("ext.advisor.recommendations", options: [{ action: "  " }])
 
       expect(out.string).to eq("")
+    end
+  end
+
+  describe "advisor panel view" do
+    let(:view) { File.read(File.expand_path("../../lib/clacky/default_extensions/advisor/panels/advisor/view.js", __dir__)) }
+
+    it "hides the global off button on knowledge sessions and keeps the global off switch from hiding them" do
+      expect(view).to include('ctx.agentProfile === "knowledge"')
+      expect(view).to include("if (!isKnowledge(ctx.sessionId)) {")
+      expect(view).to include("function suppressed(sid)")
+      expect(view).to include("return state.off && !isKnowledge(sid);")
     end
   end
 end

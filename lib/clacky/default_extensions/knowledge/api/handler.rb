@@ -142,14 +142,16 @@ class KnowledgeExt < Clacky::ApiExtension
   # GET /api/ext/knowledge/settings
   # `allow_all_tools` mirrors the owner switch: on (the default) leaves the
   # Knowledge Base agent with every tool, memory and skills; off pins it to
-  # the kb tools, plus ask_user when follow-up suggestions are on. Rendered as
-  # the positive switch so "on" reads as the normal state; the whitelist itself
-  # is still stored as a `tools_allow` entry. `follow_up_questions` is off by
-  # default and gates both the follow-up prompt and ask_user.
+  # the kb tools. Rendered as the positive switch so "on" reads as the normal
+  # state; the whitelist itself is still stored as a `tools_allow` entry.
+  # `follow_up_questions` is off by default and asks the advisor extension to
+  # suggest follow-up questions after each answer. `follow_up_available` is
+  # false while that extension is disabled — the switch has no effect then.
   get "/settings" do
     json(
       allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?,
-      follow_up_questions: Clacky::Knowledge.follow_up_questions?
+      follow_up_questions: Clacky::Knowledge.follow_up_questions?,
+      follow_up_available: Clacky::Knowledge.follow_up_available?
     )
   end
 
@@ -171,7 +173,11 @@ class KnowledgeExt < Clacky::ApiExtension
     error!("follow_up_questions must be true or false", status: 422) unless [true, false].include?(follow_up)
 
     Clacky::Knowledge.save_settings(allow_all: allow_all, follow_up_questions: follow_up)
-    json(allow_all_tools: allow_all, follow_up_questions: follow_up)
+    json(
+      allow_all_tools: allow_all,
+      follow_up_questions: follow_up,
+      follow_up_available: Clacky::Knowledge.follow_up_available?
+    )
   end
 
   # GET /api/ext/knowledge/cases   recall-test question list

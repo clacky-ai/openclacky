@@ -795,18 +795,9 @@ module Clacky
           break
         end
 
-        # Show assistant message if there's content before tool calls. Text
-        # emitted alongside a feedback tool (ask_user) is the user-facing
-        # answer, not interim narration: send it as a final message so IM
-        # channels render it as a reply card instead of folding it into the
-        # progress message.
+        # Show assistant message if there's content before tool calls
         if response[:content] && !response[:content].empty?
-          awaiting_reply = Array(response[:tool_calls]).any? do |call|
-            call_name = call.is_a?(Hash) ? (call[:name] || call["name"]) : nil
-            Clacky::Tools::AskUser.feedback_tool?(call_name)
-          end
-          emit_assistant_message(response[:content], reasoning_content: response[:reasoning_content],
-                                 interim: !awaiting_reply, created_at: response[:created_at])
+          emit_assistant_message(response[:content], reasoning_content: response[:reasoning_content], interim: true, created_at: response[:created_at])
         end
 
         # Show token usage after assistant message (or immediately if no message).
@@ -1324,6 +1315,23 @@ module Clacky
 
     def take_pending_input
       @input_mutex.synchronize { @input_queue.shift }
+    end
+
+    # True when at least one queued entry came from an IM channel (group-chat
+    # queueing). A run that still has channel input queued behind it is an
+    # intermediate round; extensions can skip work that would only stack up
+    # in the chat (e.g. advisor suggestion cards).
+    def pending_channel_input?
+      @input_mutex.synchronize do
+        @input_queue.any? do |entry|
+          entry[:options].is_a?(Hash) && entry[:options][:source] == :channel
+        end
+      end
+    end
+
+    # Latest task id created by TimeMachine; changes whenever a new run starts.
+    def current_task_id
+      @current_task_id
     end
 
     # Remove and return the first queued entry that belongs to a channel

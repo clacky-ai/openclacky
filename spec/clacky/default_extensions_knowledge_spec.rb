@@ -88,14 +88,11 @@ RSpec.describe "Knowledge default extension" do
       expect(prompt).to include("这个问题和知识库无关，我无法回答", "This question is outside the knowledge base")
       expect(prompt.index("{{#if tools_restricted}}")).to be < prompt.index("这个问题和知识库无关，我无法回答")
       expect(prompt).not_to include("answer from general knowledge only if helpful", "suggest what you can help with instead")
-      # Follow-up suggestions are gated by the owner setting and only then
-      # grant ask_user; refusals and empty answers must not ask.
-      expect(prompt).to include("{{#if follow_up_questions}}", "Follow-up questions:", "ask_user", "2-3", "Do not call", "tools_restricted")
-      expect(prompt.index("{{#if follow_up_questions}}")).to be < prompt.index("Follow-up questions:")
-      expect(prompt.index("Follow-up questions:")).to be < prompt.index("{{#if tools_restricted}}")
-      # The follow-up rule must apply to every grounded reply, and the shared
-      # prompt stays domain-neutral (no example-specific nouns).
-      expect(prompt).to include("short answers included", "earlier turn")
+      # Follow-up suggestions come from the advisor extension, so the knowledge
+      # prompt carries no follow-up block of its own.
+      expect(prompt).not_to include("ask_user", "follow_up_questions")
+      expect(prompt).to include("Your only tools are `kb_search` and `kb_read`")
+      # The shared prompt stays domain-neutral (no example-specific nouns).
       expect(prompt).not_to include("器物")
       panel = result.panels.find { |p| p.ext_id == "knowledge" }
       expect(panel.id).to eq("kb")
@@ -109,14 +106,21 @@ RSpec.describe "Knowledge default extension" do
   end
 
   describe "follow-up question setting" do
-    it "is off by default and only grants ask_user when enabled" do
+    it "is off by default and keeps the whitelist on the kb tools" do
       expect(Clacky::Knowledge.follow_up_questions?).to be false
       expect(Clacky::Knowledge::RESTRICTED_TOOLS).to eq(%w[kb_search kb_read])
       expect(Clacky::Knowledge.restricted_tools).to eq(%w[kb_search kb_read])
-      expect(Clacky::Knowledge.restricted_tools(follow_up: true)).to eq(%w[kb_search kb_read ask_user])
     end
 
-    it "saves both switches and keeps ask_user out of the whitelist while off" do
+    it "is available unless the advisor extension is disabled" do
+      allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(false)
+      expect(Clacky::Knowledge.follow_up_available?).to be true
+
+      allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(true)
+      expect(Clacky::Knowledge.follow_up_available?).to be false
+    end
+
+    it "saves both switches without adding ask_user to the whitelist" do
       Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: false)
       expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]).to eq(
         "tools_allow" => %w[kb_search kb_read]
@@ -124,7 +128,7 @@ RSpec.describe "Knowledge default extension" do
 
       Clacky::Knowledge.save_settings(allow_all: false, follow_up_questions: true)
       entry = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"]
-      expect(entry["tools_allow"]).to eq(%w[kb_search kb_read ask_user])
+      expect(entry["tools_allow"]).to eq(%w[kb_search kb_read])
       expect(entry["follow_up_questions"]).to be true
       expect(Clacky::Knowledge.follow_up_questions?).to be true
 
@@ -154,10 +158,10 @@ RSpec.describe "Knowledge default extension" do
       expect(settings["theme"]).to eq("dark")
       expect(settings["agents"]["other"]).to eq("tools_allow" => ["kb_search"])
       expect(settings["agents"]["knowledge"]).to include("custom" => "x", "follow_up_questions" => true)
-      expect(settings["agents"]["knowledge"]["tools_allow"]).to eq(%w[kb_search kb_read ask_user])
+      expect(settings["agents"]["knowledge"]["tools_allow"]).to eq(%w[kb_search kb_read])
     end
 
-    it "injects the follow-up prompt only when the setting is on" do
+    it "leaves the system prompt the same whether the setting is on or off" do
       prompt_abs = File.join(KNOWLEDGE_EXT_DIR, "agents/knowledge/system_prompt.md")
       unit = Clacky::ExtensionLoader::Unit.new(
         kind: :agent, id: "knowledge", ext_id: "knowledge", layer: :builtin, origin: "builtin",
@@ -167,9 +171,10 @@ RSpec.describe "Knowledge default extension" do
       allow(Clacky::ExtensionLoader).to receive(:last_result)
         .and_return(double("result", agents: [unit]))
 
-      expect(Clacky::AgentProfile.load("knowledge").system_prompt).not_to include("Follow-up questions:")
+      off_prompt = Clacky::AgentProfile.load("knowledge").system_prompt
       Clacky::Knowledge.save_settings(allow_all: true, follow_up_questions: true)
-      expect(Clacky::AgentProfile.load("knowledge").system_prompt).to include("Follow-up questions:")
+      expect(Clacky::AgentProfile.load("knowledge").system_prompt).to eq(off_prompt)
+      expect(off_prompt).not_to include("ask_user", "follow_up_questions")
     end
   end
 

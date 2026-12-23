@@ -29,7 +29,7 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
 
   describe "#handle_card_action" do
     it "routes a completed card answer back as an inbound message" do
-      allow(bot).to receive(:answer_question_card).with(callback)
+      allow(bot).to receive(:answer_card_action).with(callback)
         .and_return(reply: { toast: { type: "success" } }, text: "Sushi")
 
       expect(adapter.handle_card_action(callback)).to eq(toast: { type: "success" })
@@ -46,7 +46,7 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
     end
 
     it "routes the stored chat and chat_type of a group question card" do
-      allow(bot).to receive(:answer_question_card).with(callback)
+      allow(bot).to receive(:answer_card_action).with(callback)
         .and_return(reply: { toast: { type: "success" } }, text: "Sushi",
                     chat_id: "oc_group", chat_type: :group)
 
@@ -56,7 +56,7 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
     end
 
     it "answers the click without routing while questions remain" do
-      allow(bot).to receive(:answer_question_card).and_return(reply: {}, text: nil)
+      allow(bot).to receive(:answer_card_action).and_return(reply: {}, text: nil)
 
       expect(adapter.handle_card_action(callback)).to eq({})
       expect(routed).to be_empty
@@ -66,7 +66,7 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
       let(:allowed_users) { ["ou_other"] }
 
       it "ignores clicks from anyone else" do
-        expect(bot).not_to receive(:answer_question_card)
+        expect(bot).not_to receive(:answer_card_action)
 
         expect(adapter.handle_card_action(callback)).to eq({})
         expect(routed).to be_empty
@@ -74,10 +74,22 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
     end
 
     it "keeps the callback answerable when the bot raises" do
-      allow(bot).to receive(:answer_question_card).and_raise(StandardError, "boom")
+      allow(bot).to receive(:answer_card_action).and_raise(StandardError, "boom")
 
       expect(adapter.handle_card_action(callback)).to eq({})
       expect(routed).to be_empty
+    end
+  end
+
+  describe "#send_suggestions" do
+    it "forwards the card context to the bot" do
+      expect(bot).to receive(:send_suggestions)
+        .with("oc_chat", [{ action: "Q?", reason: "R" }], reply_to: "om_1", chat_type: :group, user_id: "ou_a")
+        .and_return(message_id: "om_card")
+
+      expect(adapter.send_suggestions("oc_chat", [{ action: "Q?", reason: "R" }],
+                                      reply_to: "om_1", chat_type: :group, user_id: "ou_a"))
+        .to eq(message_id: "om_card")
     end
   end
 
@@ -98,6 +110,7 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
 
     it "forgets the sender's pending cards so their buttons cannot answer again" do
       expect(bot).to receive(:forget_question_cards).with("oc_chat", user_id: "ou_user")
+      expect(bot).to receive(:forget_suggestion_cards).with("oc_chat", user_id: "ou_user")
 
       adapter.handle_message_event(message)
 
@@ -106,6 +119,7 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Adapter do
 
     it "leaves the cards alone for a message it drops" do
       expect(bot).not_to receive(:forget_question_cards)
+      expect(bot).not_to receive(:forget_suggestion_cards)
 
       adapter.handle_message_event(message.merge(unsupported: true))
     end

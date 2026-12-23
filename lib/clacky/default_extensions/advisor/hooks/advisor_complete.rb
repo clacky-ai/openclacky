@@ -8,5 +8,5 @@ Clacky::ExtensionHookRegistry.add do |result, agent, context|
   next unless Clacky::Advisor.enabled_for?(agent)
 
   successful = result.is_a?(Hash) && result[:status] == :success && !context&.dig(:handled)
-  Clacky::Advisor.worker_for(agent).finish_run(analyze: successful)
+  Clacky::Advisor.worker_for(agent).finish_run(analyze: successful, run_id: context && context[:run_id])
 end

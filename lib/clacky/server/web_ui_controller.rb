@@ -560,6 +560,13 @@ module Clacky
           event[:phase_id] = pid
         end
         @broadcaster.call(@session_id, event)
+        # Extension events (ext.<ext>.<event>) have no dedicated UIInterface
+        # method, so forward them to channel subscribers here. Built-in events
+        # are forwarded by their own methods, which also decide what a channel
+        # should see.
+        if type.to_s.start_with?("ext.")
+          forward_to_subscribers { |sub| sub.emit(type, **data) if sub.respond_to?(:emit) }
+        end
       end
 
       # Forward a UIInterface call to all registered channel subscribers.
