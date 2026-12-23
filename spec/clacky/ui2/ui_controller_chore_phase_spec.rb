@@ -97,6 +97,25 @@ RSpec.describe Clacky::UI2::UIController, "chore phase output" do
       expect(layout.visible.first).not_to include("Executing invoke_skill")
       ctrl.phase_end(pid, summary: nil)
     end
+
+    it "keeps the innermost activity visible when an outer activity ticks" do
+      allow(Clacky::ThreadRegistry).to receive(:spawn).with(name: /\Aprogress-ticker-/)
+      ctrl, layout = build_controller
+      pid = ctrl.phase_start(kind: "memory_update", label: "正在更新长期记忆")
+      tool = ctrl.start_progress(message: "正在使用技能", style: :quiet, quiet_on_fast_finish: true)
+      thinking = ctrl.start_progress(message: "Synthesizing", style: :primary)
+
+      expect(layout.text).to include("正在更新长期记忆 · Synthesizing")
+      tool.__force_render!
+      expect(layout.text).to include("正在更新长期记忆 · Synthesizing")
+
+      thinking.finish
+      expect(layout.text).to include("正在更新长期记忆 · 正在使用技能")
+    ensure
+      thinking&.finish
+      tool&.finish
+      ctrl.phase_end(pid, summary: nil) if pid
+    end
   end
 
   describe "the digest printed afterwards" do

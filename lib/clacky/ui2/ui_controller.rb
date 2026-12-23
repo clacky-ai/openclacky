@@ -843,7 +843,7 @@ module Clacky
       def render_frame(handle, frame)
         @progress_mutex.synchronize do
           if @chore_nested&.include?(handle)
-            fold_into_chore_line(handle)
+            fold_into_chore_line(handle) if @chore_nested.last == handle
             return
           end
 
