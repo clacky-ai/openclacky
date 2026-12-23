@@ -675,5 +675,10 @@ RSpec.describe "Advisor default extension" do
       expect(view).to include("s.runId = payload.run_id", "s.runId !== payload.run_id")
       expect(view).not_to include("agentProfile")
     end
+
+    it "uses the shared data-tooltip instead of native title tooltips" do
+      expect(view).not_to match(/\.title\s*=/)
+      expect(view.scan('setAttribute("data-tooltip"').size).to eq(3)
+    end
   end
 end
