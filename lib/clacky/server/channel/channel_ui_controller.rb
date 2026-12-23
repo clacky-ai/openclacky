@@ -54,6 +54,7 @@ module Clacky
         @progress_state           = nil
         @progress_history         = []
         @chat_type                = event[:chat_type]
+        @user_id                  = event[:user_id]
         @queued_cards             = {}
       end
 
@@ -68,6 +69,7 @@ module Clacky
           @message_id = event[:message_id]
           @chat_id    = event[:chat_id] if event[:chat_id]
           @chat_type  = event[:chat_type] if event[:chat_type]
+          @user_id    = event[:user_id] if event[:user_id]
         end
       end
 
@@ -96,7 +98,8 @@ module Clacky
           progress_id: progress_id,
           chat_id: chat_id,
           message_id: event[:message_id],
-          chat_type: event[:chat_type]
+          chat_type: event[:chat_type],
+          user_id: event[:user_id]
         }
         @mutex.synchronize { @queued_cards[progress_id] = card }
         card
@@ -171,7 +174,12 @@ module Clacky
             @chat_id = chat_id
             @message_id = message_id if message_id
             @chat_type = chat_type if chat_type
+            @user_id = ctx[:user_id]
           end
+        else
+          # No context means the owner is unknown; drop the previous user so
+          # the question card falls back to chat-wide expiry.
+          @mutex.synchronize { @user_id = nil }
         end
 
         card = ctx[:progress_id] ? take_queued_card(ctx[:progress_id]) : nil
@@ -181,6 +189,7 @@ module Clacky
             @chat_id = card[:chat_id]
             @message_id = card[:message_id] if card[:message_id]
             @chat_type = card[:chat_type] if card[:chat_type]
+            @user_id = card[:user_id]
           end
         end
         if card
@@ -376,6 +385,22 @@ module Clacky
       def set_input_tips(message, type: :info); end
       def stop; end
 
+      # Extension events arrive via WebUIController#emit. Only the advisor
+      # recommendations matter in IM: they follow an answer, so they are sent
+      # as a suggestion card (or a plain-text list) the user can tap to send
+      # the question as their next message.
+      def emit(type, **data)
+        return unless type.to_s == "ext.advisor.recommendations"
+
+        options = normalize_suggestions(data[:options] || data["options"])
+        return if options.empty?
+
+        flush_buffer
+        unless send_suggestions(options)
+          send_text(render_suggestions(options))
+        end
+      end
+
 
       def send_text(text, reply_to: @message_id)
         text = sanitize_outbound_text(text)
@@ -398,13 +423,58 @@ module Clacky
         adapter = @adapter_resolver.call
         return false unless adapter.respond_to?(:send_questions)
 
-        chat_id, message_id, chat_type = @mutex.synchronize { [@chat_id, @message_id, @chat_type] }
+        chat_id, message_id, chat_type, user_id = @mutex.synchronize { [@chat_id, @message_id, @chat_type, @user_id] }
         options = { context: context, reply_to: message_id }
         options[:chat_type] = chat_type if chat_type
+        options[:user_id] = user_id if user_id
         !adapter.send_questions(chat_id, questions, **options).nil?
       rescue StandardError => e
         Clacky::Logger.warn("[ChannelUI] send_questions failed", platform: @platform, error: e)
         false
+      end
+
+      # Advisor options arrive from a hook, so the keys may be symbols or
+      # strings. Keep at most three usable entries and drop anything malformed.
+      private def normalize_suggestions(list)
+        return [] unless list.is_a?(Array)
+
+        list.each_with_object([]) do |entry, out|
+          next unless entry.is_a?(Hash)
+
+          action = (entry[:action] || entry["action"]).to_s.strip
+          next if action.empty?
+
+          reason = (entry[:reason] || entry["reason"]).to_s.strip
+          out << { action: action, reason: reason }
+          break out if out.size >= 3
+        end
+      end
+
+      # Send suggestions as a native card when the platform has one.
+      # @return [Boolean] false when the caller must fall back to plain text
+      private def send_suggestions(options)
+        adapter = @adapter_resolver.call
+        return false unless adapter.respond_to?(:send_suggestions)
+
+        chat_id, message_id, chat_type, user_id = @mutex.synchronize { [@chat_id, @message_id, @chat_type, @user_id] }
+        send_options = { reply_to: message_id }
+        send_options[:chat_type] = chat_type if chat_type
+        send_options[:user_id] = user_id if user_id
+        !adapter.send_suggestions(chat_id, options, **send_options).nil?
+      rescue StandardError => e
+        Clacky::Logger.warn("[ChannelUI] send_suggestions failed", platform: @platform, error: e)
+        false
+      end
+
+      # Plain-text fallback for platforms without interactive cards.
+      private def render_suggestions(options)
+        lines = [plain_text(Clacky::I18n.translations("channel.advisor.title"))]
+        options.each do |opt|
+          line = "- #{opt[:action]}"
+          line += " · #{opt[:reason]}" unless opt[:reason].empty?
+          lines << line
+        end
+        lines.join("\n")
       end
 
       def send_file(path, name = nil)
@@ -508,16 +578,21 @@ module Clacky
         text.fetch(Clacky::I18n.locale) { text.fetch(Clacky::I18n::DEFAULT_LOCALE) }
       end
 
+      # @return [Boolean] true only when this text was actually written into the
+      #   progress card. A card that already reached a terminal state cannot
+      #   carry anything else, so nothing was delivered here and callers must
+      #   fall back to a standalone message — otherwise a second final message
+      #   of the same turn (e.g. the answer the model produces after an
+      #   ask_user countdown times out) is silently swallowed.
       private def finalize_progress(text, state:)
-        return true if progress_finished?
+        return false if progress_finished?
 
-        updated = update_active_progress(
+        update_active_progress(
           text,
           state: state,
           content: text,
           include_history: true
         )
-        updated || progress_finished?
       end
 
       private def update_active_progress(

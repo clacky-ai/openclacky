@@ -364,8 +364,17 @@ module Clacky
         # drains channel-queued entries in FIFO order once the current task
         # settles (success, error or /stop). Direct chats keep the interrupt
         # behavior below.
-        if event[:chat_type] == :group && queue_group_message(adapter, event, session_id, session, text, files)
-          return
+        race_context = nil
+        if event[:chat_type] == :group
+          queued = queue_group_message(adapter, event, session_id, session, text, files)
+          return if queued == true
+          # The task settled between the status check and the enqueue: the
+          # prepared card is handed back so the run about to start reuses it
+          # instead of closing it as interrupted and sending another one.
+          race_context = queued if queued.is_a?(Hash)
+          # The snapshot above predates the enqueue attempt; refresh it so the
+          # running check below sees the current status.
+          session = @registry.get(session_id) || session if race_context
         end
 
         # If session is running, interrupt it AND wait for the old thread to
@@ -378,6 +387,10 @@ module Clacky
         # join(2); if shutdown is slow, retain the input instead of overlapping work.
         if session[:status] == :running
           Clacky::Logger.info("[ChannelManager] Session busy, interrupting previous task")
+          if race_context
+            channel_ui_for_session(session_id)&.discard_queued_card(race_context[:progress_id])
+            race_context = nil
+          end
           old_thread = nil
           @registry.with_session(session_id) { |s| old_thread = s[:thread] }
           @interrupt_session.call(session_id)
@@ -434,7 +447,10 @@ module Clacky
 
         # Acknowledge to the IM channel only — WebUI doesn't need progress noise.
         channel_ui = channel_ui_for_session(session_id)
-        if channel_ui
+        if channel_ui && race_context
+          # Adopt the card prepared before the race as this task's progress card.
+          channel_ui.show_queued_input_started({}, channel_context: race_context)
+        elsif channel_ui
           channel_ui.start_task
         elsif @channel_config.status_messages_enabled?
           adapter.send_text(chat_id, Clacky::I18n.t("channel.progress.thinking"))
@@ -997,10 +1013,12 @@ module Clacky
       # be enqueued right after the worker decided the queue was empty and the
       # session went idle, stranding it forever. The queued entry carries its
       # card (and chat context) so the worker adopts that exact card when it
-      # starts; if the session went idle in the meantime the entry is left for
-      # the normal path and the prepared card is closed/deleted.
+      # starts; if the session stopped running in the meantime the entry is
+      # left for the normal path and the prepared card context is returned so
+      # that path adopts it instead of sending a second card.
       # Returns true when the message was queued, false when the caller should
-      # continue with the normal (start/interrupt) path.
+      # continue with the normal (start/interrupt) path without a card, or the
+      # prepared card context (Hash) when that path should adopt it.
       def queue_group_message(adapter, event, session_id, session, text, files)
         return false unless session[:status] == :running
 
@@ -1021,19 +1039,19 @@ module Clacky
             queued = true
           end
           unless queued
-            channel_ui&.discard_queued_card(card_context && card_context[:progress_id])
-            return false
+            # The session stopped running before the enqueue landed. Hand the
+            # card back so the normal path adopts it as the task's card.
+            return card_context || false
           end
 
           Clacky::Logger.info("[ChannelManager] Group message queued session=#{session_id[0, 8]} entry=#{entry_id}")
           true
         rescue StandardError => e
-          # The card was already sent; close it so it does not stay "queued"
-          # forever. Do not lose the message — fall through to the normal path
-          # so the user gets an answer (or the usual interrupt flow).
+          # The card was already sent. Do not lose the message — fall through
+          # to the normal path so the user gets an answer (or the usual
+          # interrupt flow), reusing the prepared card when there is one.
           Clacky::Logger.warn("[ChannelManager] Failed to queue group message: #{e.message}")
-          channel_ui&.discard_queued_card(card_context && card_context[:progress_id])
-          false
+          card_context || false
         end
       end
 

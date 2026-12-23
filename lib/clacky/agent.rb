@@ -1318,6 +1318,23 @@ module Clacky
       @input_mutex.synchronize { @input_queue.shift }
     end
 
+    # True when at least one queued entry came from an IM channel (group-chat
+    # queueing). A run that still has channel input queued behind it is an
+    # intermediate round; extensions can skip work that would only stack up
+    # in the chat (e.g. advisor suggestion cards).
+    def pending_channel_input?
+      @input_mutex.synchronize do
+        @input_queue.any? do |entry|
+          entry[:options].is_a?(Hash) && entry[:options][:source] == :channel
+        end
+      end
+    end
+
+    # Latest task id created by TimeMachine; changes whenever a new run starts.
+    def current_task_id
+      @current_task_id
+    end
+
     # Remove and return the first queued entry that belongs to a channel
     # (group-chat queueing). Web entries ahead of it stay in the queue, so the
     # web queue semantics are untouched; channel entries keep FIFO order.

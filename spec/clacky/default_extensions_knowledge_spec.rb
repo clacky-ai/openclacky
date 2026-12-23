@@ -10,7 +10,12 @@ require File.join(KNOWLEDGE_EXT_DIR, "tools/kb_read")
 RSpec.describe "Knowledge default extension" do
   let(:root) { Dir.mktmpdir }
 
-  before { Clacky::Knowledge.root = root }
+  before do
+    Clacky::Knowledge.root = root
+    # Keep extension data (agent_settings.yml) inside the temp dir so loading
+    # the hook file never touches the real ~/.clacky/ext-data.
+    stub_const("Clacky::ExtensionLoader::DATA_DIR", File.join(root, "ext-data"))
+  end
   after do
     Clacky::Knowledge.root = nil
     FileUtils.remove_entry(root) if Dir.exist?(root)
@@ -83,6 +88,12 @@ RSpec.describe "Knowledge default extension" do
       expect(prompt).to include("这个问题和知识库无关，我无法回答", "This question is outside the knowledge base")
       expect(prompt.index("{{#if tools_restricted}}")).to be < prompt.index("这个问题和知识库无关，我无法回答")
       expect(prompt).not_to include("answer from general knowledge only if helpful", "suggest what you can help with instead")
+      # Follow-up suggestions come from the advisor extension, so the knowledge
+      # prompt carries no follow-up block of its own.
+      expect(prompt).not_to include("ask_user", "follow_up_questions")
+      expect(prompt).to include("Your only tools are `kb_search` and `kb_read`")
+      # The shared prompt stays domain-neutral (no example-specific nouns).
+      expect(prompt).not_to include("器物")
       panel = result.panels.find { |p| p.ext_id == "knowledge" }
       expect(panel.id).to eq("kb")
       expect(Array(panel.spec["attach"])).to be_empty

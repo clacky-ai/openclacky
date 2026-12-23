@@ -355,6 +355,21 @@ RSpec.describe Clacky::Agent, "queued guidance" do
       expect(agent.take_pending_channel_input).to be_nil
       expect(agent.pending_inputs.size).to eq(1)
     end
+
+    it "reports whether a channel entry is still queued" do
+      expect(agent.pending_channel_input?).to be false
+      agent.enqueue_input("from web")
+      expect(agent.pending_channel_input?).to be false
+      agent.enqueue_input("from group", source: :channel)
+      expect(agent.pending_channel_input?).to be true
+      agent.take_pending_channel_input
+      expect(agent.pending_channel_input?).to be false
+    end
+
+    it "exposes the latest task id" do
+      agent.instance_variable_set(:@current_task_id, 7)
+      expect(agent.current_task_id).to eq(7)
+    end
   end
 
 end

@@ -589,6 +589,27 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Bot do
       expect(click(untouched)[:text]).to eq("Hotpot")
     end
 
+    it "keeps another member's card when only one member answers by typing" do
+      bot.send_questions("oc_group", questions, chat_type: :group, user_id: "ou_a")
+      card_a = card_token
+      bot.send_questions("oc_group", questions, chat_type: :group, user_id: "ou_b")
+      card_b = card_token
+
+      bot.forget_question_cards("oc_group", user_id: "ou_b")
+
+      expect(click(card_b)[:reply][:toast][:type]).to eq("warning")
+      expect(click(card_a)[:text]).to eq("Hotpot")
+    end
+
+    it "clears cards without an owner even when a user_id is given" do
+      bot.send_questions("oc_group", questions)
+      ownerless = card_token
+
+      bot.forget_question_cards("oc_group", user_id: "ou_b")
+
+      expect(click(ownerless)[:reply][:toast][:type]).to eq("warning")
+    end
+
     it "forgets a card whose send failed so a later click cannot answer it" do
       allow(bot).to receive(:post) do |path, payload, params: {}|
         sent << [path, payload, params]
@@ -597,6 +618,193 @@ RSpec.describe Clacky::Channel::Adapters::Feishu::Bot do
 
       expect(bot.send_questions("oc_chat", questions)).to be_nil
       expect(click(card_token)[:reply][:toast][:type]).to eq("warning")
+    end
+  end
+
+  describe "suggestion cards" do
+    let(:options) do
+      [
+        { action: "退款需要多久到账？", reason: "答案只说了受理时限" },
+        { "action" => "  能退运费吗？  ", "reason" => "政策没覆盖" }
+      ]
+    end
+    let(:sent) { [] }
+
+    before do
+      allow(bot).to receive(:post) do |path, payload, params: {}|
+        sent << [path, payload, params]
+        { "code" => 0, "data" => { "message_id" => "om_card" } }
+      end
+    end
+
+    def tap_option(token, option)
+      bot.answer_card_action(
+        "event" => { "action" => { "value" => { "suggestion_card" => token, "option" => option } } }
+      )
+    end
+
+    def card_elements
+      JSON.parse(sent.last[1][:content]).dig("body", "elements")
+    end
+
+    def card_buttons
+      card_elements.select { |e| e["tag"] == "button" }
+    end
+
+    def suggestion_token
+      card_buttons.first.dig("behaviors", 0, "value", "suggestion_card")
+    end
+
+    describe "#send_suggestions" do
+      it "renders one tap-to-send button per option with the reason below it" do
+        expect(bot.send_suggestions("oc_chat", options, reply_to: "om_user", chat_type: :group, user_id: "ou_a"))
+          .to eq(message_id: "om_card")
+
+        path, payload, params = sent.last
+        expect(path).to eq("/open-apis/im/v1/messages")
+        expect(params).to eq(receive_id_type: "chat_id")
+        expect(payload[:receive_id]).to eq("oc_chat")
+        expect(payload[:msg_type]).to eq("interactive")
+        expect(payload[:reply_to_message_id]).to eq("om_user")
+
+        title = card_elements.first
+        expect(title["content"]).to eq("**Next suggestions**")
+        expect(title["i18n_content"]).to eq("zh_cn" => "**接下来建议**", "en_us" => "**Next suggestions**")
+
+        expect(card_buttons.map { |b| b.dig("text", "content") }).to eq(["退款需要多久到账？", "能退运费吗？"])
+        expect(card_buttons.map { |b| b["type"] }).to eq(%w[primary default])
+        expect(card_buttons.first["behaviors"]).to eq([{
+          "type" => "callback",
+          "value" => { "suggestion_card" => suggestion_token, "option" => 0 }
+        }])
+        expect(card_elements.map { |e| e["content"] }).to include("答案只说了受理时限", "政策没覆盖")
+      end
+
+      it "omits reply_to when there is no message to reply under" do
+        bot.send_suggestions("oc_chat", options)
+
+        expect(sent.last[1]).not_to have_key(:reply_to_message_id)
+      end
+
+      it "keeps at most three options" do
+        bot.send_suggestions("oc_chat", (1..5).map { |i| { action: "Q#{i}", reason: "" } })
+
+        expect(card_buttons.size).to eq(3)
+      end
+
+      it "declines options it cannot use" do
+        expect(bot.send_suggestions("oc_chat", [])).to be_nil
+        expect(bot.send_suggestions("oc_chat", [{ action: "   " }, "junk", nil])).to be_nil
+        expect(sent).to be_empty
+      end
+
+      it "forgets a card whose send failed so a later click cannot send it" do
+        allow(bot).to receive(:post) do |path, payload, params: {}|
+          sent << [path, payload, params]
+          { "code" => 230001, "msg" => "nope" }
+        end
+
+        expect(bot.send_suggestions("oc_chat", options)).to be_nil
+        expect(tap_option(suggestion_token, 0)[:reply][:toast][:type]).to eq("warning")
+      end
+    end
+
+    describe "#answer_card_action" do
+      it "hands the picked question back with a receipt toast and a button-less card" do
+        bot.send_suggestions("oc_group", [{ action: "能退运费吗？", reason: "政策没覆盖" }], chat_type: :group)
+
+        result = tap_option(suggestion_token, 0)
+
+        expect(result[:text]).to eq("能退运费吗？")
+        expect(result[:chat_id]).to eq("oc_group")
+        expect(result[:chat_type]).to eq(:group)
+        expect(result[:reply][:toast][:type]).to eq("success")
+        expect(result[:reply][:toast][:i18n]).to eq("zh_cn" => "已发送", "en_us" => "Sent")
+        answered = result[:reply][:card][:data].dig(:body, :elements)
+        expect(answered.none? { |e| e[:tag] == "button" }).to be true
+        expect(answered.last[:content]).to eq("✅ 能退运费吗？")
+      end
+
+      it "warns instead of sending on a second tap of the same card" do
+        bot.send_suggestions("oc_chat", [{ action: "Q1", reason: "" }])
+        token = suggestion_token
+
+        expect(tap_option(token, 0)[:text]).to eq("Q1")
+        second = tap_option(token, 0)
+        expect(second[:text]).to be_nil
+        expect(second[:reply][:toast][:type]).to eq("warning")
+        expect(second[:reply][:toast][:content]).to eq("This suggestion is no longer active.")
+      end
+
+      it "warns for an option index the card does not have" do
+        bot.send_suggestions("oc_chat", [{ action: "Q1", reason: "" }])
+
+        result = tap_option(suggestion_token, 3)
+
+        expect(result[:text]).to be_nil
+        expect(result[:reply][:toast][:type]).to eq("warning")
+      end
+
+      it "parses a value that arrives as a JSON string" do
+        bot.send_suggestions("oc_chat", [{ action: "Q1", reason: "" }])
+        callback = {
+          "event" => {
+            "action" => { "value" => JSON.generate("suggestion_card" => suggestion_token, "option" => 0) }
+          }
+        }
+
+        expect(bot.answer_card_action(callback)[:text]).to eq("Q1")
+      end
+
+      it "ignores a click that carries no usable value" do
+        expect(bot.answer_card_action("event" => { "action" => { "value" => { "suggestion_card" => "" } } })).to eq(reply: {})
+        expect(bot.answer_card_action("event" => { "action" => { "value" => "not json" } })).to eq(reply: {})
+        expect(bot.answer_card_action({})).to eq(reply: {})
+      end
+
+      it "routes a question card value to the question card handler" do
+        callback = {
+          "event" => { "action" => { "value" => { "question_card" => "tok", "question" => 0, "option" => 1 } } }
+        }
+        expect(bot).to receive(:answer_question_card).with(callback).and_return(reply: {}, text: "Sushi")
+
+        expect(bot.answer_card_action(callback)).to eq(reply: {}, text: "Sushi")
+      end
+    end
+
+    describe "#forget_suggestion_cards" do
+      it "expires the cards of one chat only" do
+        bot.send_suggestions("chat_a", [{ action: "A", reason: "" }])
+        token_a = suggestion_token
+        bot.send_suggestions("chat_b", [{ action: "B", reason: "" }])
+        token_b = suggestion_token
+
+        bot.forget_suggestion_cards("chat_a")
+
+        expect(tap_option(token_a, 0)[:reply][:toast][:type]).to eq("warning")
+        expect(tap_option(token_b, 0)[:text]).to eq("B")
+      end
+
+      it "keeps another member's card when only one member types" do
+        bot.send_suggestions("oc_group", [{ action: "A", reason: "" }], chat_type: :group, user_id: "ou_a")
+        token_a = suggestion_token
+        bot.send_suggestions("oc_group", [{ action: "B", reason: "" }], chat_type: :group, user_id: "ou_b")
+        token_b = suggestion_token
+
+        bot.forget_suggestion_cards("oc_group", user_id: "ou_a")
+
+        expect(tap_option(token_a, 0)[:reply][:toast][:type]).to eq("warning")
+        expect(tap_option(token_b, 0)[:text]).to eq("B")
+      end
+
+      it "expires an older card as soon as a newer one is sent to the same chat" do
+        bot.send_suggestions("oc_chat", [{ action: "old", reason: "" }])
+        old_token = suggestion_token
+        bot.send_suggestions("oc_chat", [{ action: "new", reason: "" }])
+
+        expect(tap_option(old_token, 0)[:reply][:toast][:type]).to eq("warning")
+        expect(tap_option(suggestion_token, 0)[:text]).to eq("new")
+      end
     end
   end
 end

@@ -174,6 +174,31 @@ RSpec.describe Clacky::Server::WebUIController, "#show_tool_call" do
   end
 end
 
+RSpec.describe Clacky::Server::WebUIController, "#emit" do
+  let(:events) { [] }
+  let(:controller) do
+    described_class.new("test-session", ->(_sid, event) { events << event })
+  end
+  let(:subscriber) { double("channel_ui", emit: nil) }
+
+  before { controller.subscribe_channel(subscriber) }
+
+  it "forwards extension events to channel subscribers" do
+    options = [{ action: "Q?", reason: "R" }]
+    expect(subscriber).to receive(:emit).with("ext.advisor.recommendations", options: options)
+
+    controller.emit("ext.advisor.recommendations", options: options)
+
+    expect(events.last).to include(type: "ext.advisor.recommendations", session_id: "test-session", options: options)
+  end
+
+  it "does not forward built-in events through emit" do
+    expect(subscriber).not_to receive(:emit)
+
+    controller.emit("history_user_message", content: "hi")
+  end
+end
+
 RSpec.describe Clacky::Server::WebUIController, "feedback countdown" do
   let(:events) { Queue.new }
   let(:controller) { described_class.new("s", ->(_sid, event) { events << event }) }

@@ -791,6 +791,36 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(upload("空.md", "")).to eq([422, { "error" => "empty file" }])
       expect(store.entries).to be_empty
     end
+
+    describe "agent settings" do
+      before do
+        stub_const("Clacky::ExtensionLoader::DATA_DIR", File.join(root, "ext-data"))
+        allow(Clacky::AgentProfile).to receive(:load).with("knowledge") do
+          agents = Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]
+          entry = agents.is_a?(Hash) ? agents["knowledge"] : nil
+          double("profile", tools_restricted?: entry.is_a?(Hash) && entry.key?("tools_allow"))
+        end
+      end
+
+      it "returns only the tool-access setting, enabled by default" do
+        expect(call(:get, "/settings")).to eq([200, { "allow_all_tools" => true }])
+      end
+
+      it "limits access to kb tools and lets the owner restore full access" do
+        expect(call(:post, "/settings", body: { "allow_all_tools" => false })).to eq([200, { "allow_all_tools" => false }])
+        expect(call(:get, "/settings")).to eq([200, { "allow_all_tools" => false }])
+        expect(Clacky::ExtensionLoader.agent_settings("knowledge")["agents"]["knowledge"])
+          .to eq("tools_allow" => %w[kb_search kb_read])
+
+        expect(call(:post, "/settings", body: { "allow_all_tools" => true })).to eq([200, { "allow_all_tools" => true }])
+        expect(call(:get, "/settings")).to eq([200, { "allow_all_tools" => true }])
+      end
+
+      it "rejects non-boolean values" do
+        status, = call(:post, "/settings", body: { "allow_all_tools" => "yes" })
+        expect(status).to eq(422)
+      end
+    end
   end
 
   describe "statistics" do
@@ -1348,10 +1378,11 @@ RSpec.describe "Knowledge management (store writes + API)" do
       expect(view).to include('t("btn.settings")', 't("set.allTools")')
       expect(view).to include('"btn.settings": "Settings"', '"btn.settings": "设置"')
       expect(view).to include('"set.allTools": "Allow every tool"', '"set.allTools": "允许使用全部工具"')
+      expect(view).not_to include("set.followUp", "follow_up_questions")
     end
 
-    it "defaults to on, so the unrestricted state is what a user sees first" do
-      expect(view).to include('(await call("GET", "/settings")).allow_all_tools !== false')
+    it "defaults allow-all to on" do
+      expect(view).to include('settings.allow_all_tools !== false')
     end
 
     it "keeps one description of what turning it off does, instead of rewording it per state" do
@@ -1362,7 +1393,7 @@ RSpec.describe "Knowledge management (store writes + API)" do
 
     it "reads and writes the setting through the API and says it lands on new sessions" do
       expect(view).to include('call("GET", "/settings")', 'call("POST", "/settings", { allow_all_tools: allowAll })')
-      expect(view).to include('"set.saved": "已保存，新会话生效。"')
+      expect(view).to include('"set.toolsSaved": "已保存，工具权限变更仅对新会话生效。"')
       expect(view).to include(".kb-switch.on { background: var(--color-accent-primary); }")
     end
   end

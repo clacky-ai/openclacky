@@ -1,6 +1,7 @@
 # frozen_string_literal: true
 
 require "spec_helper"
+require "clacky/server/channel"
 require File.expand_path("../../lib/clacky/default_extensions/advisor/hooks/advisor.rb", __dir__)
 
 RSpec.describe "Advisor default extension" do
@@ -68,10 +69,15 @@ RSpec.describe "Advisor default extension" do
         expect(described_class.enabled_for?(agent)).to be false
       end
 
-      it "returns false for a normal agent with default config" do
+      it "requires the master switch and the Advisor extension to be enabled" do
         agent = double("agent")
         allow(agent).to receive(:instance_variable_get).with(:@is_subagent).and_return(false)
-        allow(agent).to receive(:config).and_return(double("config"))
+        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(false)
+
+        expect(described_class.enabled_for?(agent)).to be false
+        allow(described_class).to receive(:user_config).and_return("enabled" => true)
+        expect(described_class.enabled_for?(agent)).to be true
+        allow(Clacky::ExtensionLoader).to receive(:disabled?).with("advisor").and_return(true)
         expect(described_class.enabled_for?(agent)).to be false
       end
     end
@@ -107,6 +113,7 @@ RSpec.describe "Advisor default extension" do
     end
 
     before do
+      allow(Clacky::Advisor).to receive(:enabled?).and_return(true)
       # Run analyses synchronously in tests (real ThreadRegistry threads would
       # race the assertions).
       allow(Clacky::ThreadRegistry).to receive(:spawn) { |**kw, &block| block.call }
@@ -129,6 +136,32 @@ RSpec.describe "Advisor default extension" do
       expect(worker.instance_variable_get(:@tools_this_run)).to eq(0)
       worker.finish_run
       expect(Clacky::ThreadRegistry).to have_received(:spawn).once
+    end
+
+    it "skips advice while a channel message is still queued behind the round" do
+      allow(agent).to receive(:pending_channel_input?).and_return(true)
+      allow(agent).to receive(:current_task_id).and_return(3)
+      expect(Clacky::ThreadRegistry).not_to receive(:spawn)
+      expect(agent).not_to receive(:emit_event)
+
+      worker.finish_run(run_id: "3")
+    end
+
+    it "drops advice when a newer task starts while the round is being analysed" do
+      task_id = 2
+      allow(agent).to receive(:pending_channel_input?).and_return(false)
+      allow(agent).to receive(:current_task_id) { task_id }
+      allow(client).to receive(:send_messages) do
+        task_id = 3
+        advice
+      end
+      events = []
+      allow(agent).to receive(:emit_event) { |type, **data| events << [type, data] }
+
+      worker.finish_run(run_id: "2")
+
+      expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
+      expect(events[1][1]).to eq(reason: "superseded", run_id: "2")
     end
 
     it "recommends after a round with no tool calls at all (the first 'hi')" do
@@ -154,7 +187,7 @@ RSpec.describe "Advisor default extension" do
 
     it "emits the advice once per completed round" do
       events = []
-      allow(agent).to receive(:emit_event).with("ext.advisor.recommendations", options: advice_options) { |_, options:| events << options }
+      allow(agent).to receive(:emit_event).with("ext.advisor.recommendations", run_id: nil, options: advice_options) { |_, options:, **| events << options }
 
       observe_tool("write", "wrote lib/a.rb")
       observe_tool("grep")
@@ -227,6 +260,69 @@ RSpec.describe "Advisor default extension" do
 
       expect(calls[0]).to include("- user: hi")
       expect(calls[0]).to include("- assistant: Hello! What can I help you with?")
+    end
+
+    describe "Feishu suggestions after a completed answer" do
+      let(:completion_hook) do
+        registry = Clacky::ExtensionHookRegistry
+        callbacks = registry.callbacks[:on_complete].dup
+        registry.current_event = :on_complete
+        load File.join(ext_root, "advisor/hooks/advisor_complete.rb")
+        registry.callbacks[:on_complete].last
+      ensure
+        registry.current_event = nil
+        registry.callbacks[:on_complete].replace(callbacks)
+      end
+      let(:context) { { status: "completed", run_id: 42 } }
+      let(:bot) { instance_double(Clacky::Channel::Adapters::Feishu::Bot) }
+
+      before do
+        adapter = Clacky::Channel::Adapters::Feishu::Adapter.new(app_id: "cli_test", app_secret: "secret")
+        adapter.instance_variable_set(:@bot, bot)
+        event = { platform: :feishu, chat_id: "oc_chat", message_id: "om_question", chat_type: :group, user_id: "ou_user" }
+        ui = Clacky::Server::WebUIController.new("s1", ->(_session_id, _event) {})
+        ui.subscribe_channel(Clacky::Channel::ChannelUIController.new(event, -> { adapter }))
+        allow(agent).to receive(:emit_event) { |type, **data| ui.emit(type, **data) }
+        allow(agent).to receive(:current_task_id).and_return(42)
+      end
+
+      %w[general knowledge].each do |profile|
+        it "delivers one card for a #{profile} question using the same Advisor hook" do
+          allow(agent).to receive(:agent_profile).and_return(double("profile", name: profile))
+          allow(Clacky::ExtensionLoader).to receive(:disabled?).with("knowledge").and_return(profile == "general")
+          question = { role: "user", content: [{ type: "text", text: "Refund policy?" }] }
+          answer = { role: "assistant", content: "Refunds: " + ("detail " * 70) }
+          internal_messages = profile == "knowledge" ? [
+            { role: "user", content: "Internal recall", system_injected: true },
+            { role: "assistant", content: "Searching", tool_calls: [{}] }
+          ] + Array.new(8) { { role: "tool", content: "Tool result" } } : []
+          allow(history).to receive(:to_a).and_return([question, *internal_messages, answer])
+          expect(client).to receive(:send_messages).once do |messages, **|
+            expect(messages[0][:content]).to include("suggest natural follow-up questions")
+            expect(messages[1][:content]).to include("Refund policy?", "detail " * 50)
+            expect(messages[1][:content]).not_to match(/Internal recall|Searching|Tool result/)
+            '[{"action":"How long does a refund take?","reason":"Clarify the timing"}]'
+          end
+          expect(bot).to receive(:send_suggestions).with(
+            "oc_chat", [{ action: "How long does a refund take?", reason: "Clarify the timing" }],
+            reply_to: "om_question", chat_type: :group, user_id: "ou_user"
+          ).once.and_return(message_id: "om_card")
+
+          completion_hook.call({ status: :success }, agent, context)
+        end
+      end
+
+      it "does not call the model when the master switch is off" do
+        allow(Clacky::Advisor).to receive(:enabled?).and_return(false)
+        completion_hook.call({ status: :success }, agent, context)
+        expect(client).not_to have_received(:send_messages)
+      end
+
+      it "does not request suggestions for handled or awaiting-feedback rounds" do
+        completion_hook.call({ status: :success }, agent, context.merge(handled: true))
+        completion_hook.call({ status: :success }, agent, context.merge(status: "awaiting_user"))
+        expect(client).not_to have_received(:send_messages)
+      end
     end
 
     describe "user profile context" do
@@ -313,7 +409,7 @@ RSpec.describe "Advisor default extension" do
       worker.finish_run
 
       expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-      expect(events[1][1]).to eq(reason: "empty")
+      expect(events[1][1]).to eq(reason: "empty", run_id: nil)
     end
 
     describe "recommendation parsing" do
@@ -360,7 +456,7 @@ RSpec.describe "Advisor default extension" do
         worker.finish_run
 
         expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-        expect(events[1][1]).to eq(reason: "empty")
+        expect(events[1][1]).to eq(reason: "empty", run_id: nil)
       end
 
       # Weak models drift out of JSON. A rough clickable option beats showing
@@ -421,7 +517,7 @@ RSpec.describe "Advisor default extension" do
           worker.finish_run
 
           expect(events.map(&:first)).to eq(["ext.advisor.pending", "ext.advisor.done"])
-          expect(events[1][1]).to eq(reason: "empty")
+          expect(events[1][1]).to eq(reason: "empty", run_id: nil)
         end
 
         it "keeps list options that appear after an unclosed think block is dropped" do
@@ -569,6 +665,15 @@ RSpec.describe "Advisor default extension" do
       ui.emit("ext.advisor.recommendations", options: [{ action: "  " }])
 
       expect(out.string).to eq("")
+    end
+  end
+
+  describe "advisor panel view" do
+    let(:view) { File.read(File.expand_path("../../lib/clacky/default_extensions/advisor/panels/advisor/view.js", __dir__)) }
+
+    it "matches terminal events to the pending round without special-casing profiles" do
+      expect(view).to include("s.runId = payload.run_id", "s.runId !== payload.run_id")
+      expect(view).not_to include("agentProfile")
     end
   end
 end
