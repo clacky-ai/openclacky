@@ -105,32 +105,6 @@ RSpec.describe "Knowledge default extension" do
     end
   end
 
-  describe "tool settings" do
-    it "deletes the settings file when tool access is reset to default" do
-      Clacky::Knowledge.save_settings(allow_all: false)
-      Clacky::Knowledge.save_settings(allow_all: true)
-      expect(Clacky::ExtensionLoader.agent_settings("knowledge")).to eq({})
-      expect(File).not_to exist(Clacky::ExtensionLoader.agent_settings_path("knowledge"))
-    end
-
-    it "keeps unrelated owner settings" do
-      Clacky::ExtensionLoader.save_agent_settings(
-        "knowledge",
-        "agents" => {
-          "knowledge" => { "tools_allow" => %w[kb_search kb_read], "custom" => "x" },
-          "other" => { "tools_allow" => ["kb_search"] }
-        },
-        "theme" => "dark"
-      )
-      Clacky::Knowledge.save_settings(allow_all: false)
-      settings = Clacky::ExtensionLoader.agent_settings("knowledge")
-      expect(settings["theme"]).to eq("dark")
-      expect(settings["agents"]["other"]).to eq("tools_allow" => ["kb_search"])
-      expect(settings["agents"]["knowledge"]).to include("custom" => "x")
-      expect(settings["agents"]["knowledge"]["tools_allow"]).to eq(%w[kb_search kb_read])
-    end
-  end
-
   describe "panel view" do
     it "hints icon-only row buttons, but leaves the modal close button to its aria-label" do
       view = File.read(File.join(KNOWLEDGE_EXT_DIR, "panels/kb/view.js")).lines

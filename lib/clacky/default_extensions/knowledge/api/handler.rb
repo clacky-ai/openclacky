@@ -142,23 +142,24 @@ class KnowledgeExt < Clacky::ApiExtension
   # GET /api/ext/knowledge/settings
   # `allow_all_tools` mirrors the owner switch: on (the default) leaves the
   # Knowledge Base agent with every tool, memory and skills; off pins it to
-  # the kb tools. Rendered as the positive switch so "on" reads as the normal
-  # state; the whitelist itself is still stored as a `tools_allow` entry.
+  # kb_search / kb_read. Rendered as the positive switch so "on" reads as the
+  # normal state; the whitelist itself is still stored as a `tools_allow` entry.
   get "/settings" do
     json(allow_all_tools: !Clacky::AgentProfile.load("knowledge").tools_restricted?)
   end
 
-  # POST /api/ext/knowledge/settings
-  # body: { allow_all_tools: true | false }
+  # POST /api/ext/knowledge/settings  body: { allow_all_tools: true | false }
   # Stored as owner data outside the package
   # (~/.clacky/ext-data/knowledge/agent_settings.yml), so an upgrade keeps it.
   # New sessions pick it up; running ones keep the profile they started with.
   post "/settings" do
-    body = json_body
-    allow_all = body["allow_all_tools"]
+    allow_all = json_body["allow_all_tools"]
     error!("allow_all_tools must be true or false", status: 422) unless [true, false].include?(allow_all)
 
-    Clacky::Knowledge.save_settings(allow_all: allow_all)
+    Clacky::ExtensionLoader.save_agent_settings(
+      "knowledge",
+      allow_all ? {} : { "agents" => { "knowledge" => { "tools_allow" => %w[kb_search kb_read] } } }
+    )
     json(allow_all_tools: allow_all)
   end
 
