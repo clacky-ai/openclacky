@@ -185,28 +185,29 @@ Clacky::ExtensionHookLoader.load_all
 module Clacky
   class AgentInterrupted < Exception; end  # Inherit from Exception to bypass rescue StandardError
   class AgentError < StandardError
-    attr_reader :raw_message, :action_url
+    attr_reader :raw_message, :action_url, :error_code, :http_status
 
-    def initialize(message, raw_message: nil, action_url: nil)
+    def initialize(message, raw_message: nil, action_url: nil, error_code: nil, http_status: nil)
       super(message)
       @raw_message = raw_message
       @action_url = action_url
+      @error_code = error_code
+      @http_status = http_status
     end
   end
   class BadRequestError < AgentError
     attr_reader :display_message
 
-    def initialize(message, display_message: nil, raw_message: nil)
-      super(message, raw_message: raw_message)
+    def initialize(message, display_message: nil, raw_message: nil, error_code: nil, http_status: nil)
+      super(message, raw_message: raw_message, error_code: error_code, http_status: http_status)
       @display_message = display_message
     end
   end
   class InsufficientCreditError < AgentError
-    attr_reader :error_code, :provider_id
+    attr_reader :provider_id
 
-    def initialize(message, error_code: nil, provider_id: nil, raw_message: nil)
-      super(message, raw_message: raw_message)
-      @error_code = error_code
+    def initialize(message, error_code: nil, provider_id: nil, raw_message: nil, http_status: nil)
+      super(message, raw_message: raw_message, error_code: error_code, http_status: http_status)
       @provider_id = provider_id
     end
   end
@@ -218,11 +219,12 @@ module Clacky
   # when the failure happened before the gateway answered (network layer) or
   # outside the auto alias — such failures are not attributed to any tier.
   class RetryableError < StandardError
-    attr_reader :routed_tier
+    attr_reader :routed_tier, :http_status
 
-    def initialize(message = nil, routed_tier: nil)
+    def initialize(message = nil, routed_tier: nil, http_status: nil)
       super(message)
       @routed_tier = routed_tier
+      @http_status = http_status
     end
   end
   # Upstream (model/router like OpenRouter/Bedrock) returned finish_reason="stop" together with

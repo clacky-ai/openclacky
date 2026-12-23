@@ -930,7 +930,8 @@ module Clacky
       @pending_error_rollback = true if e.is_a?(Clacky::BadRequestError)
 
       # Build error result for session data, but let CLI handle error display
-      result = build_result(:error, error: e.message)
+      result = build_result(:error, error: e.message, error_code: e.respond_to?(:error_code) ? e.error_code : nil,
+                            http_status: e.respond_to?(:http_status) ? e.http_status : nil)
       raise
     ensure
       # A recursive goal continuation owns its own completion. Do not let an
@@ -2134,7 +2135,7 @@ module Clacky
       !@start_time.nil?
     end
 
-    private def build_result(status = :success, error: nil, awaiting_user_feedback: false)
+    private def build_result(status = :success, error: nil, awaiting_user_feedback: false, error_code: nil, http_status: nil)
       task_iterations = @iterations - (@task_start_iterations || 0)
       task_cost = @total_cost - (@task_start_cost || 0)
 
@@ -2151,6 +2152,8 @@ module Clacky
         cache_stats: @task_cache_stats || @cache_stats,
         history: @history,
         error: error,
+        error_code: error_code,
+        http_status: http_status,
         awaiting_user_feedback: awaiting_user_feedback
       }
     end

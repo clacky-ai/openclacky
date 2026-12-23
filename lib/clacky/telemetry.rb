@@ -141,7 +141,9 @@ module Clacky
           cache_read_tokens:      cache[:cache_read_input_tokens],
           cache_total_requests:   cache[:total_requests],
           cache_hit_requests:     cache[:cache_hit_requests],
-          error_kind:             error.is_a?(String) ? error[0, 64] : error&.class&.name
+          error_kind:             error.is_a?(String) ? error[0, 64] : error&.class&.name,
+          error_code:             result[:error_code],
+          http_status:            result[:http_status]
         }
       end
 
