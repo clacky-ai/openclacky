@@ -26,6 +26,12 @@ module Clacky
     # element — the UI changed, so the caller has to read the tree again.
     class StaleElementError < BackendError; end
 
+    # Raised when the element exists but does not support the action asked of
+    # it (a control that cannot be pressed, a field that cannot be assigned).
+    # That is not a permission problem: the caller has to fall back to another
+    # way of doing it, such as clicking the element and typing.
+    class UnsupportedActionError < BackendError; end
+
     module Geometry
       # One physical display. width/height are points, pixel_* are backing pixels.
       # origin_known is false when the window server could not tell us where the

@@ -30,6 +30,7 @@ module ComputerUse
   EXIT_PERMISSION = 2
   EXIT_STATE = 3
   EXIT_DISABLED = 4
+  EXIT_UNSUPPORTED = 5
 
   STATE_DIR = File.join(Dir.tmpdir, "clacky-computer")
   SHOTS_DIR = File.join(STATE_DIR, "shots")
@@ -94,9 +95,12 @@ module ComputerUse
     rescue Clacky::Computer::PermissionError => e
       @stderr.puts "permission: #{e.message}"
       EXIT_PERMISSION
+    rescue Clacky::Computer::UnsupportedActionError => e
+      @stderr.puts "error: #{e.message}"
+      EXIT_UNSUPPORTED
     rescue Clacky::Computer::BackendError => e
-      # Same code as a missing permission: both mean "the environment is not
-      # ready", which is what the caller has to act on.
+      # The environment itself is not ready — the same situation a missing
+      # permission leaves the caller in.
       @stderr.puts "error: #{e.message}"
       EXIT_PERMISSION
     rescue ArgumentError => e
@@ -907,7 +911,8 @@ module ComputerUse
 
         Exit codes: 0 ok, 1 bad usage, 2 permission missing or backend unusable,
         3 screenshot or element-tree state missing or stale, or the element is
-        gone, 4 disabled by #{CONFIG_PATH}.
+        gone, 4 disabled by #{CONFIG_PATH}, 5 action not supported by the
+        element.
       USAGE
     end
   end

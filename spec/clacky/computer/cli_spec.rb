@@ -69,6 +69,7 @@ RSpec.describe ComputerUse::CLI do
       expect(code).to eq(ComputerUse::EXIT_USAGE)
       expect(stdout).to include("Usage: ruby computer.rb")
       expect(stdout).to include("Exit codes:")
+      expect(stdout).to include("5 action not supported")
     end
 
     it "prints usage and succeeds for --help" do
@@ -460,6 +461,30 @@ RSpec.describe ComputerUse::CLI do
 
       expect(code).to eq(ComputerUse::EXIT_OK)
       expect(stdout).to include('pressed element 2 button "保存"')
+    end
+
+    it "reports an action the element does not support as its own exit code" do
+      run("tree", backend: backend)
+      allow(backend).to receive(:ax_press)
+        .and_raise(Clacky::Computer::UnsupportedActionError,
+                   'AXPress is not supported by button "保存" (AXError -25204) — use `click --element` instead')
+
+      code, _stdout, stderr = run("press", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_UNSUPPORTED)
+      expect(code).not_to eq(ComputerUse::EXIT_PERMISSION)
+      expect(stderr).to include("error: AXPress is not supported by button")
+    end
+
+    it "still reports a backend that is not ready as a permission failure" do
+      run("tree", backend: backend)
+      allow(backend).to receive(:ax_press)
+        .and_raise(Clacky::Computer::BackendError, "no on-screen window to read — activate the app you want first")
+
+      code, _stdout, stderr = run("press", "--element", "2", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_PERMISSION)
+      expect(stderr).to include("no on-screen window")
     end
 
     it "writes a value without touching the keyboard" do

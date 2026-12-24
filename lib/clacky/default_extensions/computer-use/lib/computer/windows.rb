@@ -558,6 +558,7 @@ module Clacky
         payload = parse_reply(stdout, stderr, status)
         unless payload["ok"] == true
           raise StaleElementError, payload["error"].to_s if payload["stale"]
+          raise UnsupportedActionError, "#{command}: #{payload['error']}" if payload["unsupported"]
 
           raise InteropError, "#{command}: #{payload['error']}"
         end
