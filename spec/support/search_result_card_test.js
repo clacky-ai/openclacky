@@ -34,6 +34,7 @@ class Element {
     this._className = "";
     this._innerHTML = "";
     this.textContent = "";
+    this.isConnected = true;
     this.classList = {
       add: n => this.classes.add(n),
       remove: n => this.classes.delete(n),
