@@ -19,6 +19,7 @@ module Clacky
 
       "phase.skill_evolution"           => "Reflecting on this task",
       "phase.memory_update"             => "Updating long-term memory",
+      "skill.injected"                  => "Injected skill content for %<name>s",
       "progress.compressing"            => "Compressing message history...",
       "progress.compressing_idle"       => "Idle detected. Compressing conversation to optimize costs...",
       "progress.tool.browser"           => "Executing browser...",

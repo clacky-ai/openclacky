@@ -411,7 +411,8 @@ module Clacky
           transient: transient
         })
 
-        @ui&.show_info("Injected skill content for /#{skill.identifier}#{skill.name_zh.to_s.empty? ? "" : " (#{skill.name_zh})"}")
+        skill_label = "/#{skill.identifier}#{skill.name_zh.to_s.empty? ? "" : " (#{skill.name_zh})"}"
+        @ui&.show_info(Clacky::I18n.t("skill.injected", name: skill_label))
       end
 
 

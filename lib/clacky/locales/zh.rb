@@ -19,6 +19,7 @@ module Clacky
 
       "phase.skill_evolution"           => "正在复盘本次任务",
       "phase.memory_update"             => "正在更新长期记忆",
+      "skill.injected"                  => "已载入技能内容：%<name>s",
       "progress.compressing"            => "正在压缩对话历史...",
       "progress.compressing_idle"       => "检测到空闲，正在压缩对话以优化成本...",
       "progress.tool.browser"           => "正在使用浏览器...",
