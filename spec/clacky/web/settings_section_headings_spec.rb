@@ -70,7 +70,7 @@ RSpec.describe "Settings section headings and memory rows" do
 
       it "leaves exactly the glyphs that already fill the box unscaled" do
         plain = markup.scan(%r{class="settings-section-heading">\s*<svg class="settings-section-icon"[^>]*>(?!<g transform)}).size
-        expect(plain).to eq(6)
+        expect(plain).to eq(7)
       end
     end
   end
@@ -100,10 +100,10 @@ RSpec.describe "Settings section headings and memory rows" do
   describe "memory toggle rows" do
     let(:rows) { markup.scan(%r{<div class="settings-personalize">\s*<div class="settings-personalize-text">.*?</div>}m) }
 
-    # Three titled rows: Default agent, Save to memory, Auto recall.
-    it "labels each toggle with a title above the description" do
-      expect(markup.scan('class="settings-personalize-title"').size).to eq(3)
-      expect(rows.size).to eq(3)
+    # Four titled rows: Default agent, Default working directory, Save to memory, Auto recall.
+    it "labels each row with a title above the description" do
+      expect(markup.scan('class="settings-personalize-title"').size).to eq(4)
+      expect(rows.size).to eq(4)
 
       rows.each do |row|
         title_at = row.index("settings-personalize-title")

@@ -8995,6 +8995,20 @@ a.msg-mention-badge:hover { text-decoration: underline; }
 }
 .btn-settings-action:hover { border-color: var(--color-accent-primary); }
 .btn-settings-action:disabled { opacity: 0.5; cursor: not-allowed; }
+.settings-dir-value {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+  min-width: 0;
+}
+.settings-dir-path {
+  font-size: 0.8125rem;
+  color: var(--color-text-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 18rem;
+}
 
 .settings-network {
   display: flex;

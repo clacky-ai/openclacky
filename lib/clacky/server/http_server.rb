@@ -7367,6 +7367,7 @@ module Clacky
           memory_update_enabled: @agent_config.memory_update_enabled,
           memory_inject_enabled: @agent_config.memory_inject_enabled,
           default_agent: resolved_default_agent,
+          default_working_dir: default_working_dir,
           proxy_url: @agent_config.proxy_url.to_s,
           clacky_license_server: effective_clacky_license_server
         })
@@ -7394,6 +7395,18 @@ module Clacky
           end
         end
 
+        new_default_working_dir = nil
+        if body.key?("default_working_dir")
+          raw = body["default_working_dir"].to_s.strip
+          unless raw.empty?
+            expanded = File.expand_path(raw.start_with?("~") ? raw.sub(/\A~/, Dir.home) : raw)
+            if File.exist?(expanded) && !File.directory?(expanded)
+              return json_response(res, 422, { error: "default_working_dir must be a directory" })
+            end
+            new_default_working_dir = expanded
+          end
+        end
+
         if body.key?("enable_compression")
           @agent_config.enable_compression = !!body["enable_compression"]
         end
@@ -7410,6 +7423,7 @@ module Clacky
           @agent_config.memory_inject_enabled = !!body["memory_inject_enabled"]
         end
         @agent_config.default_agent = body["default_agent"] if body.key?("default_agent")
+        @agent_config.default_working_dir = new_default_working_dir if body.key?("default_working_dir")
         if body.key?("proxy_url")
           raw = body["proxy_url"].to_s.strip
           if raw.empty?
