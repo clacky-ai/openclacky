@@ -20,6 +20,7 @@
   --color-bg-secondary: #ffffff;   /* main content, chat — floats above shell */
   --color-bg-tertiary:  #ffffff;   /* cards — rely on border, not fill */
   --color-bg-hover:     #f2f2ef;   /* hover state (only on interactive rows) */
+  --color-bg-hover-strong: #eeeeea; /* heavier hover for small dense controls (calendar cells) */
   --color-bg-input:     #ffffff;
   --color-bg-card:      #ffffff;
   --color-bg-overlay:   rgba(15, 18, 28, 0.42);  /* modal scrim */
@@ -116,6 +117,7 @@
   --color-bg-secondary: #16181d;   /* chat / main — floats above shell */
   --color-bg-tertiary:  #16181d;
   --color-bg-hover:     #1d2026;
+  --color-bg-hover-strong: #20242b;
   --color-bg-input:     #16181d;
   --color-bg-card:      #16181d;
   --color-bg-overlay:   rgba(0, 0, 0, 0.56);
@@ -174,6 +176,7 @@
   --color-bg-secondary: #2b3038;   /* main content — slightly lighter */
   --color-bg-tertiary:  #2b3038;
   --color-bg-hover:     #333b44;
+  --color-bg-hover-strong: #353e47;
   --color-bg-input:     #2b3038;
   --color-bg-card:      #2b3038;
   --color-bg-overlay:   rgba(0, 0, 0, 0.52);
@@ -229,6 +232,7 @@
   --color-bg-secondary: #fdf8f0;   /* warmer white */
   --color-bg-tertiary:  #fdf8f0;
   --color-bg-hover:     #ece5d8;
+  --color-bg-hover-strong: #e8e0d2;
   --color-bg-input:     #fdf8f0;
   --color-bg-card:      #fdf8f0;
   --color-bg-overlay:   rgba(30, 20, 10, 0.40);
@@ -284,6 +288,7 @@
   --color-bg-secondary: #252b33;   /* main content — slightly lighter */
   --color-bg-tertiary:  #252b33;
   --color-bg-hover:     #2e3540;
+  --color-bg-hover-strong: #313844;
   --color-bg-input:     #252b33;
   --color-bg-card:      #252b33;
   --color-bg-overlay:   rgba(0, 0, 0, 0.60);
@@ -1670,7 +1675,7 @@ body {
   width: 0.875rem;
   height: 0.875rem;
 }
-.dpk-nav:hover { background: color-mix(in srgb, var(--color-bg-hover) 60%, transparent); }
+.dpk-nav:hover { background: var(--color-bg-hover-strong); }
 .dpk-grid {
   display: grid;
   grid-template-columns: repeat(7, 1fr);
@@ -1694,7 +1699,7 @@ body {
   font-size: 0.75rem;
   line-height: 1.4;
 }
-.dpk-day:hover { background: color-mix(in srgb, var(--color-bg-hover) 60%, transparent); }
+.dpk-day:hover { background: var(--color-bg-hover-strong); }
 .dpk-day--today {
   color: var(--color-accent-primary);
   font-weight: 700;
@@ -1723,7 +1728,7 @@ body {
   border-radius: 4px;
 }
 .dpk-btn-clear:hover,
-.dpk-btn-today:hover { background: color-mix(in srgb, var(--color-bg-hover) 60%, transparent); }
+.dpk-btn-today:hover { background: var(--color-bg-hover-strong); }
 
 /* 清除筛选 — small ✕ icon button */
 .btn-search-clear-all {
