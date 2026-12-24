@@ -115,6 +115,45 @@ RSpec.describe Clacky::DeepSeekWebTools do
       expect(captured[:body]).to eq("url" => "https://example.com")
       expect(result).to eq(title: "Example", content: "## Heading\n\n- item")
     end
+
+    it "raises UrlUnavailableError when DeepSeek cannot fetch that URL" do
+      body = '{"error":{"message":"failed to fetch URL (request_id: abc)","type":"not_found_error"}}'
+      stub_post(http_response(404, body))
+
+      expect {
+        described_class.fetch(url: "https://www.zhihu.com/question/19550225", api_key: "dk-1")
+      }.to raise_error(described_class::UrlUnavailableError, /failed to fetch URL/)
+    end
+
+    it "keeps other HTTP errors generic so the provider can cool down" do
+      stub_post(http_response(402, '{"error":{"message":"insufficient balance"}}'))
+
+      expect {
+        described_class.fetch(url: "https://example.com", api_key: "dk-1")
+      }.to raise_error(RuntimeError, /HTTP 402/)
+    end
+  end
+
+  describe "cooldown scopes" do
+    before { described_class.reset_cooldown! }
+    after { described_class.reset_cooldown! }
+
+    it "keeps search and fetch cooldowns independent" do
+      described_class.mark_unavailable!(:fetch)
+
+      expect(described_class).to be_cooling_down(:fetch)
+      expect(described_class).not_to be_cooling_down(:search)
+    end
+
+    it "clears every scope on reset_cooldown!" do
+      described_class.mark_unavailable!(:search)
+      described_class.mark_unavailable!(:fetch)
+
+      described_class.reset_cooldown!
+
+      expect(described_class).not_to be_cooling_down(:search)
+      expect(described_class).not_to be_cooling_down(:fetch)
+    end
   end
 
   describe ".clean_text" do

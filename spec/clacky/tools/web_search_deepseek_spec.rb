@@ -52,7 +52,19 @@ RSpec.describe Clacky::Tools::WebSearch, "DeepSeek hosted search" do
     expect(result[:provider]).to eq("parallel")
     expect(result[:results]).to eq(free_hit)
     expect(result[:error]).to be_nil
-    expect(Clacky::DeepSeekWebTools).to be_cooling_down
+    expect(Clacky::DeepSeekWebTools).to be_cooling_down(:search)
+    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:fetch)
+  end
+
+  it "still uses DeepSeek for search after a fetch failure" do
+    Clacky::DeepSeekWebTools.mark_unavailable!(:fetch)
+    allow(Clacky::DeepSeekWebTools).to receive(:search).and_return(deepseek_hit)
+
+    result = tool.execute(query: "ruby")
+
+    expect(result[:provider]).to eq("deepseek")
+    expect(result[:results]).to eq(deepseek_hit)
+    expect(Clacky::DeepSeekWebTools).to have_received(:search)
   end
 
   it "skips DeepSeek during the cooldown after a failure" do
@@ -100,6 +112,6 @@ RSpec.describe Clacky::Tools::WebSearch, "DeepSeek hosted search" do
 
     expect(result[:provider]).to eq("parallel")
     expect(Clacky::DeepSeekWebTools).not_to have_received(:search)
-    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down
+    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:search)
   end
 end

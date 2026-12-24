@@ -67,7 +67,7 @@ module Clacky
             # Avoid paying the same network/handshake failure on every search.
             case provider
             when :deepseek
-              Clacky::DeepSeekWebTools.mark_unavailable!
+              Clacky::DeepSeekWebTools.mark_unavailable!(:search)
             when :parallel
               reset_parallel_client
               @parallel_unavailable_until = Time.now + PROVIDER_COOLDOWN_SECONDS
@@ -125,7 +125,7 @@ module Clacky
         # DeepSeek leads the chain but does not replace the free engines: a
         # missing key, an exhausted balance or an outage should degrade to a
         # working search rather than return nothing.
-        return free_chain if Clacky::DeepSeekWebTools.cooling_down?
+        return free_chain if Clacky::DeepSeekWebTools.cooling_down?(:search)
         return free_chain unless deepseek_web_available?
 
         [:deepseek] + free_chain
