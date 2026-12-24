@@ -1087,6 +1087,8 @@ RSpec.describe "Knowledge management (store writes + API)" do
     it "reorders sibling folders by dragging and saves the level server-side" do
       expect(view).to include('call("POST", "/order"')
       expect(view).to include("kb-dragging", "kb-drop-before", "kb-drop-after")
+      # The area below the last folder row must still accept a drop.
+      expect(view).to include("sortableContainer(nav)", "sortableContainer(list)")
       # The saved order has to beat the name order, and only inside the level
       # it was dragged in.
       expect(view).to include("state.data.folder_order")
