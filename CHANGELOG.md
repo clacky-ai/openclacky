@@ -4,6 +4,44 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.32] - 2026-12-24
+
+### Added
+- Choose the default working directory in Settings, and start new sessions, quick-create sessions and channel sessions in that folder
+- Offer follow-up questions after a knowledge answer, and show them as clickable suggestion cards in the Web UI and Feishu
+- Sign in to MiniMax CN with a subscription login (#805)
+- Generate video with Seedance 2.6
+- Serve GPT-6.1 Terra, and the Claude Opus 5.6 and Sonnet 5.6 aliases
+- Read promo rules from the gateway, so the model picker shows channel and promotion discounts accurately
+- Show the full file path when hovering a file link in a markdown reply
+- Accept a folder dropped in the empty area below the last folder when reordering folders in the knowledge panel
+
+### Improved
+- Use 频道 instead of 渠道 in Chinese user-facing copy
+- Drop response-length and summary reminders from the base prompt
+- Darken the date picker hover state for clearer feedback
+
+### Fixed
+- Collapse the sidebar on its own when the window narrows (#811)
+- Close the Open With menu when its button is clicked again (#812)
+- Reset the live tool stream when switching sessions so output from the previous session no longer lingers (#808)
+- Return a dedicated exit code when computer-use is asked to run an unsupported action (#813)
+- Show subagent card cost in the currency selected in settings (#810)
+- Stop a failed page fetch from disabling DeepSeek web search (#807)
+- Scope Feishu question cards to the sender, so another group member's message no longer clears yours
+- Translate the History panel labels in English UI (#806)
+- Keep Chinese text aligned when markdown wraps in the terminal
+- Hide the subagent's closing reply in the shared terminal view
+- Translate the tool group header label and give it an icon
+- Use the shared tooltip on advisor card action buttons
+- Stop the memory progress text from flickering in the terminal
+- Lower Bedrock GPT markup to 12%
+
+### More
+- Report structured task errors for telemetry
+- Localize the injected-skill info message
+- Sync OpenRouter video reference prices
+
 ## [1.5.31] - 2026-12-18
 
 ### Added
