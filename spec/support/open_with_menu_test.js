@@ -406,6 +406,32 @@ async function tests() {
     assert.equal(menu.querySelector('[data-action="openwith"]'), null, "folders have no 打开方式 entry");
     assert.ok(menu.querySelector('[data-action="reveal"]'), "the rest of the menu is untouched");
   }
+
+  // 7. Clicking the same chevron while the dropdown is open closes it instead
+  //    of closing and rebuilding it; clicking it again reopens the menu.
+  {
+    const w = boot();
+    await settle();
+    w.WorkspaceView.openFile("/wd/report.docx");
+    await settle(8);
+
+    const arrow = w.container.querySelectorAll(".wv-action")
+      .find(btn => btn.attrs["aria-label"] === "workspace.openWithMenu");
+    assert.ok(arrow, "a binary tab exposes the open-with chevron");
+
+    arrow.click();
+    await settle();
+    assert.ok(w.document.body.querySelector(".wv-open-menu"), "first click opens the dropdown");
+
+    arrow.click();
+    await settle();
+    assert.equal(w.document.body.querySelector(".wv-open-menu"), null,
+      "clicking the chevron again closes the dropdown");
+
+    arrow.click();
+    await settle();
+    assert.ok(w.document.body.querySelector(".wv-open-menu"), "third click reopens it");
+  }
 }
 
 tests().then(
