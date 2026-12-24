@@ -6124,16 +6124,22 @@ body {
 }
 .tool-group-header:hover { background: var(--color-bg-secondary); }
 .tool-group-arrow {
-  font-size: 0.625rem;
   transition: transform 0.2s;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   color: var(--color-text-tertiary);
 }
+.tool-group-arrow svg { width: 0.75rem; height: 0.75rem; display: block; }
 .tool-group.expanded .tool-group-arrow { transform: rotate(90deg); }
-.tool-group-label { color: var(--color-text-secondary); }
-.tool-group-label .tg-count { color: var(--color-text-tertiary); margin-left: 0.25rem; }
+.tool-group-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  color: var(--color-text-secondary);
+}
+.tool-group-label svg { width: 0.75rem; height: 0.75rem; flex: none; }
+.tool-group-label .tg-count { color: var(--color-text-tertiary); }
 .tool-group-body {
   margin-top: 0.25rem;
   display: none;
