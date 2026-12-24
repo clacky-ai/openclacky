@@ -44,12 +44,16 @@ module Clacky
         if deepseek_fetch_selected?
           begin
             return fetch_via_deepseek(url, max_length)
+          rescue Clacky::DeepSeekWebTools::UrlUnavailableError => e
+            # DeepSeek could not render this specific URL; the provider is
+            # still healthy, so fall back locally without cooling down.
+            deepseek_error = e
           rescue StandardError => e
             # A paid upstream failure must not cost the user the page, so keep
             # going with the local scraper. The cooldown stops the next fetch
             # from paying the same timeout.
             deepseek_error = e
-            Clacky::DeepSeekWebTools.mark_unavailable!
+            Clacky::DeepSeekWebTools.mark_unavailable!(:fetch)
           end
         end
 
@@ -117,7 +121,7 @@ module Clacky
 
       private def deepseek_fetch_selected?
         return false unless agent
-        return false if Clacky::DeepSeekWebTools.cooling_down?
+        return false if Clacky::DeepSeekWebTools.cooling_down?(:fetch)
 
         agent.config.deepseek_web_ready?
       rescue StandardError

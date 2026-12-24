@@ -72,7 +72,42 @@ RSpec.describe Clacky::Tools::WebFetch, "DeepSeek rendered page fetch" do
 
     expect(result[:title]).to eq("Local")
     expect(result[:error]).to be_nil
-    expect(Clacky::DeepSeekWebTools).to be_cooling_down
+    expect(Clacky::DeepSeekWebTools).to be_cooling_down(:fetch)
+    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:search)
+  end
+
+  it "does not cool down fetch when DeepSeek cannot reach that one URL" do
+    response = double("response", body: "<html><head><title>Local</title></head><body><p>hi</p></body></html>", code: "200")
+    allow(response).to receive(:[]).with("content-type").and_return("text/html")
+    allow(tool).to receive(:fetch_url).and_return(response)
+    allow(Clacky::DeepSeekWebTools).to receive(:fetch)
+      .and_raise(Clacky::DeepSeekWebTools::UrlUnavailableError, "HTTP 404: failed to fetch URL")
+
+    result = tool.execute(url: "https://www.zhihu.com/question/19550225")
+
+    expect(result[:title]).to eq("Local")
+    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:fetch)
+    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:search)
+  end
+
+  it "keeps using DeepSeek for the next URL after a single-URL failure" do
+    response = double("response", body: "<html><head><title>Local</title></head><body><p>hi</p></body></html>", code: "200")
+    allow(response).to receive(:[]).with("content-type").and_return("text/html")
+    allow(tool).to receive(:fetch_url).and_return(response)
+    calls = 0
+    allow(Clacky::DeepSeekWebTools).to receive(:fetch) do |**_kwargs|
+      calls += 1
+      raise Clacky::DeepSeekWebTools::UrlUnavailableError, "HTTP 404: failed to fetch URL" if calls == 1
+
+      rendered("# Next", title: "Next")
+    end
+
+    tool.execute(url: "https://www.zhihu.com/question/19550225")
+    result = tool.execute(url: "https://example.com/next")
+
+    expect(result[:title]).to eq("Next")
+    expect(Clacky::DeepSeekWebTools).to have_received(:fetch).twice
+    expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:fetch)
   end
 
   it "skips DeepSeek during the cooldown after a failure" do

@@ -102,12 +102,15 @@ RSpec.describe Clacky::SearchConfig do
     end
 
     it "clears a DeepSeek cooldown so a new setting takes effect immediately" do
-      Clacky::DeepSeekWebTools.mark_unavailable!
-      expect(Clacky::DeepSeekWebTools).to be_cooling_down
+      Clacky::DeepSeekWebTools.mark_unavailable!(:search)
+      Clacky::DeepSeekWebTools.mark_unavailable!(:fetch)
+      expect(Clacky::DeepSeekWebTools).to be_cooling_down(:search)
+      expect(Clacky::DeepSeekWebTools).to be_cooling_down(:fetch)
 
       described_class.save(provider: "tavily", key: "tvly-1")
 
-      expect(Clacky::DeepSeekWebTools).not_to be_cooling_down
+      expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:search)
+      expect(Clacky::DeepSeekWebTools).not_to be_cooling_down(:fetch)
     end
   end
 

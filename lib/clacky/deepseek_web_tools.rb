@@ -18,27 +18,42 @@ module Clacky
     FETCH_TIMEOUT  = 45
     MAX_RETRIES    = 2
 
+    # Raised when DeepSeek declines to fetch a specific URL (its renderer could
+    # not reach the page). That is URL-specific, not a provider outage, so it
+    # must not trigger the cooldown.
+    class UrlUnavailableError < StandardError; end
+
     # A failed call (bad key, empty balance, outage) keeps failing, and each
     # attempt costs a timeout on the user's critical path. Once one fails, stay
-    # off DeepSeek and let the free engines serve until it expires.
-    # The window is owned by WebSearch so hosted and free providers share it.
+    # off DeepSeek and let the free engines / local scraper serve until it
+    # expires. Search and fetch failures say nothing about each other, so each
+    # keeps its own cooldown window.
 
     class << self
-      # True while DeepSeek should be skipped after a recent failure.
-      def cooling_down?
-        until_at = @cooldown_until
+      # True while DeepSeek should be skipped for `scope` after a recent failure.
+      def cooling_down?(scope = :search)
+        until_at = cooldown_until(scope)
         return false if until_at.nil?
 
         Time.now < until_at
       end
 
-      def mark_unavailable!
-        @cooldown_until = Time.now + Clacky::Tools::WebSearch::PROVIDER_COOLDOWN_SECONDS
+      def mark_unavailable!(scope = :search)
+        cooldowns[scope] = Time.now + Clacky::Tools::WebSearch::PROVIDER_COOLDOWN_SECONDS
       end
 
       def reset_cooldown!
-        @cooldown_until = nil
+        @cooldowns = {}
       end
+
+      private def cooldowns
+        @cooldowns ||= {}
+      end
+
+      private def cooldown_until(scope)
+        cooldowns[scope]
+      end
+
       # Perform web search via DeepSeek.
       # @param query [String]
       # @param count [Integer] results count (1..50)
@@ -112,6 +127,12 @@ module Clacky
         text.to_s.gsub(/\\([#\-_*`\[\]()!+>|~])/, '\1')
       end
 
+      # DeepSeek answers a fetch it could not render with a "failed to fetch
+      # URL" error for that specific page. That is not a service outage.
+      private def fetch_url_unavailable_response?(path, err_msg)
+        path == "/v1/tools/fetch" && err_msg.include?("failed to fetch URL")
+      end
+
       private def post_with_retry(path:, payload:, api_key:, base_url:, timeout:)
         raise ArgumentError, "DeepSeek API key is required" if api_key.nil? || api_key.to_s.strip.empty?
 
@@ -147,7 +168,10 @@ module Clacky
             raise "DeepSeek web tool rate limit exceeded (429)"
           else
             err_msg = response.body.to_s[0, 200]
-            raise "DeepSeek web tool #{path} returned HTTP #{response.code}: #{err_msg}"
+            message = "DeepSeek web tool #{path} returned HTTP #{response.code}: #{err_msg}"
+            raise UrlUnavailableError, message if fetch_url_unavailable_response?(path, err_msg)
+
+            raise message
           end
         end
       end
