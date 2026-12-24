@@ -469,9 +469,18 @@ module Clacky
         # Filter out thinking tags from models like MiniMax M2.1 that use <think>...</think>
         filtered_content = filter_thinking_tags(content)
         return if filtered_content.nil? || filtered_content.strip.empty?
+        # A subagent shares the parent's terminal, so its closing reply would
+        # print in full right before the parent's own answer, which typically
+        # repeats it. Keep the phase banner, chatter and tool activity; drop
+        # only that final reply.
+        return if !interim && !verbose_phases? && subagent_phase_active?
 
         output = @renderer.render_assistant_message(filtered_content)
         append_output(output)
+      end
+
+      private def subagent_phase_active?
+        Thread.current[:clacky_subagent_phase_depth].to_i > 0
       end
 
       # Filter out thinking tags from content
@@ -1095,6 +1104,9 @@ module Clacky
         append_output(@renderer.render_system_message(banner, prefix_newline: true))
         # Only concurrent phases interleave, so only they need per-line tagging.
         Thread.current[:clacky_phase_label] = concurrent ? label : nil
+        if kind.to_s == "subagent"
+          Thread.current[:clacky_subagent_phase_depth] = Thread.current[:clacky_subagent_phase_depth].to_i + 1
+        end
         phase_id
       end
 
@@ -1133,6 +1145,11 @@ module Clacky
           theme = ThemeManager.current_theme
           digest.each { |line| append_output(theme.format_text("    #{line}", :thinking)) }
           return
+        end
+
+        if info[:kind].to_s == "subagent"
+          depth = Thread.current[:clacky_subagent_phase_depth].to_i - 1
+          Thread.current[:clacky_subagent_phase_depth] = depth > 0 ? depth : nil
         end
 
         tail = summary && !summary.to_s.strip.empty? ? " — #{summary.to_s.strip}" : ""
