@@ -36,7 +36,7 @@ module Clacky
       def render_assistant_message(content, timestamp: nil)
         # Render markdown if content contains markdown syntax
         rendered_content = if MarkdownRenderer.markdown?(content)
-          MarkdownRenderer.render(content)
+          MarkdownRenderer.render(content, prefix_width: assistant_prefix_width)
         else
           content
         end
@@ -174,6 +174,9 @@ module Clacky
         )
       end
 
+      private def assistant_prefix_width
+        Unicode::DisplayWidth.of(ThemeManager.current_theme.symbol(:assistant)) + 1
+      end
     end
   end
 end

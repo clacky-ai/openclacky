@@ -26,8 +26,9 @@ module Clacky
       class << self
         # Render markdown content with theme-aware colors
         # @param content [String] Markdown content to render
+        # @param prefix_width [Integer] Display width the caller prepends to every line
         # @return [String] Rendered content with ANSI colors
-        def render(content)
+        def render(content, prefix_width: 0)
           return content if content.nil? || content.empty?
 
           # tty-markdown pulls in rouge + kramdown (~0.4s). Server mode renders
@@ -41,7 +42,10 @@ module Clacky
           # Get current theme colors
           theme = ThemeManager.current_theme
 
-          width = TTY::Screen.width - 4  # Leave some margin
+          # Reserve the caller's prefix plus trailing margin; the message symbol
+          # is prepended after wrapping, and a line even one column too wide gets
+          # split again by the layout wrap, stranding a CJK character alone.
+          width = TTY::Screen.width - [4, prefix_width.to_i].max
 
           # Configure tty-markdown with custom theme and symbols
           parsed = TTY::Markdown.parse(content, 

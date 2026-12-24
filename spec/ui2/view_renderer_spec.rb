@@ -31,6 +31,18 @@ RSpec.describe Clacky::UI2::ViewRenderer do
       result = renderer.render_assistant_message(nil)
       expect(result).to eq("")
     end
+
+    it "wraps markdown within the terminal width after the message symbol" do
+      allow(TTY::Screen).to receive(:width).and_return(80)
+      allow(Pastel).to receive(:new).and_wrap_original { |m, **| m.call(enabled: true) }
+
+      content = "#{'一' * 37}运算的字符串 `:clacky_subagent_phase_depth`，#{'长' * 60}。"
+      result = renderer.render_assistant_message(content)
+      plain_lines = result.lines.map { |line| Strings::ANSI.sanitize(line.chomp) }
+
+      expect(plain_lines.map { |line| Unicode::DisplayWidth.of(line) }.max).to be <= 80
+      expect(plain_lines.any? { |line| line.include?("运算的字符串") }).to be true
+    end
   end
 
   describe "#render_tool_call" do
