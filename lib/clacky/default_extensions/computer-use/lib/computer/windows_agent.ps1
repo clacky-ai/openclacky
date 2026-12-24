@@ -1069,8 +1069,9 @@ function Invoke-Press {
   if (-not $done) {
     $info = Get-UiaInfo $element
     Write-Json ([ordered]@{
-      ok    = $false
-      error = ('press is not supported by {0} "{1}" - use `click --element` instead' -f (Get-UiaRoleLabel $info.role), $info.title)
+      ok          = $false
+      unsupported = $true
+      error       = ('press is not supported by {0} "{1}" - use `click --element` instead' -f (Get-UiaRoleLabel $info.role), $info.title)
     })
     exit 1
   }
@@ -1089,8 +1090,9 @@ function Invoke-SetValue {
   if (-not $supported) {
     $info = Get-UiaInfo $element
     Write-Json ([ordered]@{
-      ok    = $false
-      error = ('value could not be set on {0} "{1}" (no ValuePattern) - use `click --element` and type' -f (Get-UiaRoleLabel $info.role), $info.title)
+      ok          = $false
+      unsupported = $true
+      error       = ('value could not be set on {0} "{1}" (no ValuePattern) - use `click --element` and type' -f (Get-UiaRoleLabel $info.role), $info.title)
     })
     exit 1
   }

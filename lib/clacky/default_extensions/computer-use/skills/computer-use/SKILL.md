@@ -258,6 +258,10 @@ pixel counting):
 - Ask the user before changing system, browser or application settings, and before anything
   destructive (deleting files, sending messages, installing software).
 - Exit codes: `0` ok · `2` permission missing or backend unusable · `3` screenshot or element
-  tree state missing, stale, or the element is gone · `4` disabled by `~/.clacky/computer.yml`.
+  tree state missing, stale, or the element is gone · `4` disabled by `~/.clacky/computer.yml` ·
+  `5` the element does not support the action asked of it.
 - On a permission error, relay the System Settings → Privacy & Security grant it asks for and
   wait for the user. Do not retry in a loop.
+- On exit `5`, the element exists but cannot do that: fall back to `click --element` (then type
+  or press keys) or click by coordinates. Do not ask the user for permissions and do not repeat
+  the same command.

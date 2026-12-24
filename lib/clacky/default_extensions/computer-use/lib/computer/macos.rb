@@ -883,8 +883,8 @@ module Clacky
         begin
           err = API.AXUIElementPerformAction(locate[:element], ax_key("AXPress")).to_i
           if err != 0
-            raise BackendError, "AXPress is not supported by #{locate[:role].to_s.sub(/\AAX/, '').downcase} " \
-                                "#{display_title(locate)} (AXError #{err}) — use `click --element` instead"
+            raise UnsupportedActionError, "AXPress is not supported by #{locate[:role].to_s.sub(/\AAX/, '').downcase}" \
+                                          "#{display_title(locate)} (AXError #{err}) — use `click --element` instead"
           end
           { rect: locate[:rect], role: locate[:role], title: locate[:title] }
         ensure
@@ -905,8 +905,8 @@ module Clacky
             API.CFRelease(value_ref)
           end
           if err != 0
-            raise BackendError, "AXValue could not be set on #{locate[:role].to_s.sub(/\AAX/, '').downcase} " \
-                                "#{display_title(locate)} (AXError #{err})"
+            raise UnsupportedActionError, "AXValue could not be set on #{locate[:role].to_s.sub(/\AAX/, '').downcase}" \
+                                          "#{display_title(locate)} (AXError #{err})"
           end
           { rect: locate[:rect], role: locate[:role], title: locate[:title],
             value: ax_value_text(locate[:element]) }

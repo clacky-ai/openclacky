@@ -634,6 +634,13 @@ RSpec.describe Clacky::Computer::Windows do
         .to raise_error(Clacky::Computer::StaleElementError, /element is gone/)
     end
 
+    it "raises an unsupported action error the CLI can tell apart from a stale element" do
+      stub_reply('{"ok":false,"unsupported":true,"error":"press is not supported by button \\"Close\\""}')
+
+      expect { backend.run("press") }
+        .to raise_error(Clacky::Computer::UnsupportedActionError, /press is not supported/)
+    end
+
     it "raises when WSL has no Windows interop" do
       allow(Open3).to receive(:capture3).and_raise(Errno::ENOENT)
 
