@@ -697,7 +697,7 @@ module Clacky
             lines << "### Tool Result: #{tool_name}"
             lines << ""
             lines << "```"
-            lines << truncate_content(content.to_s, max_length: 500)
+            lines << escape_section_headers(truncate_content(content.to_s, max_length: 500))
             lines << "```"
             lines << ""
             append_ext_events_line(lines, msg)
@@ -828,6 +828,11 @@ module Clacky
       def truncate_content(text, max_length: 500)
         return text if text.length <= max_length
         "#{text[0...max_length]}\n... [truncated, #{text.length} chars total]"
+      end
+
+      # Indent lines that look like section headers so replay does not split on them.
+      def escape_section_headers(text)
+        text.gsub(/^(?=## (?:User|Assistant)|### Tool Result:)/, " ")
       end
 
       # Calculate how many recent messages to keep based on how much we need to compress

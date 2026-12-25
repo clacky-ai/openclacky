@@ -339,4 +339,29 @@ RSpec.describe Clacky::Agent::HistoryNavigation do
     agent.replay_history(collector)
     expect(events.select { |event| event[:type] == "tool_call" }.map { |event| event[:name] }).to eq(%w[read edit])
   end
+
+  it "keeps archived section headers inside a tool result from becoming messages" do
+    writer = Class.new { include Clacky::Agent::MessageCompressorHelper }.new
+    quoted = [
+      "File: old-chunk.md", "## Assistant", "", "quoted answer", "## User [Task 3]", "", "quoted question",
+      "## Assistant [Compressed Summary — original conversation at: session-chunk-9.md]",
+      "### Tool Result: terminal", "x" * 600
+    ].join("\n")
+    body = writer.render_message_sections([
+      user("Question"),
+      assistant("Reading", tool_calls: [{ name: "file_reader", arguments: "{}" }]),
+      { role: "tool", name: "file_reader", content: quoted },
+      assistant("Real answer")
+    ]).join("\n")
+    agent = archived_agent(chunk(1, body))
+
+    agent.replay_history(collector)
+
+    shown = events.select { |e| %w[history_user_message assistant_message].include?(e[:type].to_s) }
+    expect(shown.map { |e| e[:content] }).to eq(["Question", "Reading", "Real answer"])
+    results = events.select { |e| e[:type].to_s == "tool_result" }
+    expect(results.size).to eq(1)
+    expect(results.first[:result]).to include("quoted answer", "quoted question", "chars total]")
+    expect(all_entries(agent).map { |entry| [entry[:user], entry[:assistant]] }).to eq([["Question", "Real answer"]])
+  end
 end
