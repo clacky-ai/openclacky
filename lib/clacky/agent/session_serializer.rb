@@ -519,6 +519,7 @@ module Clacky
 
         sections.each do |sec|
           text = sec[:lines].join.strip
+          text, sec_created_at = extract_created_at_from_text(text) if sec[:role] == "user"
           text, sec_ext_events = extract_ext_events_from_text(text)
           text, sec_display_files = extract_display_files_from_text(text)
           text, sec_display_references = extract_display_references_from_text(text)
@@ -542,12 +543,12 @@ module Clacky
 
           if sec[:role] == "user"
             round_index += 1
-            # Synthetic timestamp: spread rounds backwards from archived_at
+            # Synthetic timestamp for archives without a stored one: spread rounds backwards from archived_at
             synthetic_ts = base_time - ((index ? index[:section_count] : sections.size) - round_offset - round_index) * 1.0
             user_msg = {
               role: "user",
               content: strip_channel_prompt_prefix(text),
-              created_at: synthetic_ts,
+              created_at: sec_created_at || synthetic_ts,
               ext_events: sec_ext_events,
               _from_chunk: true
             }
@@ -624,6 +625,13 @@ module Clacky
         round[:events]
       end
 
+
+      # Pull the leading "_Created at: ..._" line out of a user section. Only the
+      # first line counts, so the same text later in the message stays intact.
+      def extract_created_at_from_text(text)
+        match = text.match(/\A_Created at: (\d+(?:\.\d+)?)_[^\S\n]*(?:\n|\z)/)
+        match ? [match.post_match.strip, match[1].to_f] : [text, nil]
+      end
 
       # Pull lightweight attachment badge metadata out of a chunk section.
       # The marker is internal archive data and must not appear in replayed text.

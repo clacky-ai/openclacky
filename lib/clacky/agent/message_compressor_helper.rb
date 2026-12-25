@@ -653,6 +653,7 @@ module Clacky
             display_files = display_files_for_archive(msg)
             lines << (msg[:task_id] ? "## User [Task #{msg[:task_id]}]" : "## User")
             lines << ""
+            append_created_at_line(lines, msg)
             lines << format_archived_user_content(content, display_files)
             lines << ""
             append_display_files_line(lines, display_files)
