@@ -978,6 +978,20 @@ body {
   align-items: center;
   gap: 4px;
 }
+/* Folded-group sub-view header (Extensions / Scheduled Tasks): back control
+   gets a slightly larger target than the 22px sidebar icon buttons. */
+#group-view-header {
+  padding: 10px 8px 7px 5px;
+  gap: 4px;
+}
+#group-view-header .btn-icon-sm {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 6px;
+}
+#group-view-header .btn-icon-sm:hover {
+  background: var(--color-bg-hover-strong);
+}
 
 /* ── Collapsible sidebar sections (General / More) ───────────────────────── */
 .sidebar-section-header {
