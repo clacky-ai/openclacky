@@ -116,6 +116,51 @@ RSpec.describe ComputerUse::CLI do
     end
   end
 
+  describe "option validation" do
+    it "rejects an unknown option instead of ignoring it" do
+      code, _stdout, stderr = run("tree", "--foo", "bar", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("unknown option --foo for tree")
+      expect(backend).not_to have_received(:ax_tree)
+    end
+
+    it "rejects a misspelled option rather than falling back to the default" do
+      code, _stdout, stderr = run("tree", "--dept", "1", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("unknown option --dept for tree")
+      expect(backend).not_to have_received(:ax_tree)
+    end
+
+    it "rejects --pid on tree, which takes no process target" do
+      code, _stdout, stderr = run("tree", "--pid", "2229", "--max", "3", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("unknown option --pid for tree")
+      expect(backend).not_to have_received(:ax_tree)
+    end
+
+    it "rejects an unknown option on a command with no options" do
+      code, _stdout, stderr = run("cursor", "--json", backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("unknown option --json for cursor")
+    end
+
+    it "rejects an unknown option inside a script step" do
+      steps_path = File.join(state_dir, "steps.txt")
+      File.write(steps_path, "tree --foo bar\n")
+
+      code, _stdout, stderr = run("script", steps_path, backend: backend)
+
+      expect(code).to eq(ComputerUse::EXIT_USAGE)
+      expect(stderr).to include("unknown option --foo for tree")
+      expect(stderr).to include("step 1")
+      expect(backend).not_to have_received(:ax_tree)
+    end
+  end
+
   describe "kill switch" do
     it "refuses to act when computer.yml sets enabled: false" do
       File.write(config_path, "enabled: false\n")
