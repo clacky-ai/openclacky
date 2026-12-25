@@ -6168,6 +6168,8 @@ body {
   gap: 0.375rem;
 }
 .tool-item-name { color: var(--color-text-primary); font-weight: 500; }
+/* Negative block margins keep the icon from growing the row height. */
+.tool-item-name svg { width: 0.875rem; height: 0.875rem; margin: -2px 0.375rem -2px 0; vertical-align: -0.5px; }
 .tool-item-arg  { color: var(--color-text-secondary); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1 1 auto; }
 .tool-item-header.tool-item-expandable { cursor: pointer; user-select: none; }
 .tool-item-header.tool-item-expandable:hover .tool-item-name,

@@ -384,6 +384,35 @@ async function tests() {
     assert.ok(card.classes.has("is-collapsed"), "clicking again collapses the card");
     assert.match(btn.textContent, /Show all 5 results/, "the button offers the full list again");
   }
+
+  // Tool rows: tools with a similar meaning share an icon, others differ, and
+  // unlisted tools fall back to the default one.
+  {
+    const { Sessions, messages } = boot();
+    const iconOf = (name, summary) => {
+      Sessions.appendToolCall(name, {}, summary);
+      const groups = messages.children.filter(c => c.classes.has("tool-group"));
+      const items = groups[groups.length - 1].querySelector(".tool-group-body").children;
+      const html = items[items.length - 1].innerHTML;
+      assert.ok(!html.includes("\u2699"), `${name} no longer uses the gear character`);
+      const match = html.match(/class="tool-item-name">(<svg.*?<\/svg>)([^<]*)</);
+      assert.ok(match, `${name} row starts with an svg icon`);
+      assert.equal(match[2], summary || name, "the label follows the icon");
+      return match[1];
+    };
+
+    const shared = [
+      ["terminal"], ["browser"], ["web_search", "web_fetch"], ["glob", "grep"], ["file_reader"],
+      ["write", "edit"], ["invoke_skill"], ["todo_manager"], ["trash_manager"], ["kb_search", "some_new_tool"],
+    ];
+    const icons = shared.map(names => {
+      const found = new Set(names.map(name => iconOf(name, null)));
+      assert.equal(found.size, 1, `${names.join(" and ")} share one icon`);
+      return [...found][0];
+    });
+    assert.equal(new Set(icons).size, shared.length, "every meaning has its own icon");
+    assert.equal(iconOf("terminal", "terminal(ls)"), icons[0], "a summary does not change the icon");
+  }
 }
 
 tests().then(() => console.log("search_result_card_test: ok"));
