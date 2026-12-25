@@ -124,6 +124,7 @@ const TREE = {
 // tree is still loading.
 function boot(opts = {}) {
   const fetches = [];
+  const toasts = [];
   const nodes = {};
 
   const document = {
@@ -144,7 +145,7 @@ function boot(opts = {}) {
     document,
     localStorage: { getItem: () => null, setItem() {}, removeItem() {} },
     I18n: { t: key => key, lang: () => "en" },
-    Modal: { toast() {} },
+    Modal: { toast: (message, type) => toasts.push([message, type]) },
     Clacky: { ext: { emit() {}, ui: { mountBuiltin() {} } } },
     fetch: async (url, options) => {
       fetches.push({ url: String(url), options });
@@ -170,7 +171,7 @@ function boot(opts = {}) {
   const container = new Element("div");
   WorkspaceView.mount(container, {});
 
-  return { WorkspaceView, container, fetches };
+  return { WorkspaceView, container, fetches, toasts };
 }
 
 async function settle(times = 3) {
@@ -184,6 +185,19 @@ const dirLoads = (w, rel) => w.fetches.filter(f => {
 
 const fileRow = (w, relPath) => findByClass(w.container, "wt-tree")
   .querySelector(`.wt-row[data-path="${relPath}"]`);
+
+const buttonFor = (w, tooltip) => {
+  const found = (function walk(root) {
+    if (root.tagName === "button" && root.getAttribute("data-tooltip") === tooltip) return root;
+    for (const child of root.children || []) {
+      const hit = walk(child);
+      if (hit) return hit;
+    }
+    return null;
+  })(w.container);
+  if (!found) throw new Error(`button not found: ${tooltip}`);
+  return found;
+};
 
 async function tests() {
   // 1. A file in a subfolder: the folder expands and the file ends up selected.
@@ -263,6 +277,56 @@ async function tests() {
       "no directory fetches are attempted");
     assert.equal(fileRow(w, "index.html").classList.contains("active"), false,
       "nothing else gets selected");
+  }
+
+  // 7. The toolbar locate button re-expands the active file's folders after the
+  //    user collapsed them.
+  {
+    const w = boot();
+    await settle();
+    w.WorkspaceView.openFile("/wd/Word示例/子目录/deep.docx");
+    await settle();
+
+    fileRow(w, "Word示例").click();
+    await settle();
+    fileRow(w, "Word示例/子目录").click();
+    await settle();
+    assert.equal(fileRow(w, "Word示例").querySelector(".wt-caret").classList.contains("open"), false,
+      "the folder is collapsed");
+
+    w.toasts.length = 0;
+    buttonFor(w, "workspace.locateFile").click();
+    await settle();
+
+    assert.deepEqual(w.toasts, [], "locating a real file is silent");
+    assert.ok(fileRow(w, "Word示例").querySelector(".wt-caret").classList.contains("open"),
+      "the parent folder is expanded again");
+    assert.ok(fileRow(w, "Word示例/子目录/deep.docx").classList.contains("active"),
+      "and the file row is selected");
+  }
+
+  // 8. With no file open there is nothing to locate.
+  {
+    const w = boot();
+    await settle();
+    w.toasts.length = 0;
+    buttonFor(w, "workspace.locateFile").click();
+    await settle();
+
+    assert.deepEqual(w.toasts, [["workspace.locateNoFile", "info"]], "the click is answered");
+  }
+
+  // 9. A file outside the working dir has no row to locate.
+  {
+    const w = boot();
+    await settle();
+    w.WorkspaceView.openFile("/tmp/elsewhere/report.docx");
+    await settle();
+    w.toasts.length = 0;
+    buttonFor(w, "workspace.locateFile").click();
+    await settle();
+
+    assert.deepEqual(w.toasts, [["workspace.locateFailed", "info"]], "the failure is reported");
   }
 }
 
