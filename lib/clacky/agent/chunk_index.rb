@@ -43,6 +43,7 @@ module Clacky
         continuation_start = nil
         user_start = nil
         user_task_id = nil
+        user_first_line = false
         archived_at = nil
         front_matter = false
         directory = File.dirname(path)
@@ -65,7 +66,13 @@ module Clacky
               nested << header[:nested_chunk] if header[:nested_chunk]
               user_start = header[:role] == "user" ? start : nil
               user_task_id = header[:role] == "user" ? header[:task_id] : nil
+              user_first_line = true
             elsif user_start && !text.strip.empty?
+              # The stored timestamp is not content; replay strips it the same way.
+              first_line = user_first_line
+              user_first_line = false
+              next if first_line && extract_created_at_from_text(text.strip).last
+
               # Match replay's empty/metadata-only user handling without
               # retaining the rest of the user message or any assistant text.
               visible, events = extract_ext_events_from_text(text)

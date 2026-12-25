@@ -339,4 +339,57 @@ RSpec.describe Clacky::Agent::HistoryNavigation do
     agent.replay_history(collector)
     expect(events.select { |event| event[:type] == "tool_call" }.map { |event| event[:name] }).to eq(%w[read edit])
   end
+
+  describe "archived user timestamps" do
+    let(:writer) { Class.new { include Clacky::Agent::MessageCompressorHelper }.new }
+
+    def archive(messages)
+      chunk(1, writer.render_message_sections(messages).join("\n"))
+    end
+
+    def replayed_users(agent)
+      agent.replay_history(collector)
+      events.select { |event| event[:type] == "history_user_message" }
+    end
+
+    it "replays the original send time without leaking the marker" do
+      sent = 1_787_540_014.9316192
+      agent = archived_agent(archive([user("Question", sent), assistant("Answer", created_at: sent + 5)]))
+
+      shown = replayed_users(agent)
+      expect(shown.map { |event| [event[:content], event[:created_at]] }).to eq([["Question", sent]])
+      expect(all_entries(agent).map { |entry| [entry[:user], entry[:created_at]] }).to eq([["Question", sent]])
+    end
+
+    it "keeps the index and replay in step for empty and attachment-only turns" do
+      agent = archived_agent(archive([
+        user("", 10), assistant("a"),
+        user("", 20).merge(display_files: [{ name: "report.pdf", type: "pdf" }]), assistant("b"),
+        user("Last", 30), assistant("c")
+      ]))
+
+      expect(replayed_users(agent).map { |event| event[:created_at] }).to eq([20.0, 30.0])
+      expect(all_entries(agent).map { |entry| entry[:user] }).to eq(["report.pdf", "Last"])
+    end
+
+    it "strips only the stored marker when the message contains the same text" do
+      lookalike = "_Created at: 5_"
+      agent = archived_agent(archive([user(lookalike, 10), assistant("a"), user("Log:\n#{lookalike}", 20), assistant("b")]))
+
+      expect(replayed_users(agent).map { |event| [event[:content], event[:created_at]] })
+        .to eq([[lookalike, 10.0], ["Log:\n#{lookalike}", 20.0]])
+      expect(all_entries(agent).size).to eq(2)
+    end
+
+    it "still estimates turns archived without a timestamp" do
+      stored = writer.render_message_sections([user("New", 1_700_000_000.5), assistant("b")]).join("\n")
+      agent = archived_agent(chunk(1, "## User\n\nOld\n\n## Assistant\n\na\n\n#{stored}"))
+
+      old, new = replayed_users(agent)
+      expect(old[:content]).to eq("Old")
+      expect(old[:created_at]).to be_within(60).of(Time.parse("2026-03-01T10:00:00Z").to_f)
+      expect(new[:created_at]).to eq(1_700_000_000.5)
+      expect(all_entries(agent).size).to eq(2)
+    end
+  end
 end
