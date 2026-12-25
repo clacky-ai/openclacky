@@ -5356,6 +5356,7 @@ body {
 }
 
 /* ── Markdown rendering inside assistant messages ────────────────────────── */
+.msg-assistant p { margin: 0 0 0.75em; }
 .msg-assistant p:last-child { margin-bottom: 0; }
 .msg-assistant h1, .msg-assistant h2, .msg-assistant h3,
 .msg-assistant h4, .msg-assistant h5, .msg-assistant h6 {
@@ -6408,6 +6409,8 @@ body {
   line-height: 1.5;
   color: var(--color-text-tertiary);
 }
+.thinking-body p { margin: 0 0 0.75em; }
+.thinking-body p:last-child { margin-bottom: 0; }
 
 /* Inline image thumbnails inside user message bubbles */
 .msg-image-thumb {
