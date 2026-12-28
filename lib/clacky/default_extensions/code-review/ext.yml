@@ -1,0 +1,18 @@
+id: code-review
+name: Code Review
+display_name: Code Review
+display_name_zh: 代码审查
+description: Review, approve and merge GitHub pull requests in the right-hand panel
+description_zh: 在会话右侧栏里审查、批准并合并 GitHub 的 Pull Request
+version: "0.1.0"
+icon: icon.svg
+author: OpenClacky
+license: MIT
+enabled_by_default: false
+contributes:
+  api: api/handler.rb
+  panels:
+    - id: code-review
+      title: Code Review
+      title_zh: 代码审查
+      view: panels/code-review/view.js
