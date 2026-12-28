@@ -289,4 +289,42 @@ function boot(voices = [{ lang: "zh-CN", name: "Stub" }]) {
   assert.equal(speech.spoken[0].text, "看这张图", "image filename is not spoken");
 }
 
+// Video- and audio-only replies render as media elements with no text; the
+// read-aloud button must stay hidden and must never speak markup or URLs.
+{
+  const { messages, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: '<video controls preload="metadata" src="/api/local-image?path=file:///tmp/vid.mp4" title="vid.mp4" aria-label="vid.mp4"></video>',
+    created_at: 1797493000,
+  });
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: '<audio controls src="/api/local-image?path=file:///tmp/voice.wav" title="voice.wav"></audio>',
+    created_at: 1797493001,
+  });
+  assert.equal(messages.querySelectorAll(".msg-speak-btn").length, 0,
+    "video-only and audio-only replies hide read aloud");
+}
+
+// Mixed video and text replies keep read aloud, but only the text is spoken.
+{
+  const { messages, speech, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: '看这个视频 <video controls src="/api/local-image?path=file:///tmp/vid.mp4" title="vid.mp4"></video>',
+    created_at: 1797493000,
+  });
+
+  const wrap = messages.querySelector(".msg-assistant-wrap");
+  const speak = wrap.querySelector(".msg-speak-btn");
+  assert.ok(speak, "mixed video reply keeps read aloud");
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken.length, 1);
+  assert.equal(speech.spoken[0].text, "看这个视频", "video markup and filename are not spoken");
+}
+
 console.log("assistant_message_actions_test: ok");
