@@ -7366,6 +7366,8 @@ module Clacky
           enable_prompt_caching: @agent_config.enable_prompt_caching,
           memory_update_enabled: @agent_config.memory_update_enabled,
           memory_inject_enabled: @agent_config.memory_inject_enabled,
+          keep_awake_enabled: @agent_config.keep_awake_enabled,
+          keep_awake_supported: Utils::KeepAwake.supported?,
           default_agent: resolved_default_agent,
           default_working_dir: default_working_dir,
           proxy_url: @agent_config.proxy_url.to_s,
@@ -7421,6 +7423,9 @@ module Clacky
         end
         if body.key?("memory_inject_enabled")
           @agent_config.memory_inject_enabled = !!body["memory_inject_enabled"]
+        end
+        if body.key?("keep_awake_enabled")
+          @agent_config.keep_awake_enabled = !!body["keep_awake_enabled"]
         end
         @agent_config.default_agent = body["default_agent"] if body.key?("default_agent")
         @agent_config.default_working_dir = new_default_working_dir if body.key?("default_working_dir")
