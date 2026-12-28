@@ -1,8 +1,8 @@
 <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="timemachine-bg" x1="18" y1="0" x2="18" y2="36" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#14B8A6"/>
-      <stop offset="1" stop-color="#0D9488"/>
+      <stop stop-color="#E879F9"/>
+      <stop offset="1" stop-color="#C026D3"/>
     </linearGradient>
   </defs>
   <rect width="36" height="36" fill="url(#timemachine-bg)"/>

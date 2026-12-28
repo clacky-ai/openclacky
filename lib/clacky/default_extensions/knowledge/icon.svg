@@ -1,8 +1,8 @@
 <svg width="36" height="36" viewBox="0 0 36 36" fill="none" xmlns="http://www.w3.org/2000/svg">
   <defs>
     <linearGradient id="knowledge-bg" x1="18" y1="0" x2="18" y2="36" gradientUnits="userSpaceOnUse">
-      <stop stop-color="#15B79E"/>
-      <stop offset="1" stop-color="#0E9384"/>
+      <stop stop-color="#84CC16"/>
+      <stop offset="1" stop-color="#4D7C0F"/>
     </linearGradient>
   </defs>
   <rect width="36" height="36" fill="url(#knowledge-bg)"/>
