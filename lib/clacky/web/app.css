@@ -983,6 +983,7 @@ body {
 #group-view-header {
   padding: 10px 8px 7px 5px;
   gap: 4px;
+  cursor: pointer;
 }
 #group-view-header .btn-icon-sm {
   width: 1.75rem;
