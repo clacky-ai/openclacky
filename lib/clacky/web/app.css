@@ -978,6 +978,21 @@ body {
   align-items: center;
   gap: 4px;
 }
+/* Folded-group sub-view header (Extensions / Scheduled Tasks): back control
+   gets a slightly larger target than the 22px sidebar icon buttons. */
+#group-view-header {
+  padding: 10px 8px 7px 5px;
+  gap: 4px;
+  cursor: pointer;
+}
+#group-view-header .btn-icon-sm {
+  width: 1.75rem;
+  height: 1.75rem;
+  border-radius: 6px;
+}
+#group-view-header .btn-icon-sm:hover {
+  background: var(--color-bg-hover-strong);
+}
 
 /* ── Collapsible sidebar sections (General / More) ───────────────────────── */
 .sidebar-section-header {
@@ -4231,10 +4246,10 @@ body {
   align-items: center;
   gap: 0.375rem;
   height: 1.625rem;
-  padding: 0 0.25rem 0 0.5rem;
+  padding: 0 0.375rem 0 0.625rem;
   background: var(--color-bg-primary);
   border: 1px solid var(--color-border-primary);
-  border-radius: var(--radius-sm);
+  border-radius: 999px;
   transition: border-color var(--transition-base);
 }
 .wt-search:focus-within { border-color: var(--color-accent-primary); }
@@ -4299,7 +4314,7 @@ body {
   border: none;
   border-radius: var(--radius-xs);
   background: transparent;
-  color: var(--color-text-secondary);
+  color: var(--color-text-tertiary);
   cursor: pointer;
 }
 .wt-bar-btn:hover { background: var(--color-bg-hover); color: var(--color-text-primary); }
@@ -5356,6 +5371,7 @@ body {
 }
 
 /* ── Markdown rendering inside assistant messages ────────────────────────── */
+.msg-assistant p { margin: 0 0 0.75em; }
 .msg-assistant p:last-child { margin-bottom: 0; }
 .msg-assistant h1, .msg-assistant h2, .msg-assistant h3,
 .msg-assistant h4, .msg-assistant h5, .msg-assistant h6 {
@@ -6408,6 +6424,8 @@ body {
   line-height: 1.5;
   color: var(--color-text-tertiary);
 }
+.thinking-body p { margin: 0 0 0.75em; }
+.thinking-body p:last-child { margin-bottom: 0; }
 
 /* Inline image thumbnails inside user message bubbles */
 .msg-image-thumb {

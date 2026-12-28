@@ -45,6 +45,28 @@ module ComputerUse
 
   COMMANDS = %w[screenshot zoom click move drag scroll type key hold cursor activate
                 tree press setvalue windows wait script doctor].freeze
+  # Every command's accepted long options. parse_argv records any --flag it sees,
+  # so an unknown or misspelled one is rejected instead of silently ignored.
+  COMMAND_OPTIONS = {
+    "screenshot" => %i[out app whole display max_width original grid],
+    "zoom" => %i[from out grid],
+    "click" => %i[from element button count mods],
+    "move" => %i[from],
+    "drag" => %i[from],
+    "scroll" => %i[from dx dy],
+    "type" => %i[pid app text],
+    "key" => %i[repeat pid app],
+    "hold" => %i[duration],
+    "cursor" => [],
+    "activate" => %i[wait],
+    "tree" => %i[app window menubar depth max actions json],
+    "press" => %i[element],
+    "setvalue" => %i[element text],
+    "windows" => %i[app json],
+    "wait" => %i[seconds],
+    "script" => %i[file],
+    "doctor" => []
+  }.freeze
   SCRIPT_FORBIDDEN = %w[script].freeze
   NUMBER = /\A-?\d+(\.\d+)?\z/
   DEFAULT_GRID_STEP = 200
@@ -85,6 +107,7 @@ module ComputerUse
       end
 
       positional, options = parse_argv(@argv)
+      validate_options!(command, options)
       send("cmd_#{command}", positional, options) || EXIT_OK
     rescue UsageError => e
       @stderr.puts "error: #{e.message}"
@@ -843,6 +866,14 @@ module ComputerUse
         end
       end
       [positional, options]
+    end
+
+    private def validate_options!(command, options)
+      allowed = COMMAND_OPTIONS.fetch(command, [])
+      unknown = options.keys.reject { |key| allowed.include?(key) }
+      return if unknown.empty?
+
+      raise UsageError, "unknown option --#{unknown.first.to_s.tr('_', '-')} for #{command}"
     end
 
     private def usage

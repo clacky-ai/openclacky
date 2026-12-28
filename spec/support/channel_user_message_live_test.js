@@ -68,6 +68,11 @@ class Element {
     return out;
   }
   get lastElementChild() { return this.children[this.children.length - 1] || null; }
+  get parentElement() { return this.parentNode || null; }
+  get nextSibling() {
+    const siblings = this.parentNode ? this.parentNode.children : [];
+    return siblings[siblings.indexOf(this) + 1] || null;
+  }
   get firstChild() { return this.children[0] || null; }
   getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
   contains() { return false; }
@@ -76,6 +81,7 @@ class Element {
 }
 
 function boot() {
+  const sent = [];
   const nodes = {};
   const document = {
     createElement: tag => new Element(tag),
@@ -94,7 +100,9 @@ function boot() {
     fetch: async () => ({ ok: false, json: async () => ({}) }),
     marked: { parse: String },
     I18n: { t: k => k, lang: () => "en" },
-    WS: { ready: true, onEvent: fn => { context.__dispatcher = fn; }, setSubscribedSession: noop, send: noop },
+    WS: { ready: true, onEvent: fn => { context.__dispatcher = fn; }, setSubscribedSession: noop, send: msg => sent.push(msg) },
+    Modal: { confirmOnce: async () => true },
+    requestAnimationFrame: noop,
     Clacky: {},
     $: id => document.getElementById(id),
     escapeHtml: s => String(s ?? ""),
@@ -118,7 +126,7 @@ function boot() {
   const wraps = () => document.getElementById("messages").querySelectorAll(".msg-user-wrap");
   const clearView = () => document.getElementById("messages").replaceChildren();
   const send = text => Sessions.noteOptimisticUserBubble(Sessions.appendMsg("user", text, { time: new Date() }));
-  return { Sessions, wraps, send, clearView, dispatch: context.__dispatcher };
+  return { Sessions, sent, wraps, send, clearView, dispatch: context.__dispatcher };
 }
 
 {
@@ -192,4 +200,61 @@ function boot() {
   assert.deepEqual(marks, [["s", 5100]]);
 }
 
-console.log("channel_user_message_live_test: ok");
+// Drive the real edit button and editor controls of a rendered user bubble.
+function findByClass(node, name) {
+  if (node.classes?.has(name)) return node;
+  for (const child of node.children || []) {
+    const hit = findByClass(child, name);
+    if (hit) return hit;
+  }
+  return null;
+}
+
+async function openEditor(wrap) {
+  await findByClass(wrap, "msg-edit-btn").handlers.click({ stopPropagation: noop });
+  return wrap.querySelector(".msg-user");
+}
+
+async function resend(wrap, text) {
+  const el = await openEditor(wrap);
+  findByClass(el, "msg-user-edit-textarea").value = text;
+  findByClass(el, "msg-user-edit-send").handlers.click();
+}
+
+(async () => {
+  {
+    // Editing replaces the bubble and all later output; the echo stamps the
+    // replacement. A second edit must target the new timestamp.
+    const { sent, wraps, dispatch } = boot();
+    dispatch({ type: "history_user_message", session_id: "s", content: "更早的", created_at: 1000 });
+    dispatch({ type: "history_user_message", session_id: "s", content: "原消息", created_at: 2000 });
+    dispatch({ type: "history_user_message", session_id: "s", content: "后续", created_at: 3000 });
+
+    await resend(wraps()[1], "改一次");
+    dispatch({ type: "history_user_message", session_id: "s", content: "改一次", created_at: 4000 });
+    assert.deepEqual(wraps().map(w => w.querySelector(".msg-user").innerHTML), ["更早的", "改一次"]);
+    assert.equal(wraps()[1].querySelector(".msg-user").dataset.createdAt, "4000");
+
+    await resend(wraps()[1], "改两次");
+    dispatch({ type: "history_user_message", session_id: "s", content: "改两次", created_at: 5000 });
+    assert.deepEqual(wraps().map(w => w.querySelector(".msg-user").innerHTML), ["更早的", "改两次"]);
+    assert.equal(wraps()[1].querySelector(".msg-user").dataset.createdAt, "5000");
+    assert.deepEqual(sent.filter(m => m.type === "edit_message").map(m => m.created_at), ["2000", "4000"]);
+  }
+
+  {
+    // Cancelling restores the original bubble and sends nothing.
+    const { sent, wraps, dispatch } = boot();
+    dispatch({ type: "history_user_message", session_id: "s", content: "原消息", created_at: 2000 });
+    const el = await openEditor(wraps()[0]);
+    findByClass(el, "msg-user-edit-cancel").handlers.click();
+    assert.equal(wraps().length, 1);
+    assert.equal(el.innerHTML, "原消息");
+    assert.equal(sent.some(m => m.type === "edit_message"), false);
+  }
+
+  console.log("channel_user_message_live_test: ok");
+})().catch(error => {
+  console.error(error);
+  process.exitCode = 1;
+});

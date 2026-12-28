@@ -44,6 +44,12 @@ class Element {
   get childElementCount() { return this.children.length; }
   get childNodes() { return this.children; }
   appendChild(child) { this.children.push(child); child.parentNode = this; return child; }
+  insertBefore(child, ref) {
+    if (!ref) return this.appendChild(child);
+    this.children.splice(this.children.indexOf(ref), 0, child);
+    child.parentNode = this;
+    return child;
+  }
   replaceChildren(...nodes) {
     this.children.forEach((c) => { c.parentNode = null; });
     this.children = [];
@@ -636,6 +642,39 @@ const clickMenuItem = (menu, action, opts = {}) => {
   plain.ext.activateTab("session.aside", "tm");
   assert.deepEqual(menuActions(openTabMenu(plain, "tm")), ["close", "closeOthers", "closeRight", "closeAll"],
     "a panel without menu() keeps the plain four entries");
+}
+
+// 21. A badge sits between the label and the ✕ whether it arrives after the tab
+//     is painted (an async count) or is restored by a repaint.
+{
+  const env = boot();
+  let ctx = null;
+  mountBuiltin(env.ext, "files", "文件", 25);
+  env.ext.ui.mountBuiltin("session.aside", () => null, {
+    order: 30,
+    tab: { id: "changes", label: () => "Git 管理", onAttach: (c) => { ctx = c; } },
+  });
+  env.ext.setContext({ agentProfile: "general", sessionId: "s21" });
+  env.ext.activateTab("session.aside", "changes");
+
+  const parts = () => byAttr(env.container, "data-tab")
+    .find((el) => el.attributes["data-tab"] === "changes")
+    .children.map((el) => el.className).filter((name) => name !== "aside-tab-icon");
+  const withBadge = ["aside-tab-label", "aside-tab-badge", "aside-tab-close"];
+
+  ctx.setBadge(2);
+  assert.deepEqual(parts(), withBadge, "a late badge goes before the ✕");
+  env.ext.activateTab("session.aside", "files");
+  assert.deepEqual(parts(), withBadge, "and stays there when the tab goes idle");
+  ctx.setBadge(3);
+  assert.deepEqual(parts(), withBadge, "an update reuses the same pill");
+  assert.equal(byClass(env.container, "aside-tab-badge")[0].textContent, "3");
+  ctx.setBadge(null);
+  assert.deepEqual(parts(), ["aside-tab-label", "aside-tab-close"], "clearing removes it");
+  ctx.setBadge(1);
+  assert.deepEqual(parts(), withBadge, "a badge that comes back lands in the same place");
+  env.ext.activateTab("session.aside", "changes");
+  assert.deepEqual(parts(), withBadge, "activating the tab does not move it");
 }
 
 console.log("aside tabs tests passed");
