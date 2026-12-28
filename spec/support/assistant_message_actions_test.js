@@ -246,4 +246,47 @@ function boot(voices = [{ lang: "zh-CN", name: "Stub" }]) {
   assert.equal(voiceFor("你好", [albert, samantha, tingting]), "Tingting", "Chinese is unaffected");
 }
 
+// Image-only replies carry no readable text, so they must not expose read aloud.
+{
+  const { messages, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: "![photo.png](file:///tmp/photo.png)",
+    created_at: 1797493000,
+  });
+
+  const wrap = messages.querySelector(".msg-assistant-wrap");
+  assert.ok(wrap.querySelector(".msg-copy-btn"), "copy button stays available");
+  assert.equal(wrap.querySelector(".msg-speak-btn"), null, "image-only reply hides read aloud");
+
+  // Including image paths that contain parentheses.
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: "![a(1).png](file:///tmp/a(1).png)",
+    created_at: 1797493001,
+  });
+  assert.equal(messages.querySelectorAll(".msg-speak-btn").length, 0,
+    "balanced parentheses in image paths are still stripped");
+}
+
+// Mixed image and text replies keep read aloud, but only the text is spoken.
+{
+  const { messages, speech, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: "看这张图 ![photo.png](file:///tmp/photo.png)",
+    created_at: 1797493000,
+  });
+
+  const wrap = messages.querySelector(".msg-assistant-wrap");
+  const speak = wrap.querySelector(".msg-speak-btn");
+  assert.ok(speak, "mixed reply keeps read aloud");
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken.length, 1);
+  assert.equal(speech.spoken[0].text, "看这张图", "image filename is not spoken");
+}
+
 console.log("assistant_message_actions_test: ok");
