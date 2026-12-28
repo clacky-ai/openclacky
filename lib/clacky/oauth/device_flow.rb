@@ -28,6 +28,13 @@ module Clacky
       DEFAULT_DEVICE_AUTHORIZATION_PATH = "/api/oauth/device_authorization"
       DEFAULT_TOKEN_PATH = "/api/oauth/token"
       DEFAULT_POLL_CODE_FIELD = "device_code"
+      TERMINAL_ERRORS = %w[
+        bad_verification_code
+        incorrect_client_credentials
+        unauthorized_client
+        unsupported_grant_type
+        invalid_scope
+      ].freeze
 
       Start = Struct.new(:device_code, :user_code, :verification_uri, :verification_uri_complete, :expires_in, :interval, :code_verifier)
       Poll  = Struct.new(:status, :token, :error, :error_description)
@@ -105,9 +112,10 @@ module Clacky
         end
 
         error = data["error"].to_s
-        # Only an expired device code is terminal; every other status means
-        # "keep polling" (the backend does not implement slow_down).
         return Poll.new(:expired, nil, error, data["error_description"].to_s) if error == "expired_token"
+        if TERMINAL_ERRORS.include?(error)
+          return Poll.new(:error, nil, error, data["error_description"].to_s)
+        end
 
         Poll.new(:pending, nil, error.empty? ? "authorization_pending" : error, data["error_description"].to_s)
       end

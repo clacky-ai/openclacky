@@ -102,6 +102,16 @@ RSpec.describe Clacky::OAuth::DeviceFlow do
       expect(result.error_description).to eq("code expired")
     end
 
+    it "stops on a terminal OAuth error such as an invalid device code" do
+      responses << response(400, { "error" => "bad_verification_code", "error_description" => "bad code" })
+
+      result = flow.poll("dev-1")
+
+      expect(result.status).to eq(:error)
+      expect(result.error).to eq("bad_verification_code")
+      expect(result.error_description).to eq("bad code")
+    end
+
     it "raises on a server error so the caller can surface it" do
       responses << response(503, {})
 
