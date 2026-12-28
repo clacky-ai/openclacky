@@ -82,7 +82,7 @@ function matches(node, sel) {
   return node.tagName === sel;
 }
 
-function boot() {
+function boot(voices = [{ lang: "zh-CN", name: "Stub" }]) {
   const messages = new Element();
   const document = {
     createElement: tag => new Element(tag),
@@ -98,9 +98,10 @@ function boot() {
   const speech = {
     spoken: [],
     cancelCount: 0,
+    getVoicesCount: 0,
     cancel() { this.cancelCount++; },
     speak(u) { this.spoken.push(u); },
-    getVoices() { return [{ lang: "zh-CN", name: "Stub" }]; },
+    getVoices() { this.getVoicesCount++; return voices; },
   };
   class Utterance {
     constructor(text) { this.text = text; }
@@ -218,6 +219,31 @@ function boot() {
   assert.equal(speech.cancelCount, 1, "clicking again stops playback");
   assert.ok(!speak.classList.contains("is-speaking"));
   assert.equal(speak.attrs["aria-label"], "chat.speak");
+}
+
+// macOS lists novelty voices first; read aloud must not pick them for English.
+{
+  const voiceFor = (content, voices) => {
+    const { messages, speech, dispatch } = boot(voices);
+    assert.equal(speech.getVoicesCount, 1, "voices are requested on load, before any click");
+    dispatch({ type: "assistant_message", session_id: "s", content, created_at: 1797493000 });
+    messages.querySelector(".msg-speak-btn").handlers.click({ stopPropagation: noop });
+    return speech.spoken[0].voice?.name;
+  };
+  const albert = { lang: "en-US", name: "Albert" };
+  const samantha = { lang: "en-US", name: "Samantha" };
+  const british = { lang: "en-GB", name: "Daniel" };
+  const tingting = { lang: "zh-CN", name: "Tingting" };
+  const code = 'print("Hello, World!")';
+
+  assert.equal(voiceFor(code, [british, albert, samantha, tingting]), "Samantha");
+  assert.equal(voiceFor(code, [{ lang: "en_US", name: "Albert" }, { lang: "en_US", name: "Samantha (English (US))" }]),
+    "Samantha (English (US))", "localized names and underscore language codes still match");
+  assert.equal(voiceFor(code, [british, { lang: "en-US", name: "Microsoft David" }]), "Microsoft David",
+    "without the preferred voice the first exact language match is used");
+  assert.equal(voiceFor(code, [tingting, british]), "Daniel", "falls back to another English voice");
+  assert.equal(voiceFor(code, []), undefined, "no voices leaves the browser default");
+  assert.equal(voiceFor("你好", [albert, samantha, tingting]), "Tingting", "Chinese is unaffected");
 }
 
 console.log("assistant_message_actions_test: ok");
