@@ -279,10 +279,11 @@ function boot(opts = {}) {
   Workspace.setSession({ id: "s1", working_dir: "/wd" });
 
   const container = new Element("div");
-  WorkspaceView.mount(container, {});
+  const panel = WorkspaceView.mount(container, {});
 
   return {
-    Sessions, document, container, fetches, confirms, sent, observers, storage, toasts,
+    Sessions, Workspace, WorkspaceView, document, container, panel, fetches, confirms,
+    sent, observers, storage, toasts,
     input: document.getElementById("user-input"),
     tree: container.querySelector(".wt-tree"),
   };
@@ -720,6 +721,67 @@ async function tests() {
     fire("load");
     assert.ok(!pane.classList.contains("is-broken"), "a picture that decodes clears the message");
 
+  }
+
+  // 19. Switching sessions keeps each session's open files: the panel being
+  //     torn down must not wipe the incoming session's record, and coming back
+  //     restores the outgoing session's tabs and active file.
+  {
+    const w = boot();
+    await settle();
+    await openFile(w, "notes.pdf");
+
+    w.Workspace.setSession({ id: "s2", working_dir: "/wd" });
+    w.panel.destroy();
+    const s2Container = new Element("div");
+    const s2Panel = w.WorkspaceView.mount(s2Container, {});
+    await settle();
+    assert.deepEqual(savedRecord(w, "s1").tabs, ["notes.pdf"],
+      "the first session keeps its record while another session opens");
+    assert.equal(s2Container.querySelectorAll(".wv-tab").length, 0,
+      "a session without a record starts on the file tree");
+
+    const s2View = {
+      ...w,
+      container: s2Container,
+      tree: s2Container.querySelector(".wt-tree"),
+    };
+    await openFile(s2View, "guide.pdf");
+    assert.deepEqual(savedRecord(w, "s2").tabs, ["guide.pdf"],
+      "the second session records its own file");
+
+    w.Workspace.setSession({ id: "s1", working_dir: "/wd" });
+    s2Panel.destroy();
+    const s1Container = new Element("div");
+    const s1Panel = w.WorkspaceView.mount(s1Container, {});
+    await settle();
+
+    const s1Tabs = s1Container.querySelectorAll(".wv-tab")
+      .map(b => b.querySelector(".wv-tab-label").textContent);
+    assert.deepEqual(s1Tabs, ["notes.pdf"], "returning to the first session restores its tab");
+    const active = s1Container.querySelectorAll(".wv-tab")
+      .find(b => b.classList.contains("active"));
+    assert.ok(active && active.querySelector(".wv-tab-label").textContent === "notes.pdf",
+      "the restored file is active");
+    assert.deepEqual(savedRecord(w, "s2").tabs, ["guide.pdf"],
+      "the second session keeps its record too");
+    s1Panel.destroy();
+  }
+
+  // 20. Pointing the same session at another working dir still resets the
+  //     panel and forgets that session's tabs, since the paths are from the
+  //     old root.
+  {
+    const w = boot();
+    await settle();
+    await openFile(w, "notes.pdf");
+
+    w.Workspace.setSession({ id: "s1", working_dir: "/wd2" });
+    await settle();
+
+    assert.equal(w.container.querySelectorAll(".wv-tab").length, 0,
+      "the old root's tabs are closed");
+    assert.equal(savedRecord(w), undefined, "the old record is forgotten");
   }
 }
 

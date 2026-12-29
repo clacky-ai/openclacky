@@ -29,7 +29,7 @@ RSpec.describe "Files panel reset on working dir switch" do
   it "closes the open tabs and forgets the record only for the same session" do
     handler = view[/const offSessionChanged = Workspace\.on\("workspace:sessionChanged".*?\n    \}\);/m]
     expect(handler).to include("payload.prevSessionId === payload.sessionId")
-    expect(handler).to include("forgetOpenTabs(payload.sessionId)")
+    expect(handler).to include("if (dirChanged) forgetOpenTabs(payload.sessionId)")
     expect(handler).to include("viewer.reset()")
   end
 
@@ -39,6 +39,8 @@ RSpec.describe "Files panel reset on working dir switch" do
     expect(reset).to include("activate(null)")
     expect(reset).to include("skipPersist = true")
     expect(reset).to include("skipPersist = false")
+    expect(reset.index("skipPersist = true")).to be < reset.index("setTreeHidden(false)")
+    expect(reset.index("setTreeHidden(false)")).to be < reset.index("skipPersist = false")
     expect(reset).not_to include("Modal.confirm")
 
     expect(view).to include("return { root, openTab, activate, reloadOpenTabs, restoreTreeHidden, reset, destroy };")
