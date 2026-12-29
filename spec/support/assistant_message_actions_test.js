@@ -21,7 +21,7 @@ class Element {
     this.handlers = {};
     this.classes = new Set();
     this._className = "";
-    this.textContent = "";
+    this._textContent = "";
     this.innerHTML = "";
     this.classList = {
       add: n => this.classes.add(n),
@@ -32,6 +32,14 @@ class Element {
   }
   set className(v) { this._className = v; this.classes = new Set(v.split(/\s+/).filter(Boolean)); }
   get className() { return this._className; }
+  get textContent() {
+    return this._textContent + this.children.map(child => child.textContent || "").join("");
+  }
+  set textContent(v) {
+    this._textContent = String(v ?? "");
+    this.children.forEach(child => { child.parentNode = null; });
+    this.children = [];
+  }
   setAttribute(k, v) { this.attrs[k] = v; }
   removeAttribute(k) { delete this.attrs[k]; }
   addEventListener(k, fn) { this.handlers[k] = fn; }
@@ -66,10 +74,16 @@ class Element {
   cloneNode(deep) {
     const copy = new Element(this.tagName);
     copy.className = this.className;
-    copy.textContent = this.textContent;
+    copy._textContent = this._textContent;
     copy.innerHTML = this.innerHTML;
     copy.dataset = this.dataset;
-    if (deep) copy.children = this.children.map(child => child.cloneNode(true));
+    if (deep) {
+      copy.children = this.children.map(child => {
+        const cloned = child.cloneNode(true);
+        cloned.parentNode = copy;
+        return cloned;
+      });
+    }
     return copy;
   }
   contains() { return false; }
@@ -78,8 +92,11 @@ class Element {
 }
 
 function matches(node, sel) {
-  if (sel.startsWith(".")) return node.classes.has(sel.slice(1));
-  return node.tagName === sel;
+  return sel.split(",").some(part => {
+    const single = part.trim();
+    if (single.startsWith(".")) return node.classes.has(single.slice(1));
+    return node.tagName === single;
+  });
 }
 
 function boot(voices = [{ lang: "zh-CN", name: "Stub" }]) {
@@ -325,6 +342,64 @@ function boot(voices = [{ lang: "zh-CN", name: "Stub" }]) {
   speak.handlers.click({ stopPropagation: noop });
   assert.equal(speech.spoken.length, 1);
   assert.equal(speech.spoken[0].text, "看这个视频", "video markup and filename are not spoken");
+}
+
+// Read aloud skips thinking blocks in both the rendered DOM and raw fallback.
+{
+  const { messages, speech, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: "<think>内部推理</think>\n可见正文",
+    created_at: 1797493000,
+  });
+
+  const wrap = messages.querySelector(".msg-assistant-wrap");
+  const bubble = wrap.querySelector(".msg-assistant");
+  const speak = wrap.querySelector(".msg-speak-btn");
+  assert.ok(speak, "reply with body exposes read aloud");
+  const thoughts = new Element("details");
+  thoughts.className = "thinking-block";
+  thoughts.setAttribute("open", "");
+  thoughts.textContent = "Thoughts内部推理";
+  const body = new Element("p");
+  body.textContent = "可见正文";
+  bubble.replaceChildren(thoughts, body);
+
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken.length, 1);
+  assert.equal(speech.spoken[0].text, "可见正文",
+    "rendered speech text skips thinking blocks, even when expanded");
+}
+
+{
+  const { messages, speech, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: "<think>内部推理</think>\n可见正文",
+    created_at: 1797493000,
+  });
+
+  const wrap = messages.querySelector(".msg-assistant-wrap");
+  const speak = wrap.querySelector(".msg-speak-btn");
+  speak.handlers.click({ stopPropagation: noop });
+  assert.equal(speech.spoken[0].text, "可见正文",
+    "raw fallback speech text skips thinking blocks");
+}
+
+// Thought-only replies have nothing readable, so read aloud stays hidden.
+{
+  const { messages, dispatch } = boot();
+  dispatch({
+    type: "assistant_message",
+    session_id: "s",
+    content: "<think>只有内部推理</think>",
+    created_at: 1797493000,
+  });
+
+  assert.equal(messages.querySelectorAll(".msg-speak-btn").length, 0,
+    "thought-only reply hides read aloud");
 }
 
 console.log("assistant_message_actions_test: ok");
