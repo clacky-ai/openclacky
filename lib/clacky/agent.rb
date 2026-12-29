@@ -800,12 +800,12 @@ module Clacky
           emit_assistant_message(response[:content], reasoning_content: response[:reasoning_content], interim: true, created_at: response[:created_at])
         end
 
-        # Show token usage after assistant message (or immediately if no message).
-        # This ensures WebUI renders the token line below the assistant bubble.
-        @ui&.show_token_usage(response[:token_usage]) if response[:token_usage]
-
-        # Act: Execute tool calls
-        action_result = act(response[:tool_calls], assistant_message: response.delete(:history_message))
+        # Act: Execute tool calls. Token usage is emitted by act right after the
+        # response's first tool_call so WebUI attaches it to that tool item
+        # instead of the previous turn's last item.
+        action_result = act(response[:tool_calls],
+                            assistant_message: response.delete(:history_message),
+                            token_usage: response[:token_usage])
 
         notify_user = false if action_result[:notify_user] == false
         if action_result[:awaiting_feedback] || action_result[:end_turn]
@@ -1654,8 +1654,16 @@ module Clacky
       raise Clacky::AgentInterrupted, "Task superseded by a newer task on another thread"
     end
 
-    private def act(tool_calls, assistant_message: nil)
+    private def act(tool_calls, assistant_message: nil, token_usage: nil)
       return { denied: false, feedback: nil, tool_results: [], awaiting_feedback: false } unless tool_calls
+
+      pending_token_usage = token_usage
+      emit_token_usage = lambda do
+        if pending_token_usage
+          @ui&.show_token_usage(pending_token_usage)
+          pending_token_usage = nil
+        end
+      end
 
       denied = false
       feedback = nil
@@ -1741,6 +1749,7 @@ module Clacky
         # executes, once the question itself has been rendered to the user.
         unless Tools::AskUser.feedback_tool?(call[:name])
           @ui&.show_tool_call(call[:name], redact_tool_args(call[:arguments]))
+          emit_token_usage.call
         end
 
         # Execute tool
@@ -1845,6 +1854,7 @@ module Clacky
             # starting the wait. Extensions and native questions share one result.
             request = prepare_feedback_request(call, result, assistant_message: assistant_message)
             @ui&.show_tool_call(call[:name], request)
+            emit_token_usage.call
 
             if @config.permission_mode == :auto_approve
               # auto_approve means the agent runs unattended by default, but a
@@ -1914,6 +1924,10 @@ module Clacky
           results << build_denied_result(call, e.message, true)
         end
       end
+
+      # No tool_call row was shown (e.g. every call was denied by a hook).
+      # Still emit the usage once so it is not lost.
+      emit_token_usage.call
 
       {
         denied: denied,
