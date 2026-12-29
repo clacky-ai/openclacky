@@ -100,10 +100,11 @@ RSpec.describe "Settings section headings and memory rows" do
   describe "memory toggle rows" do
     let(:rows) { markup.scan(%r{<div class="settings-personalize">\s*<div class="settings-personalize-text">.*?</div>}m) }
 
-    # Four titled rows: Default agent, Default working directory, Save to memory, Auto recall.
+    # Six titled rows: Default agent, Default working directory, Save to memory,
+    # Auto recall, Chat-only page, Admin mode notice.
     it "labels each row with a title above the description" do
-      expect(markup.scan('class="settings-personalize-title"').size).to eq(4)
-      expect(rows.size).to eq(4)
+      expect(markup.scan('class="settings-personalize-title"').size).to eq(6)
+      expect(rows.size).to eq(6)
 
       rows.each do |row|
         title_at = row.index("settings-personalize-title")
@@ -128,8 +129,9 @@ RSpec.describe "Settings section headings and memory rows" do
     end
 
     it "renders the cost note as a dimmer line below the description" do
-      hint_at = rows.last.index("settings-personalize-hint")
-      desc_at = rows.last.index("settings-personalize-desc")
+      inject_row = rows.find { |row| row.include?("settings.memory.inject.cost") }
+      hint_at = inject_row.index("settings-personalize-hint")
+      desc_at = inject_row.index("settings-personalize-desc")
       expect(hint_at).to be > desc_at
 
       block = styles[/\.settings-personalize-hint\s*\{[^}]*\}/]

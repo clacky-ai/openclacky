@@ -166,7 +166,8 @@ module Clacky
                   :max_running_agents, :max_idle_agents,
                   :default_working_dir, :pid_dir,
                   :proxy_url,
-                  :clacky_license_server
+                  :clacky_license_server,
+                  :chat_only
 
     def initialize(options = {})
       @permission_mode = validate_permission_mode(options[:permission_mode])
@@ -233,6 +234,7 @@ module Clacky
       # a proxy. Leave nil to go direct.
       @proxy_url = options[:proxy_url]
       @clacky_license_server = options[:clacky_license_server]
+      @chat_only = options[:chat_only] == true
 
       # Per-session virtual model overlay.
       # When set, #current_model returns a *merged* hash (the resolved @models
@@ -474,7 +476,7 @@ module Clacky
       memory_update_enabled memory_inject_enabled default_agent input_behavior ask_user_timeout_seconds
       skill_evolution max_running_agents max_idle_agents
       default_working_dir pid_dir
-      proxy_url clacky_license_server
+      proxy_url clacky_license_server chat_only
     ].freeze
 
     # Settings every live session must observe at once. A session config is a
@@ -511,7 +513,8 @@ module Clacky
         "default_working_dir" => @default_working_dir,
         "pid_dir" => @pid_dir,
         "proxy_url" => @proxy_url,
-        "clacky_license_server" => @clacky_license_server
+        "clacky_license_server" => @clacky_license_server,
+        "chat_only" => @chat_only
       }
       YAML.dump("settings" => settings, "models" => persistable_models)
     end

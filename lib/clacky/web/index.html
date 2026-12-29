@@ -21,6 +21,11 @@
       document.documentElement.setAttribute("data-theme", theme);
     })();
   </script>
+  <script>
+    window.CLACKY_CHAT_ONLY = {{CHAT_ONLY_FLAG}};
+    window.CLACKY_CHAT_ONLY_ADMIN = {{CHAT_ONLY_ADMIN_FLAG}};
+    window.CLACKY_CHAT_ONLY_WELCOME = {{CHAT_ONLY_WELCOME_JSON}};
+  </script>
 </head>
 <body>
 <script>
@@ -1546,6 +1551,36 @@
                 <input type="checkbox" id="settings-memory-inject-toggle">
                 <span class="toggle-slider"></span>
               </label>
+            </div>
+          </section>
+
+          <!-- Chat-only page section -->
+          <section class="settings-section">
+            <div class="settings-section-title">
+              <span class="settings-section-heading">
+                <svg class="settings-section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><g transform="translate(-1.333 -1.333) scale(1.111)" stroke-width="2.25"><path d="M21 15a2 2 0 0 1-2 2H8l-4 4V5a2 2 0 0 1 2-2h13a2 2 0 0 1 2 2z"/></g></svg>
+                <span data-i18n="settings.chatOnly.title">Chat-only page</span>
+              </span>
+            </div>
+            <div class="settings-personalize">
+              <div class="settings-personalize-text">
+                <p class="settings-personalize-title" data-i18n="settings.chatOnly.label">Serve a minimal chat page</p>
+                <p class="settings-personalize-desc" data-i18n="settings.chatOnly.desc">Visitors only see a chat box, with a fresh session on every page load — no sidebar, settings or files. To get back in, open any non-chat address (e.g. /#settings) and type the access key.</p>
+                <p class="settings-personalize-hint" data-i18n="settings.chatOnly.requiresKey">Requires an access key on the server (~/.clacky/access_key or CLACKY_ACCESS_KEY).</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settings-chat-only-toggle">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+            <div id="chat-only-admin-row" style="display:none">
+              <div class="settings-personalize">
+                <div class="settings-personalize-text">
+                  <p class="settings-personalize-title" data-i18n="settings.chatOnly.admin.label">You are browsing as admin</p>
+                  <p class="settings-personalize-desc" data-i18n="settings.chatOnly.admin.desc">Only this browser sees the full UI. Leave admin mode to return to the chat-only view.</p>
+                </div>
+                <button id="btn-exit-admin-mode" type="button" class="btn-settings-action" data-i18n="settings.chatOnly.exitAdmin">Exit admin mode</button>
+              </div>
             </div>
           </section>
 

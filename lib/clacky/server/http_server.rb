@@ -559,10 +559,15 @@ module Clacky
             logo_url     = brand.logo_url || "/logo_nav_dark.png"
             logo_hidden  = logo_url.start_with?("http://", "https://") ? 'style="display:none"' : ""
             pure         = req.query["pure"] == "true"
+            chat_only    = chat_only_enabled? && !chat_only_admin?(req)
+            chat_only_admin = chat_only_enabled? && chat_only_admin?(req)
             html = File.read(index_html_path)
                        .gsub("{{BRAND_NAME}}", product_name)
                        .gsub("{{BRAND_LOGO_URL}}", logo_url)
                        .gsub("{{BRAND_LOGO_HIDDEN}}", logo_hidden)
+                       .gsub("{{CHAT_ONLY_FLAG}}", chat_only ? "true" : "false")
+                       .gsub("{{CHAT_ONLY_ADMIN_FLAG}}", chat_only_admin ? "true" : "false")
+                       .gsub("{{CHAT_ONLY_WELCOME_JSON}}", self.send(:chat_only_welcome_json))
                        .gsub("{{EXT_SCRIPTS}}", pure ? "" : self.send(:webui_ext_script_tags))
             res.status                = 200
             res["Content-Type"]       = "text/html; charset=utf-8"
@@ -751,6 +756,7 @@ module Clacky
         case [method, path]
         when ["GET",    "/api/sessions"]      then api_list_sessions(req, res)
         when ["POST",   "/api/sessions"]      then api_create_session(req, res)
+        when ["POST",   "/api/chat_only/unlock"] then api_chat_only_unlock(req, res)
         when ["GET",    "/api/projects"]      then api_list_projects(res)
         when ["POST",   "/api/projects"]      then api_create_project(req, res)
         when ["GET",    "/api/cron-tasks"]    then api_list_cron_tasks(res)
@@ -4154,6 +4160,9 @@ module Clacky
       private def check_access_key(req, res)
         # Localhost binding — always trusted, no auth needed.
         return true if @localhost_only
+        # Chat-only mode: students reach the chat page without a key. Admin
+        # identity is a per-browser cookie checked when "/" is rendered.
+        return true if chat_only_enabled?
         return true unless @access_key   # public but no key configured (cli already blocked this)
 
         ip        = req.peeraddr.last rescue "unknown"
@@ -4171,10 +4180,7 @@ module Clacky
 
         candidate = extract_key(req)
 
-        # Lazily evict expired lockout entries to prevent unbounded memory growth.
-        @auth_failures_mutex.synchronize do
-          @auth_failures.delete_if { |_, e| Time.now >= e[:reset_at] }
-        end
+        evict_expired_auth_failures
 
         # No key provided — reject immediately without counting as a failure.
         if candidate.nil? || candidate.empty?
@@ -4185,7 +4191,76 @@ module Clacky
           return false
         end
 
-        # Check if IP is currently locked out.
+        return false if auth_locked_out?(ip, res)
+
+        if secure_compare(@access_key, candidate)
+          clear_auth_failures(ip)
+          return true
+        end
+
+        # Count the failure. The attempt that trips the threshold is answered
+        # with the same 429 the lockout guard above returns, so a client only
+        # ever sees one "locked" shape — and any other attempt learns how many
+        # tries it has left instead of guessing why the key was rejected.
+        record_auth_failure(ip, res)
+      end
+
+      # Chat-only welcome copy. Per-deployment overrides come from env vars so a
+      # new customer needs no code change; blank values fall back to the generic
+      # i18n defaults in the browser. Scoped to chat-only mode — env vars are
+      # ignored when the mode is off.
+      private def chat_only_welcome_config
+        unless chat_only_enabled?
+          return { "title" => "", "subtitle" => "", "prompts" => [] }
+        end
+
+        {
+          "title"    => ENV["CLACKY_CHAT_ONLY_WELCOME_TITLE"].to_s.strip,
+          "subtitle" => ENV["CLACKY_CHAT_ONLY_WELCOME_SUBTITLE"].to_s.strip,
+          "prompts"  => ENV["CLACKY_CHAT_ONLY_WELCOME_PROMPTS"].to_s.split("|").map(&:strip).reject(&:empty?)
+        }
+      end
+
+      # Inlined inside an index.html <script> tag — escape characters that could
+      # close the tag or break JS parsing.
+      private def chat_only_welcome_json
+        JSON.generate(chat_only_welcome_config)
+            .gsub("<", "\\u003c")
+            .gsub(">", "\\u003e")
+            .gsub("&", "\\u0026")
+            .gsub("\u2028", "\\u2028")
+            .gsub("\u2029", "\\u2029")
+      end
+
+      private def chat_only_key
+        @access_key || Clacky::AccessKey.resolve
+      end
+
+      # Chat-only mode is only honoured when an access key exists, otherwise
+      # nobody could ever leave it (locks the admin out of settings).
+      private def chat_only_enabled?
+        @agent_config && @agent_config.chat_only == true && !chat_only_key.to_s.empty?
+      end
+
+      private def chat_only_admin?(req)
+        key = chat_only_key.to_s
+        return false if key.empty?
+
+        cookie = req.cookies.find { |c| c.name == "clacky_access_key" }
+        return false unless cookie && !cookie.value.to_s.empty?
+
+        secure_compare(key, cookie.value.to_s)
+      end
+
+      # Lazily evict expired lockout entries to prevent unbounded memory growth.
+      private def evict_expired_auth_failures
+        @auth_failures_mutex.synchronize do
+          @auth_failures.delete_if { |_, e| Time.now >= e[:reset_at] }
+        end
+      end
+
+      # Writes 429 and returns true when the IP is locked out.
+      private def auth_locked_out?(ip, res)
         blocked, wait_secs = @auth_failures_mutex.synchronize do
           entry = @auth_failures[ip]
           if entry && entry[:count] >= AUTH_MAX_FAILURES && Time.now < entry[:reset_at]
@@ -4194,21 +4269,18 @@ module Clacky
             [false, 0]
           end
         end
+        return false unless blocked
 
-        if blocked
-          json_response(res, 429, { error: "Too many failed attempts", retry_after: wait_secs })
-          return false
-        end
+        json_response(res, 429, { error: "Too many failed attempts", retry_after: wait_secs })
+        true
+      end
 
-        if secure_compare(@access_key, candidate)
-          @auth_failures_mutex.synchronize { @auth_failures.delete(ip) }
-          return true
-        end
+      private def clear_auth_failures(ip)
+        @auth_failures_mutex.synchronize { @auth_failures.delete(ip) }
+      end
 
-        # Count the failure. The attempt that trips the threshold is answered
-        # with the same 429 the lockout guard above returns, so a client only
-        # ever sees one "locked" shape — and any other attempt learns how many
-        # tries it has left instead of guessing why the key was rejected.
+      # Counts a failed attempt, writes 401/429 to res and always returns false.
+      private def record_auth_failure(ip, res)
         count, wait_secs = @auth_failures_mutex.synchronize do
           entry = @auth_failures[ip] ||= { count: 0, reset_at: Time.now + AUTH_LOCKOUT_SECONDS }
           entry[:count] += 1
@@ -4227,6 +4299,35 @@ module Clacky
           hint:  "Pass key via 'Authorization: Bearer <key>' header or '?access_key=<key>'"
         })
         false
+      end
+
+      # Verifies the admin key for the chat-only browser session and, on
+      # success, sets a per-browser cookie that flips "/" into the full UI.
+      private def api_chat_only_unlock(req, res)
+        unless chat_only_enabled?
+          json_response(res, 404, { ok: false, error: "chat_only is not enabled" })
+          return
+        end
+
+        body = parse_json_body(req)
+        key  = body["key"].to_s.strip
+        if key.empty?
+          json_response(res, 400, { ok: false, error: "key is required" })
+          return
+        end
+
+        ip = req.peeraddr.last rescue "unknown"
+        evict_expired_auth_failures
+        return if auth_locked_out?(ip, res)
+
+        if secure_compare(chat_only_key.to_s, key)
+          clear_auth_failures(ip)
+          res["Set-Cookie"] = "clacky_access_key=#{key}; Path=/; Max-Age=31536000; SameSite=Strict"
+          json_response(res, 200, { ok: true })
+          return
+        end
+
+        record_auth_failure(ip, res)
       end
 
       # Returns true when the configured gem source is the official RubyGems.org.
@@ -7369,7 +7470,8 @@ module Clacky
           default_agent: resolved_default_agent,
           default_working_dir: default_working_dir,
           proxy_url: @agent_config.proxy_url.to_s,
-          clacky_license_server: effective_clacky_license_server
+          clacky_license_server: effective_clacky_license_server,
+          chat_only: @agent_config.chat_only == true
         })
       end
 
@@ -7421,6 +7523,16 @@ module Clacky
         end
         if body.key?("memory_inject_enabled")
           @agent_config.memory_inject_enabled = !!body["memory_inject_enabled"]
+        end
+        if body.key?("chat_only")
+          wants_chat_only = !!body["chat_only"]
+          if wants_chat_only && chat_only_key.to_s.empty?
+            return json_response(res, 422, {
+              ok: false,
+              error: "chat_only requires an access key (~/.clacky/access_key)"
+            })
+          end
+          @agent_config.chat_only = wants_chat_only
         end
         @agent_config.default_agent = body["default_agent"] if body.key?("default_agent")
         @agent_config.default_working_dir = new_default_working_dir if body.key?("default_working_dir")

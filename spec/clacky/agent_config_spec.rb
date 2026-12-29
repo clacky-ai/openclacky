@@ -1374,6 +1374,32 @@ RSpec.describe Clacky::AgentConfig do
     end
   end
 
+  describe "chat_only" do
+    it "defaults to false and only accepts an explicit true" do
+      expect(described_class.new.chat_only).to be(false)
+      expect(described_class.new(chat_only: "true").chat_only).to be(false)
+    end
+
+    it "persists via save/load roundtrip" do
+      with_temp_config do |config_file|
+        described_class.new(chat_only: true).save(config_file)
+
+        expect(described_class.load(config_file).chat_only).to be(true)
+      end
+    end
+
+    it "is restored by reload!" do
+      with_temp_config do |config_file|
+        global = described_class.new
+        described_class.new(chat_only: true).save(config_file)
+
+        global.reload!(config_file)
+
+        expect(global.chat_only).to be(true)
+      end
+    end
+  end
+
   # Helper to set environment variables temporarily
   def with_env(vars)
     old_values = {}

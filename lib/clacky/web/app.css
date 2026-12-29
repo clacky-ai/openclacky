@@ -584,12 +584,13 @@ body {
   background: var(--color-border-primary);
   transition: opacity var(--transition-base);
 }
-/* Collapsed sidebar → nothing to divide from, so the cluster shrinks back to
-   its natural width and the divider disappears. */
+/* Collapsed sidebar → the cluster shrinks back to its natural width, but the
+   divider stays so the brand is still separated from the session title. */
 #app:has(#sidebar.hidden) #header-left {
   width: auto;
 }
-#app:has(#sidebar.hidden) #header-left::after {
+/* No session title → nothing to separate from, so the divider hides too. */
+#header-left:has(+ #header-session-title[hidden])::after {
   opacity: 0;
 }
 /* Active session title — aligned to the content column, right of the divider.
@@ -5032,6 +5033,32 @@ body {
 }
 .chat-empty-hint .chat-empty-tips li {
   line-height: 1.5;
+}
+/* Chat-only: example prompts are clickable and prefill the composer. */
+body.chat-only .chat-empty-hint {
+  pointer-events: auto;
+}
+body.chat-only .chat-empty-hint .chat-empty-tips {
+  align-items: center;
+}
+body.chat-only .chat-empty-tip {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.4375rem 0.9375rem;
+  border: 1px solid var(--color-border-primary);
+  border-radius: 999px;
+  background: var(--color-bg-secondary);
+  color: var(--color-text-secondary);
+  font: inherit;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease;
+}
+body.chat-only .chat-empty-tip:hover {
+  border-color: var(--color-accent-primary);
+  color: var(--color-accent-primary);
+  background: color-mix(in srgb, var(--color-accent-primary) 8%, transparent);
 }
 
 /* New message notification banner */
@@ -19881,3 +19908,47 @@ body.setup-mode {
 .qq-qr-success { padding: 8px 0 4px; }
 .qq-qr-success-title { font-size: 18px; font-weight: 600; color: var(--color-accent-primary); margin-top: 8px; }
 .qq-qr-success .qq-qr-open-btn { border: 0; cursor: pointer; margin-top: 4px; }
+
+/* ── Chat-only mode ─────────────────────────────────────────────────────────
+   Trimmed public deployment: the chat column is the whole page. Everything
+   navigation- or workspace-related is removed here rather than in JS so the
+   first paint never flashes the full UI; behaviour (no search, no slash
+   commands, no session list) is cut in the modules. */
+body.chat-only #sidebar,
+body.chat-only #sidebar-overlay,
+body.chat-only #sidebar-resize-handle,
+body.chat-only #btn-toggle-sidebar,
+body.chat-only #header-cmdbar,
+body.chat-only #ext-slot-header-right,
+body.chat-only #session-search-overlay,
+body.chat-only #session-aside,
+body.chat-only #btn-aside-open,
+body.chat-only #workspace-overlay,
+body.chat-only #btn-slash,
+body.chat-only .history-start-marker {
+  display: none !important;
+}
+/* No sidebar column here, so the brand zone must not reserve the sidebar
+   width — otherwise the session title floats mid-header with a wide gap. */
+body.chat-only #header-left {
+  width: auto;
+}
+/* The info bar keeps only status, latency and cost. */
+body.chat-only #sib-dir,
+body.chat-only #sib-model-wrap,
+body.chat-only #sib-mode-wrap,
+body.chat-only #todo-panel,
+body.chat-only #sib-id-wrap,
+body.chat-only .sib-sep-after-dir,
+body.chat-only .sib-sep-after-model,
+body.chat-only .sib-sep-after-mode,
+body.chat-only .sib-sep-after-todo,
+body.chat-only .sib-sep-after-cost {
+  display: none !important;
+}
+/* Latency stays visible on mobile too — the bar's responsive rules drop it. */
+body.chat-only #sib-signal-wrap {
+  display: inline-block;
+}
+
+
