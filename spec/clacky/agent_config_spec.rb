@@ -1298,6 +1298,51 @@ RSpec.describe Clacky::AgentConfig do
     end
   end
 
+  describe "keep_awake_enabled" do
+    it "defaults to false" do
+      expect(described_class.new.keep_awake_enabled).to be(false)
+    end
+
+    it "persists via save/load roundtrip" do
+      with_temp_config do |config_file|
+        config = described_class.new(keep_awake_enabled: true)
+        config.save(config_file)
+
+        expect(described_class.load(config_file).keep_awake_enabled).to be(true)
+      end
+    end
+
+    it "is shared both ways between a copy and the global config" do
+      global = described_class.new
+      session = global.deep_copy
+
+      session.keep_awake_enabled = true
+
+      expect(global.keep_awake_enabled).to be(true)
+      global.keep_awake_enabled = false
+      expect(session.keep_awake_enabled).to be(false)
+    end
+
+    it "serializes the current shared value" do
+      config = described_class.new
+      config.deep_copy.keep_awake_enabled = true
+
+      expect(YAML.safe_load(config.to_yaml, permitted_classes: [Symbol]).dig("settings", "keep_awake_enabled")).to be(true)
+    end
+
+    it "is updated in live session copies by reload!" do
+      with_temp_config do |config_file|
+        global = described_class.new
+        session = global.deep_copy
+        described_class.new(keep_awake_enabled: true).save(config_file)
+
+        global.reload!(config_file)
+
+        expect(session.keep_awake_enabled).to be(true)
+      end
+    end
+  end
+
   describe "memory_inject_enabled" do
     it "defaults to false" do
       expect(described_class.new.memory_inject_enabled).to be(false)

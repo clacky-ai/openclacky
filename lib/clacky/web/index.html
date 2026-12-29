@@ -1549,6 +1549,27 @@
             </div>
           </section>
 
+          <!-- Power section (hidden on platforms without wake-lock support) -->
+          <section class="settings-section" id="settings-power-section">
+            <div class="settings-section-title">
+              <span class="settings-section-heading">
+                <svg class="settings-section-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/></svg>
+                <span data-i18n="settings.power.title">Power</span>
+              </span>
+            </div>
+            <div class="settings-personalize">
+              <div class="settings-personalize-text">
+                <p class="settings-personalize-title" data-i18n="settings.power.keepAwake.title">Prevent sleep during tasks</p>
+                <p class="settings-personalize-desc" data-i18n="settings.power.keepAwake.desc">Keeps the computer from going to sleep while a task is running; normal sleep resumes once the task finishes. Closing the lid may still put it to sleep.</p>
+                <p class="settings-personalize-hint" data-i18n="settings.power.keepAwake.hint">If the app freezes or stops responding, sleep resumes on its own within 30 minutes at the latest.</p>
+              </div>
+              <label class="toggle-switch">
+                <input type="checkbox" id="settings-keep-awake-toggle">
+                <span class="toggle-slider"></span>
+              </label>
+            </div>
+          </section>
+
           <!-- Browser section -->
           <section class="settings-section">
             <div class="settings-section-title">

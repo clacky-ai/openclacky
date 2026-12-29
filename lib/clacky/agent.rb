@@ -525,6 +525,7 @@ module Clacky
       run_turn_started = false
       completion_sent = false
       run_context = nil
+      keep_awake = false
 
       # Intercept /goal ... commands before any task/LLM work. Control-plane
       # commands (status/pause/resume/clear) return immediately without a turn;
@@ -532,6 +533,12 @@ module Clacky
       goal_intercept = handle_goal_command(user_input)
       return goal_intercept[:result] if goal_intercept[:handled]
       user_input = goal_intercept[:user_input] if goal_intercept[:user_input]
+
+      # Hold a wake lock for the whole task; ensure releases it on any exit.
+      if @config.keep_awake_enabled
+        Clacky::Utils::KeepAwake.acquire
+        keep_awake = true
+      end
 
       # Auto-clear a finished/paused goal when the user starts a new non-goal
       # task. /goal <text> already replaced the goal above; control commands
@@ -663,6 +670,7 @@ module Clacky
 
       loop do
         Clacky::Shutdown.checkpoint!
+        Clacky::Utils::KeepAwake.heartbeat if keep_awake && @config.keep_awake_enabled
         @iterations += 1
         @hooks.trigger(:on_iteration, @iterations)
 
@@ -948,6 +956,7 @@ module Clacky
       end
       # Safety net: ensure any lingering progress spinner is stopped.
       @ui&.show_progress(phase: "done")
+      Clacky::Utils::KeepAwake.release if keep_awake
 
       # Fire-and-forget telemetry after every agent run.
       # Tracks daily active users (distinct devices per day) and task volume.

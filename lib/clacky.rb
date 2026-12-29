@@ -125,6 +125,7 @@ require_relative "clacky/utils/string_matcher"
 require_relative "clacky/utils/channel_prompt"
 require_relative "clacky/utils/login_shell"
 require_relative "clacky/utils/video_compressor"
+require_relative "clacky/utils/keep_awake"
 require_relative "clacky/tools/base"
 require_relative "clacky/utils/file_processor"
 
