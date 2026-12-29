@@ -824,8 +824,21 @@ module Clacky
                                       interim: !!msg[:interim] || Array(msg[:tool_calls]).any?)
           end
 
+          # Emit token usage right after the response's first tool_call event,
+          # mirroring the live order (agent.rb act emits it once after
+          # show_tool_call). This keeps the replayed token line attached to the
+          # same first tool item instead of the last one. Later tool_calls in
+          # the same batch must not receive the token line.
+          pending_token_usage = msg[:token_usage]
+          emit_token_usage = lambda do
+            if pending_token_usage
+              ui.show_token_usage(pending_token_usage)
+              pending_token_usage = nil
+            end
+          end
+
           # Tool calls embedded in assistant message
-          Array(msg[:tool_calls]).each do |tc|
+          Array(msg[:tool_calls]).each_with_index do |tc, index|
             name     = tc[:name] || tc.dig(:function, :name) || ""
             args_raw = tc[:arguments] || tc.dig(:function, :arguments) || {}
             args     = args_raw.is_a?(String) ? (JSON.parse(args_raw) rescue args_raw) : args_raw
@@ -837,6 +850,7 @@ module Clacky
               request = prepared[tc[:id].to_s] || prepared[tc[:id].to_s.to_sym]
               if request
                 ui.show_tool_call(name, request.reject { |key, _| key.to_s == "answer_context" })
+                emit_token_usage.call if index.zero?
                 next
               end
               questions = Clacky::Tools::AskUser.normalize_questions(args)
@@ -851,10 +865,12 @@ module Clacky
               remember_replayed_tool_name(tc[:id], name)
               ui.show_tool_call(name, args)
             end
+            emit_token_usage.call if index.zero?
           end
 
-          # Emit token usage stored on this message (for history replay display)
-          ui.show_token_usage(msg[:token_usage]) if msg[:token_usage]
+          # Assistant turns with no tool calls (or a tool call that rendered no
+          # event) still need their token usage line.
+          emit_token_usage.call
 
           # Interrupted fan-out anchors its captured subagent trails onto the
           # last message, which is usually this assistant turn (its tool result
