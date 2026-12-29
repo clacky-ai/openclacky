@@ -15520,6 +15520,27 @@ body.setup-mode {
   cursor: wait;
 }
 
+/* Guide chip → curate button: same breathing rhythm as section-flash,
+   box-shadow only so the primary button keeps its background. */
+@keyframes profile-guide-flash {
+  0%   { box-shadow: 0 0 0 0        rgba(var(--color-accent-primary-rgb, 99,102,241), 0.0); }
+  15%  { box-shadow: 0 0 0 0.375rem rgba(var(--color-accent-primary-rgb, 99,102,241), 0.5); }
+  35%  { box-shadow: 0 0 0 0.1875rem rgba(var(--color-accent-primary-rgb, 99,102,241), 0.25); }
+  55%  { box-shadow: 0 0 0 0.375rem rgba(var(--color-accent-primary-rgb, 99,102,241), 0.5); }
+  75%  { box-shadow: 0 0 0 0.1875rem rgba(var(--color-accent-primary-rgb, 99,102,241), 0.25); }
+  90%  { box-shadow: 0 0 0 0.375rem rgba(var(--color-accent-primary-rgb, 99,102,241), 0.5); }
+  100% { box-shadow: 0 0 0 0        rgba(var(--color-accent-primary-rgb, 99,102,241), 0.0); }
+}
+.btn-profile-update.is-guide-highlight {
+  animation: profile-guide-flash 2.4s ease-in-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  .btn-profile-update.is-guide-highlight {
+    animation: none;
+    box-shadow: 0 0 0 0.1875rem rgba(var(--color-accent-primary-rgb, 99,102,241), 0.35);
+  }
+}
+
 .profile-pane-footer-actions {
   display: flex;
   gap: 0.5rem;
