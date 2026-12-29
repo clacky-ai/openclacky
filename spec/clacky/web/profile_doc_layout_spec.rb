@@ -53,4 +53,22 @@ RSpec.describe "Assistant Memory document layout" do
 
     expect(view).to include("dataset.gotoTab")
   end
+
+  it "highlights the curate button after routing SOUL / USER chips" do
+    chip_tags = html.scan(/<button[^>]*class="profile-guide-chip"[^>]*>/)
+    expect(chip_tags.size).to eq(3)
+    expect(chip_tags[0]).to include('data-goto-tab="soul"', 'data-guide-target="#btn-profile-curate-soul"')
+    expect(chip_tags[1]).to include('data-goto-tab="user"', 'data-guide-target="#btn-profile-curate-user"')
+    expect(chip_tags[2]).to include('data-goto-tab="memories"')
+    expect(chip_tags[2]).not_to include("data-guide-target")
+
+    expect(view).to include("dataset.guideTarget")
+    expect(view).to include("_highlightGuide")
+    expect(view).to include("is-guide-highlight")
+    expect(view).to include("scrollIntoView")
+
+    expect(styles).to include("@keyframes profile-guide-flash")
+    expect(styles).to include(".btn-profile-update.is-guide-highlight {\n  animation: profile-guide-flash 2.4s ease-in-out;\n}")
+    expect(styles).to include("@media (prefers-reduced-motion: reduce) {\n  .btn-profile-update.is-guide-highlight {\n    animation: none;")
+  end
 end
