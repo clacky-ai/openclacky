@@ -197,7 +197,7 @@ module Clacky
           # @param raw_event [Hash] Raw event data
           # @return [void]
           def handle_event(raw_event)
-            parsed = MessageParser.parse(raw_event)
+            parsed = MessageParser.parse(raw_event, bot_open_id: @bot.bot_open_id)
             return unless parsed
 
             case parsed[:type]

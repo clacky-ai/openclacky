@@ -10,16 +10,18 @@ module Clacky
         class MessageParser
           # Parse a Feishu webhook event body
           # @param body [String, Hash] Raw webhook body
+          # @param bot_open_id [String, nil] the bot's own open_id, dropped from message text
           # @return [Hash, nil] Standardized inbound message, or nil if not a message event
-          def self.parse(body)
+          def self.parse(body, bot_open_id: nil)
             data = body.is_a?(Hash) ? body : JSON.parse(body)
-            new(data).parse
+            new(data, bot_open_id: bot_open_id).parse
           rescue JSON::ParserError
             nil
           end
 
-          def initialize(data)
+          def initialize(data, bot_open_id: nil)
             @data = data
+            @bot_open_id = bot_open_id
           end
 
           # @return [Hash, nil] Inbound message or nil
@@ -79,7 +81,8 @@ module Clacky
             case msg_type
             when "text"
               text = resolve_mentions(content["text"].to_s.strip, message["mentions"])
-              return nil if text.empty?
+              # A bare @bot carries no words but is still a real call to the bot.
+              return nil if text.empty? && Array(message["mentions"]).empty?
             when "image"
               image_keys = [content["image_key"]].compact
               return nil if image_keys.empty?
@@ -141,15 +144,23 @@ module Clacky
           end
 
           # Replace @_user_N placeholders in text with real display names from mentions array.
+          # Mentions of the bot itself are dropped: they are how the bot was addressed,
+          # not part of what the user said, and a literal "@BotName" reads like a topic.
           # Falls back to stripping unresolved placeholders via strip_mentions.
           def resolve_mentions(text, mentions)
             mapping = Array(mentions).each_with_object({}) do |m, h|
               key  = m["key"].to_s
               name = m.dig("name").to_s
-              h[key] = name unless key.empty? || name.empty?
+              next if key.empty? || name.empty?
+
+              h[key] = bot_mention?(m) ? "" : "@#{name}"
             end
-            result = text.gsub(/@_user_\d+/) { |k| mapping[k] ? "@#{mapping[k]}" : k }
+            result = text.gsub(/@_user_\d+/) { |k| mapping.fetch(k, k) }
             strip_mentions(result).strip
+          end
+
+          def bot_mention?(mention)
+            !@bot_open_id.nil? && mention.dig("id", "open_id") == @bot_open_id
           end
 
           # Parse a Feishu post content body into text and image_keys.
