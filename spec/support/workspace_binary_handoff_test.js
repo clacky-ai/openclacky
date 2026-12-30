@@ -263,6 +263,19 @@ async function tests() {
     assert.match(w.toasts[0][0], /workspace\.openWithFailed/);
     assert.equal(subhintOf(w), "workspace.fallbackSubHint", "the pane does not claim it opened");
   }
+
+  // 8. Common formats get their own glyph instead of the generic document.
+  {
+    const icon = boot().WorkspaceView.fileIcon;
+    const generic = icon("unknown.zzz");
+    ["a.php", "a.xml", "a.lua", "a.dart", "a.ps1", "a.bat", "a.avif", "a.mkv", "a.avi"].forEach((name) => {
+      assert.notEqual(icon(name), generic, `${name} has its own icon`);
+    });
+    assert.equal(icon("Rakefile"), icon("Gemfile"), "Rakefile is a Ruby file");
+    assert.equal(icon("a.avif"), icon("a.png"), "avif is a picture");
+    assert.equal(icon("a.mkv"), icon("a.mp4"), "mkv is a video");
+    assert.equal(icon("a.avi"), icon("a.mp4"), "avi is a video");
+  }
 }
 
 tests().then(
