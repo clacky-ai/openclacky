@@ -140,7 +140,7 @@ function load() {
   context.Clacky = {
     ext: {
       context: { sessionId: "session-1" },
-      ui: { mount: (slot, panel) => { context.__panel = panel; } },
+      ui: { mount: (slot, panel, options) => { context.__panel = panel; context.__tab = options.tab; } },
       activateTab: () => stubs.activateTab,
     },
     Aside: { open: () => {} },
@@ -477,12 +477,37 @@ function load() {
   assert.ok(noteIndex >= 0 && noteIndex < h.rt.entries.length - 1, "the new turn lands below the line");
   assert.equal(h.rt.entries[h.rt.entries.length - 1].text, "after the restart");
 
+  // ── The tab menu resets the chat without waiting for a send ───────────────
+  const resetItem = (rt) => h.context.__tab.menu(rt).find((item) => item.id === "restart");
+  assert.equal(h.context.__tab.menu(null).length, 0, "no panel, no entry");
+  resetItem(h.rt).run();
+  resetItem(h.rt).run();
+  assert.equal(h.opens.length, 5, "a second click joins the reset in flight");
+  assert.equal(h.opens[4].body.fresh, true, "the reset replaces the branch");
+  assert.equal(h.rt.entries[h.rt.entries.length - 1].text, "after the restart",
+    "the old turns stay until the new branch answers");
+  h.respond(4, { chat_id: "chat-5" });
+  await h.tick();
+  assert.equal(h.rt.chatId, "chat-5", "the panel is bound to the new branch");
+  assert.equal(h.rt.entries.map((entry) => entry.kind).join(), "note", "only the reset line is left");
+
+  // A failed reset keeps the conversation it could not replace.
+  h.emit({ type: "ext.side_chat.user", chat_id: "chat-5", text: "keep me" });
+  resetItem(h.rt).run();
+  h.respond(5, { error: "boom" });
+  await h.tick();
+  assert.equal(h.rt.chatId, "chat-5", "the old branch is still bound");
+  assert.equal(h.rt.entries[h.rt.entries.length - 1].text, "keep me");
+
   // ── The panel binds one socket handler, however often it is reopened ───────
   assert.equal(h.listeners.length, 1, "one handler for the whole extension");
   h.rt.dispose();
   const reopened = h.context.__panel.create({ sessionId: "session-1" });
   h.context.__panel.render(new Element("div"), { sessionId: "session-1" }, reopened);
   assert.equal(h.listeners.length, 1, "reopening the panel does not stack a second handler");
+
+  resetItem(reopened).run();
+  assert.equal(h.opens.length, 6, "resetting an untouched panel does not fork a branch");
 
   console.log("side chat deferred fork: ok");
 })().catch((error) => {
