@@ -9256,6 +9256,7 @@ module Clacky
         return unless entry
 
         started = false
+        continuation = false
         begin
           if session[:status] == :running
             interrupt_session(session_id, reason: :replacement)
@@ -9264,8 +9265,9 @@ module Clacky
               broadcast(session_id, { type: "input_queue_notice", session_id: session_id, key: "chat.input.stoppingDelayed" })
               return
             end
+            continuation = true
           end
-          started = run_agent_task(session_id, agent) { agent.run_pending_input(entry) }
+          started = run_agent_task(session_id, agent) { agent.run_pending_input(entry, continuation: continuation) }
         ensure
           # A concurrency-limit rejection must not discard the user's input.
           agent.restore_pending_input(entry) unless started
