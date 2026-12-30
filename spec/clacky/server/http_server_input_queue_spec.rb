@@ -161,11 +161,20 @@ RSpec.describe Clacky::Server::HttpServer, "input behavior routing" do
       config.input_behavior = "steer"
       expect(agent).to receive(:remove_pending_input).with("p1", for_execution: true).ordered.and_return(entry)
       expect(server).to receive(:interrupt_session).with("s", reason: :replacement).ordered
-      expect(agent).to receive(:run_pending_input).with(entry)
+      expect(agent).to receive(:run_pending_input).with(entry, continuation: true)
       expect(server).to receive(:run_agent_task).with("s", agent) { |&task| task.call; true }
       expect(agent).not_to receive(:enqueue_input)
       server.send(:send_pending_input, "s", "p1")
       expect(config.input_behavior).to eq("steer")
+    end
+
+    it "runs an idle queued entry as a fresh accounting window" do
+      registry.with_session("s") { |s| s[:status] = :idle }
+      expect(agent).to receive(:remove_pending_input).with("p1", for_execution: true).and_return(entry)
+      expect(server).not_to receive(:interrupt_session)
+      expect(agent).to receive(:run_pending_input).with(entry, continuation: false)
+      expect(server).to receive(:run_agent_task).with("s", agent) { |&task| task.call; true }
+      server.send(:send_pending_input, "s", "p1")
     end
 
     it "does not start a replacement until the previous worker has stopped" do

@@ -1373,9 +1373,11 @@ module Clacky
       removed
     end
 
-    def run_pending_input(entry)
-      # A queued request always starts its own accounting, even after a stop.
-      @last_run_interrupted = false
+    def run_pending_input(entry, continuation: false)
+      # A queued request normally starts its own accounting, even after a stop.
+      # A direct-send replacement continues the interrupted task, so it must
+      # keep the existing task-start snapshot for the completion summary.
+      @last_run_interrupted = false unless continuation
       options = entry[:options].dup
       source = options.delete(:source) || :web
       # Channel-only routing metadata is consumed by the UI hook and never

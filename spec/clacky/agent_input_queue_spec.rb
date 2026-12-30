@@ -313,6 +313,53 @@ RSpec.describe Clacky::Agent, "queued guidance" do
     expect(agent.run("task")[:queue_paused]).to be(true)
   end
 
+  describe "accounting for an interrupted task" do
+    let(:entry) { { id: "p1", content: "continue", options: {} } }
+    let(:usage) do
+      { prompt_tokens: 100, completion_tokens: 20, cache_read_input_tokens: 80, api_cost: 0.25 }
+    end
+
+    before do
+      allow(agent).to receive(:persist_billing_record)
+    end
+
+    it "keeps accumulating iterations, cost and cache stats for a direct-send continuation" do
+      calls = 0
+      allow(agent).to receive(:think) do
+        calls += 1
+        agent.track_cost(usage, model: "test-model")
+        raise Clacky::AgentInterrupted, "replacement" if calls == 1
+        { content: "done", tool_calls: [] }
+      end
+
+      expect { agent.run("first") }.to raise_error(Clacky::AgentInterrupted)
+      result = agent.run_pending_input(entry, continuation: true)
+
+      expect(result[:iterations]).to eq(2)
+      expect(result[:total_cost_usd]).to eq(0.5)
+      expect(result[:cache_stats][:total_requests]).to eq(2)
+      expect(result[:cache_stats][:cache_read_input_tokens]).to eq(160)
+    end
+
+    it "starts fresh accounting for an ordinary queued input after a stop" do
+      calls = 0
+      allow(agent).to receive(:think) do
+        calls += 1
+        agent.track_cost(usage, model: "test-model")
+        raise Clacky::AgentInterrupted, "stop" if calls == 1
+        { content: "done", tool_calls: [] }
+      end
+
+      expect { agent.run("first") }.to raise_error(Clacky::AgentInterrupted)
+      result = agent.run_pending_input(entry)
+
+      expect(result[:iterations]).to eq(1)
+      expect(result[:total_cost_usd]).to eq(0.25)
+      expect(result[:cache_stats][:total_requests]).to eq(1)
+      expect(result[:cache_stats][:cache_read_input_tokens]).to eq(80)
+    end
+  end
+
   describe "channel-queued entries" do
     let(:ui) { double("ui") }
     let(:agent) do
