@@ -75,6 +75,10 @@ class Element {
   }
   get firstChild() { return this.children[0] || null; }
   getBoundingClientRect() { return { top: 0, bottom: 0, left: 0, right: 0, width: 0, height: 0 }; }
+  get scrollTop() { return this._scrollTop || 0; }
+  set scrollTop(v) { this._scrollTop = v; }
+  get scrollHeight() { return this.children.length * 100; }
+  get clientHeight() { return 0; }
   contains() { return false; }
   closest() { return null; }
   focus() {}
@@ -126,7 +130,7 @@ function boot() {
   const wraps = () => document.getElementById("messages").querySelectorAll(".msg-user-wrap");
   const clearView = () => document.getElementById("messages").replaceChildren();
   const send = text => Sessions.noteOptimisticUserBubble(Sessions.appendMsg("user", text, { time: new Date() }));
-  return { Sessions, sent, wraps, send, clearView, dispatch: context.__dispatcher };
+  return { Sessions, sent, wraps, send, clearView, dispatch: context.__dispatcher, messages: () => document.getElementById("messages") };
 }
 
 {
@@ -251,6 +255,15 @@ async function resend(wrap, text) {
     assert.equal(wraps().length, 1);
     assert.equal(el.innerHTML, "原消息");
     assert.equal(sent.some(m => m.type === "edit_message"), false);
+  }
+
+  {
+    // Sending a message jumps the stream to the bottom.
+    const { send, messages } = boot();
+    const stream = messages();
+    assert.equal(stream.scrollTop, 0);
+    send("新消息");
+    assert.equal(stream.scrollTop, stream.scrollHeight);
   }
 
   console.log("channel_user_message_live_test: ok");
