@@ -884,6 +884,10 @@ module Clacky
             api_qq_qr_start(req, res)
           elsif method == "POST" && path.match?(%r{^/api/channels/qq/qr/poll$})
             api_qq_qr_poll(req, res)
+          elsif method == "POST" && path == "/api/channels/wecom/qr/start"
+            api_wecom_qr_start(req, res)
+          elsif method == "POST" && path == "/api/channels/wecom/qr/poll"
+            api_wecom_qr_poll(req, res)
           elsif method == "POST" && path.match?(%r{^/api/channels/[^/]+/test$})
             platform = path.sub("/api/channels/", "").sub("/test", "")
             api_test_channel(platform, req, res)
@@ -5487,6 +5491,68 @@ module Clacky
         )
         config.save
         @channel_manager.reload_platform(:qq, config, resolved_id)
+      end
+
+      # POST /api/channels/wecom/qr/start
+      # Fetches a WeCom QR code. The scode stays server-side; the client only
+      # receives a random task id and the auth URL to render.
+      def api_wecom_qr_start(req, res)
+        instance_id = parse_json_body(req)["instance_id"].to_s.strip
+        binder = Clacky::Channel::Adapters::Wecom::QrBinder.new
+        task   = binder.create_task
+        task_id = SecureRandom.hex(16)
+        qr_bind_store[task_id] = { "scode" => task[:scode], "instance_id" => instance_id, "created_at" => Time.now.to_i }
+        prune_qr_bind_store
+
+        json_response(res, 200, {
+          ok: true,
+          task_id: task_id,
+          auth_url: task[:auth_url],
+          expires_in: Clacky::Channel::Adapters::Wecom::QrBinder::EXPIRES_IN,
+          instance_id: instance_id
+        })
+      rescue StandardError => e
+        json_response(res, 422, { ok: false, error: e.message })
+      end
+
+      # POST /api/channels/wecom/qr/poll
+      # Body: { task_id }. On success, persists the scanned bot credentials and
+      # hot-reloads WeCom. The scan result can only be read once, so the task
+      # is dropped before saving; the credentials never leave the server.
+      def api_wecom_qr_poll(req, res)
+        task_id = parse_json_body(req)["task_id"].to_s
+        stored  = qr_bind_store[task_id]
+        return json_response(res, 422, { ok: false, error: "bind session not found or expired, please restart" }) if stored.nil?
+
+        binder = Clacky::Channel::Adapters::Wecom::QrBinder.new
+        result = binder.poll(stored["scode"], created_at: stored["created_at"])
+
+        case result[:status]
+        when Clacky::Channel::Adapters::Wecom::QrBinder::STATUS_PENDING
+          json_response(res, 200, { ok: true, status: "pending" })
+        when Clacky::Channel::Adapters::Wecom::QrBinder::STATUS_EXPIRED
+          qr_bind_store.delete(task_id)
+          json_response(res, 200, { ok: true, status: "expired" })
+        when Clacky::Channel::Adapters::Wecom::QrBinder::STATUS_SUCCESS
+          qr_bind_store.delete(task_id)
+          persist_wecom_qr_credentials(result, stored["instance_id"])
+          json_response(res, 200, { ok: true, status: "completed", instance_id: stored["instance_id"].to_s })
+        end
+      rescue StandardError => e
+        json_response(res, 422, { ok: false, error: e.message })
+      end
+
+      # Persist scanned WeCom bot credentials and hot-reload WeCom.
+      def persist_wecom_qr_credentials(creds, instance_id = nil)
+        config = Clacky::ChannelConfig.load
+        resolved_id = config.set_platform(
+          :wecom,
+          instance_id: instance_id,
+          bot_id: creds[:bot_id],
+          secret: creds[:secret]
+        )
+        config.save
+        @channel_manager.reload_platform(:wecom, config, resolved_id)
       end
 
       def qr_bind_store

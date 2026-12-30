@@ -3,6 +3,7 @@
 require_relative "../../adapters/base"
 require_relative "ws_client"
 require_relative "media_downloader"
+require_relative "qr_binder"
 require_relative "../feishu/file_processor"
 
 module Clacky
