@@ -232,6 +232,11 @@ function boot(opts = {}) {
         const rel = new URL(String(url), "http://localhost").searchParams.get("path") || "";
         return { ok: true, status: 200, json: async () => ({ root: "/wd", entries: TREE[rel] || [] }) };
       }
+      // "aborted" is a read cut short by another reload, "busy" a server error.
+      if (options && String(options.body || "").includes("aborted")) throw new TypeError("Failed to fetch");
+      if (options && String(options.body || "").includes("busy")) {
+        return { ok: false, status: 503, json: async () => ({}) };
+      }
       // Any path with "missing" in it stands for a file that was deleted
       // between the reload and the restore.
       if (options && String(options.body || "").includes("missing")) {
@@ -782,6 +787,80 @@ async function tests() {
     assert.equal(w.container.querySelectorAll(".wv-tab").length, 0,
       "the old root's tabs are closed");
     assert.equal(savedRecord(w), undefined, "the old record is forgotten");
+  }
+
+  // 21. The open-file layout is in place as soon as the panel mounts, before
+  //     any file has been read, so a reload never paints the full-width tree.
+  //     (The first path has to be read from disk; a PDF would open at once.)
+  {
+    const record = { s1: { tabs: ["missing.md", "notes.pdf", "guide.pdf"], active: "notes.pdf", hidden: true, ts: 1 } };
+    const w = boot({ storage: { [TABS_KEY]: JSON.stringify(record) } });
+    const root = w.container.querySelector(".wv-root");
+
+    assert.equal(tabButtons(w).length, 0, "no file has been restored yet");
+    assert.ok(root.classList.contains("has-open-files"), "the split layout is already applied");
+    assert.ok(root.classList.contains("tree-hidden"), "and so is the hidden tree");
+    assert.equal(savedRecord(w).tabs.length, 3, "the record is untouched meanwhile");
+
+    await settle();
+    assert.deepEqual(tabLabels(w), ["notes.pdf", "guide.pdf"], "the surviving files reopen");
+    assert.equal(activeTabLabel(w), "notes.pdf", "the remembered tab is in front");
+    assert.ok(root.classList.contains("tree-hidden"), "the tree stays hidden");
+  }
+
+  // 22. When none of the saved files open, the panel falls back to the tree.
+  {
+    const record = { s1: { tabs: ["missing.md"], active: "missing.md", hidden: true, ts: 1 } };
+    const w = boot({ storage: { [TABS_KEY]: JSON.stringify(record) } });
+    await settle();
+    const root = w.container.querySelector(".wv-root");
+
+    assert.ok(!root.classList.contains("has-open-files"), "the split layout is undone");
+    assert.ok(!root.classList.contains("tree-hidden"), "the tree is visible again");
+    assert.equal(savedRecord(w), undefined, "the dead record is dropped");
+  }
+
+  // 23. Losing only the active file still leaves a tab in front.
+  {
+    const w = boot({ storage: withSaved(["notes.pdf", "missing.md"], "missing.md") });
+    await settle();
+    assert.equal(activeTabLabel(w), "notes.pdf", "a surviving tab takes over");
+  }
+
+  // 24. Switching session mid-restore keeps the first session's full record
+  //     and leaves none of its files in the panel.
+  {
+    const w = boot({ storage: withSaved(["notes.pdf", "guide.pdf"], "notes.pdf") });
+    w.Workspace.setSession({ id: "s2", working_dir: "/wd" });
+    await settle();
+
+    assert.equal(tabButtons(w).length, 0, "no file of the previous session shows up");
+    assert.ok(!w.container.querySelector(".wv-root").classList.contains("has-open-files"),
+      "the layout is reset with it");
+    assert.deepEqual(savedRecord(w).tabs, ["notes.pdf", "guide.pdf"], "its record is complete");
+  }
+
+  // 25. A read that failed without the file being gone keeps the record as it
+  //     was, so reloading twice in a row does not lose the open files.
+  for (const path of ["aborted.md", "busy.md"]) {
+    const record = { s1: { tabs: [path], active: path, hidden: true, ts: 1 } };
+    const w = boot({ storage: { [TABS_KEY]: JSON.stringify(record) } });
+    await settle();
+
+    assert.ok(!w.container.querySelector(".wv-root").classList.contains("has-open-files"), "the tree is shown");
+    assert.deepEqual(savedRecord(w), record.s1, `${path} is still remembered`);
+  }
+
+  // 26. Such a path also survives later changes to the strip, until the user
+  //     closes the last tab.
+  {
+    const w = boot({ storage: withSaved(["aborted.md", "notes.pdf"], "notes.pdf") });
+    await settle();
+    await openFile(w, "guide.pdf");
+    assert.deepEqual(savedRecord(w).tabs, ["notes.pdf", "guide.pdf", "aborted.md"], "it is retried next time");
+
+    await clickTabMenu(w, openTabMenu(w, 0), "closealltabs", "notes.pdf");
+    assert.equal(savedRecord(w), undefined, "closing everything forgets it too");
   }
 }
 

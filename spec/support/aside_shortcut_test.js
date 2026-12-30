@@ -42,7 +42,7 @@ class Element {
 
 const LABELS = { "aside.collapse": "Collapse panel", "aside.expand": "Open panel" };
 
-function boot(platform = "MacIntel") {
+function boot(platform = "MacIntel", opts = {}) {
   const ids = [
     "chat-panel", "session-aside", "session-aside-resize",
     "btn-aside-collapse", "btn-aside-open", "btn-aside-fullscreen",
@@ -54,10 +54,11 @@ function boot(platform = "MacIntel") {
   const storage = new Map([
     ["clacky.aside.open", "1"],
     ["clacky.aside.fullscreen", "0"],
+    ...Object.entries(opts.storage || {}),
   ]);
   const documentListeners = {};
   const document = {
-    readyState: "complete",
+    readyState: opts.readyState || "complete",
     documentElement: new Element("html"),
     body: { style: {} },
     getElementById: id => nodes[id] || null,
@@ -198,6 +199,44 @@ const shortcutEvent = (overrides = {}) => ({
 
   Aside.forgetSession("s1");
   assert.equal(storage.has("clacky.aside.open.s1"), false, "deleting a session drops its record");
+}
+
+const widthOf = w => parseFloat(w.nodes["session-aside"].style.values["--session-aside-width"]);
+
+// A session can bind, and its restored files ask for room, before
+// DOMContentLoaded runs init — which must not put the stored width back.
+{
+  const w = boot("MacIntel", { readyState: "loading", storage: { "clacky.aside.width.s1": "499" } });
+  w.context.Clacky.Aside.onSession("s1");
+  w.context.Clacky.Aside.requestWidth(700);
+  w.fire("DOMContentLoaded", {});
+  assert.equal(widthOf(w), 700, "init keeps the requested width");
+}
+
+// A width dragged while a file is open is what the next reload shows, until
+// the user closes the last file.
+{
+  const first = boot("MacIntel", { storage: { "clacky.aside.width.s1": "499" } });
+  const Aside = first.context.Clacky.Aside;
+  Aside.onSession("s1");
+  const release = Aside.requestWidth(700);
+  first.nodes["session-aside-resize"].listeners.mousedown[0]({ preventDefault() {}, clientX: 0 });
+  first.fire("mousemove", { clientX: 150 });
+  first.fire("mouseup", {});
+  assert.equal(widthOf(first), 550, "the drag narrows the column");
+
+  const second = boot("MacIntel", { storage: Object.fromEntries(first.storage) });
+  second.context.Clacky.Aside.onSession("s1");
+  second.context.Clacky.Aside.requestWidth(700);
+  assert.equal(widthOf(second), 550, "a reload keeps the dragged width");
+
+  second.context.Clacky.Aside.onSession("s2");
+  assert.equal(second.storage.has("clacky.aside.widthManual.s2"), false, "other sessions are unaffected");
+
+  release();
+  assert.equal(first.storage.get("clacky.aside.widthManual.s1"), "1", "a teardown keeps the choice");
+  Aside.requestWidth(700)({ forget: true });
+  assert.equal(first.storage.has("clacky.aside.widthManual.s1"), false, "closing the last file drops it");
 }
 
 console.log("aside shortcut tests passed");

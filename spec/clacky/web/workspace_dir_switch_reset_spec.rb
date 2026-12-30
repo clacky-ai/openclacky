@@ -43,7 +43,7 @@ RSpec.describe "Files panel reset on working dir switch" do
     expect(reset.index("setTreeHidden(false)")).to be < reset.index("skipPersist = false")
     expect(reset).not_to include("Modal.confirm")
 
-    expect(view).to include("return { root, openTab, activate, reloadOpenTabs, restoreTreeHidden, reset, destroy };")
+    expect(view).to include("return { root, openTab, activate, reloadOpenTabs, beginRestore, finishRestore, reset, destroy };")
   end
 
   it "keeps another session's open-tab record while the strip is being cleared" do
