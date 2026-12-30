@@ -44,6 +44,14 @@ module Clacky
         # (so the model won't auto-discover it). It does NOT block execution here — the user may
         # have triggered this skill explicitly via a slash command (/skill-name).
         if skill.fork_agent?
+          if agent.respond_to?(:skill_active?) && agent.skill_active?(skill.identifier)
+            return {
+              error: "Skill '#{skill_name}' is already running in this subagent chain — " \
+                     "its instructions are already loaded. Do not invoke it again; " \
+                     "continue the task using the instructions and tools you already have."
+            }
+          end
+
           # Execute in isolated subagent
           result = agent.send(:execute_skill_with_subagent, skill, task, tool_call_id: tool_call_id)
           {

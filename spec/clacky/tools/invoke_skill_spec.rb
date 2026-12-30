@@ -128,6 +128,21 @@ RSpec.describe Clacky::Tools::InvokeSkill do
     end
   end
 
+  it "returns an error instead of forking when the skill is already active in the chain" do
+    Dir.mktmpdir do |tmpdir|
+      create_skill(tmpdir, name: "forked-skill", content: "Forked.", fork_agent: true)
+      agent  = build_agent(tmpdir)
+      loader = agent.instance_variable_get(:@skill_loader)
+
+      agent.instance_variable_set(:@active_skill_identifiers, ["forked-skill"])
+      expect(agent).not_to receive(:execute_skill_with_subagent)
+
+      result = tool.execute(skill_name: "forked-skill", task: "do it", agent: agent, skill_loader: loader)
+
+      expect(result[:error]).to include("already running")
+    end
+  end
+
   it "does NOT inject history messages when skill runs in subagent" do
     Dir.mktmpdir do |tmpdir|
       create_skill(tmpdir, name: "forked-skill", content: "Forked.", fork_agent: true)

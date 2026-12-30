@@ -225,9 +225,10 @@ RSpec.describe Clacky::Agent::MemoryUpdater do
 
       expect(full_agent.fork_spy[:called]).to be true
       args = full_agent.fork_spy[:args]
-      # We intentionally inherit model/tools for cache reuse — no model/forbidden_tools passed.
+      # Inherit the parent's model for cache reuse, but forbid invoke_skill so the
+      # subagent cannot fork itself again via persist-memory.
       expect(args.key?(:model)).to be false
-      expect(args.key?(:forbidden_tools)).to be false
+      expect(args[:forbidden_tools]).to eq(["invoke_skill"])
       expect(args[:system_prompt_suffix]).to include("MEMORY UPDATE MODE")
     end
 

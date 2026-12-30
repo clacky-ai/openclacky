@@ -91,7 +91,14 @@ module Clacky
         # cloned history — only the +system_prompt_suffix+ (the memory
         # update instructions) and the final "Please proceed." user turn
         # are new, landing on top of a warm cache.
-        subagent = fork_subagent(system_prompt_suffix: build_memory_update_prompt)
+        # Forbid invoke_skill: the persist-memory manual is already embedded in
+        # the prompt below. Calling invoke_skill("persist-memory") would fork a
+        # second subagent whose inherited context triggers the same call again,
+        # recursing until the process is killed.
+        subagent = fork_subagent(
+          system_prompt_suffix: build_memory_update_prompt,
+          forbidden_tools: ["invoke_skill"]
+        )
 
         # Memory update is a background consolidation task — never prompt
         # the user for confirmation on memory file writes. The subagent

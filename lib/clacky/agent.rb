@@ -2527,6 +2527,10 @@ module Clacky
       subagent.instance_variable_set(:@active_task_id, @active_task_id)
       subagent.instance_variable_set(:@task_meta, deep_clone(@task_meta))
 
+      # Carry the active skill chain so a skill subagent cannot recursively
+      # invoke a skill that is already running in its ancestry.
+      subagent.instance_variable_set(:@active_skill_identifiers, Array(@active_skill_identifiers).dup)
+
       # Append system prompt suffix as user message (for cache reuse)
       if system_prompt_suffix
         subagent_history = subagent.history

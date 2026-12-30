@@ -595,6 +595,29 @@ module Clacky
       #   nil for the slash-command path, which has no tool result to attach to.
       # @return [String] Summary of subagent execution
       def execute_skill_with_subagent(skill, arguments, tool_call_id: nil)
+        identifier = skill.identifier.to_s
+        @active_skill_identifiers ||= []
+        if @active_skill_identifiers.include?(identifier)
+          return "[Skill '#{identifier}' is already running in this subagent chain. " \
+                 "Its instructions are already loaded — do not invoke it again. " \
+                 "Continue the task with the instructions and tools you already have.]"
+        end
+
+        @active_skill_identifiers.push(identifier)
+        begin
+          execute_skill_with_subagent_inner(skill, arguments, tool_call_id: tool_call_id)
+        ensure
+          @active_skill_identifiers.pop
+        end
+      end
+
+      # True when the skill is already running in this agent or one of its
+      # ancestors (prevents unbounded skill -> subagent -> skill recursion).
+      def skill_active?(identifier)
+        Array(@active_skill_identifiers).include?(identifier.to_s)
+      end
+
+      private def execute_skill_with_subagent_inner(skill, arguments, tool_call_id: nil)
         touch_skill_for_lru(skill)
         # For encrypted brand skills with supporting scripts: decrypt to a tmpdir.
         # Subagent path has a clear boundary (subagent.run returns), so we shred inline

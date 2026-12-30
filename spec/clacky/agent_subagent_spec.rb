@@ -228,6 +228,12 @@ RSpec.describe Clacky::Agent, "#fork_subagent" do
           .to eq("abs-claude-opus-4-8")
       end
     end
+
+    it "inherits the active skill chain so nested skills cannot recurse" do
+      agent.instance_variable_set(:@active_skill_identifiers, ["persist-memory"])
+      subagent = agent.fork_subagent
+      expect(subagent.skill_active?("persist-memory")).to be true
+    end
   end
 
   describe "#generate_subagent_summary" do
