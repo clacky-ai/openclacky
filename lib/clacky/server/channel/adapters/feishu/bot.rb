@@ -990,6 +990,72 @@ module Clacky
             Clacky::Logger.warn("[feishu] fetch_chat_history failed: #{e.message}")
             []
           end
+          # List the group chats the bot has been added to.
+          # Raises FeishuScopeError when the app lacks the chat-info scope.
+          # @return [Array<Hash>] [{ chat_id:, name:, member_count: }]
+          def list_chats(page_size: 100)
+            items = fetch_all_pages("/open-apis/im/v1/chats", { page_size: page_size }, "list_chats")
+            items.map do |item|
+              {
+                chat_id:      item["chat_id"].to_s,
+                name:         item["name"].to_s,
+                member_count: item["user_count"].to_i
+              }
+            end
+          end
+
+          # List members of one group chat.
+          # Raises FeishuScopeError when the app lacks the member-read scope.
+          # @param chat_id [String]
+          # @return [Array<Hash>] [{ open_id:, name:, avatar: }]
+          def list_chat_members(chat_id, page_size: 100)
+            items = fetch_all_pages(
+              "/open-apis/im/v1/chats/#{chat_id}/members",
+              { member_id_type: "open_id", page_size: page_size },
+              "list_chat_members"
+            )
+            items.map do |item|
+              {
+                open_id: item["member_id"].to_s,
+                name:    item["name"].to_s,
+                avatar:  item["avatar"].to_s
+              }
+            end
+          end
+
+          private def fetch_all_pages(path, params, label)
+            items = []
+            page_token = nil
+            loop do
+              query = params.dup
+              query[:page_token] = page_token if page_token
+              response = get(path, params: query)
+              unless response["code"] == 0
+                Clacky::Logger.warn("[feishu] #{label} failed code=#{response["code"]} msg=#{response["msg"]}")
+                raise_scope_error!(response) if scope_error?(response)
+                return items
+              end
+
+              data = response["data"] || {}
+              items.concat(data["items"] || [])
+              page_token = data["page_token"].to_s
+              break if page_token.empty? || !data["has_more"]
+            end
+            items
+          end
+
+          private def scope_error?(response)
+            code = response["code"].to_i
+            code == ERR_SCOPE_MISSING || code == ERR_SCOPE_MISSING_2
+          end
+
+          private def raise_scope_error!(response)
+            auth_url = response.dig("error", "permission_violations", 0, "attach_url") ||
+                       extract_url(response["msg"].to_s)
+            scopes = (response.dig("error", "permission_violations") || []).map { |v| v["subject"] }.compact
+            raise FeishuScopeError.new(auth_url, required_scopes: scopes)
+          end
+
           # Used to detect @bot mentions in group chats.
           # @return [String, nil] bot open_id, or nil if the API call fails
           def bot_open_id

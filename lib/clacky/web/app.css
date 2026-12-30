@@ -19937,6 +19937,34 @@ body.setup-mode {
 .qq-qr-success-title { font-size: 18px; font-weight: 600; color: var(--color-accent-primary); margin-top: 8px; }
 .qq-qr-success .qq-qr-open-btn { border: 0; cursor: pointer; margin-top: 4px; }
 
+/* ── Channel blocked-users modal ──────────────────────────────────────── */
+.channel-block-modal { position: relative; max-width: 33.75rem; display: flex; flex-direction: column; max-height: 80vh; }
+.channel-block-modal .modal-close-btn { position: absolute; top: 0.75rem; right: 0.875rem; }
+.channel-block-desc { font-size: 0.8125rem; color: var(--color-text-secondary); margin: 0.25rem 0 0.75rem; line-height: 1.5; }
+.channel-block-body { overflow-y: auto; display: flex; flex-direction: column; gap: 1rem; }
+.channel-block-section-title { font-size: 0.8125rem; font-weight: 600; color: var(--color-text-secondary); margin-bottom: 0.5rem; }
+.channel-block-items { display: flex; flex-direction: column; gap: 0.25rem; }
+.channel-block-row { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.5rem; border-radius: 0.5rem; background: var(--color-bg-primary); border: 1px solid var(--color-border-primary); }
+.channel-block-avatar { width: 1.5rem; height: 1.5rem; border-radius: 50%; flex-shrink: 0; display: flex; align-items: center; justify-content: center; font-size: 0.75rem; background: var(--color-bg-tertiary); color: var(--color-text-secondary); overflow: hidden; }
+.channel-block-avatar img { width: 100%; height: 100%; object-fit: cover; }
+.channel-block-name { font-size: 0.8125rem; color: var(--color-text-primary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.channel-block-id { font-size: 0.75rem; color: var(--color-text-tertiary); font-family: var(--font-mono, monospace); margin-left: auto; white-space: nowrap; }
+.channel-block-btn { flex-shrink: 0; font-size: 0.75rem; padding: 0.25rem 0.625rem; border-radius: 0.375rem; border: 1px solid var(--color-border-primary); background: var(--color-bg-secondary); color: var(--color-text-primary); cursor: pointer; }
+.channel-block-btn:hover { border-color: var(--color-accent-primary); color: var(--color-accent-primary); }
+.channel-block-btn.is-danger:hover { border-color: var(--color-error); color: var(--color-error); }
+.channel-block-picker { display: flex; gap: 0.5rem; margin-bottom: 0.5rem; }
+.channel-block-picker .custom-select-wrapper { flex: 1 1 55%; width: auto; min-width: 0; }
+.channel-block-picker .custom-select-trigger { padding: 0.375rem 0.5rem; border-radius: 0.375rem; }
+.channel-block-picker input { font-size: 0.8125rem; padding: 0.375rem 0.5rem; border-radius: 0.375rem; border: 1px solid var(--color-border-primary); background: var(--color-bg-primary); color: var(--color-text-primary); font-family: inherit; min-width: 0; flex: 1 1 45%; }
+.channel-block-empty { font-size: 0.8125rem; color: var(--color-text-tertiary); padding: 0.375rem 0.125rem; }
+.channel-block-skel { display: flex; align-items: center; gap: 0.625rem; padding: 0.375rem 0.5rem; border-radius: 0.5rem; background: var(--color-bg-primary); border: 1px solid var(--color-border-primary); }
+.channel-block-skel-avatar { width: 1.5rem; height: 1.5rem; border-radius: 50%; flex-shrink: 0; }
+.channel-block-skel-name { width: 6rem; height: 0.75rem; border-radius: 0.25rem; }
+.channel-block-skel-id { width: 3rem; height: 0.75rem; border-radius: 0.25rem; margin-left: auto; flex-shrink: 0; }
+.channel-block-skel-trigger { width: 5rem; height: 0.75rem; border-radius: 0.25rem; }
+.channel-block-notice { font-size: 0.8125rem; color: var(--color-text-secondary); background: var(--color-bg-primary); border: 1px solid var(--color-border-primary); border-radius: 0.5rem; padding: 0.625rem 0.75rem; line-height: 1.5; }
+.channel-block-notice a { color: var(--color-accent-primary); }
+
 /* ── Chat-only mode ─────────────────────────────────────────────────────────
    Trimmed public deployment: the chat column is the whole page. Everything
    navigation- or workspace-related is removed here rather than in JS so the

@@ -254,6 +254,48 @@ RSpec.describe Clacky::ChannelConfig do
     end
   end
 
+  describe "#set_blocked_users" do
+    it "exposes blocked_users to the feishu adapter config" do
+      config = described_class.new(channels: {
+        "feishu" => { "id" => "default", "enabled" => true, "app_id" => "cli_a", "blocked_users" => ["ou_a"] }
+      })
+
+      expect(config.platform_config(:feishu)[:blocked_users]).to eq(["ou_a"])
+    end
+
+    it "does not expose blocked_users to other platforms" do
+      config = described_class.new(channels: {
+        "telegram" => { "id" => "default", "enabled" => true, "bot_token" => "t", "blocked_users" => ["ou_a"] }
+      })
+
+      expect(config.platform_config(:telegram)).not_to have_key(:blocked_users)
+    end
+
+    it "trims, dedupes and drops blanks" do
+      config = described_class.new(channels: { "feishu" => { "id" => "default", "enabled" => true, "app_id" => "cli_a" } })
+
+      expect(config.set_blocked_users(:feishu, "default", [" ou_a ", "ou_a", "", nil, "ou_b"])).to be true
+      expect(config.instance(:feishu, "default")["blocked_users"]).to eq(%w[ou_a ou_b])
+    end
+
+    it "returns false for an unknown instance and leaves the config untouched" do
+      config = described_class.new(channels: { "feishu" => { "id" => "default", "enabled" => true, "app_id" => "cli_a" } })
+
+      expect(config.set_blocked_users(:feishu, "nope", ["ou_a"])).to be false
+      expect(config.instance(:feishu, "default")["blocked_users"]).to be_nil
+    end
+
+    it "round-trips through save/load" do
+      with_temp_channels_file do |file|
+        config = described_class.new(channels: { "feishu" => { "id" => "default", "enabled" => true, "app_id" => "cli_a" } })
+        config.set_blocked_users(:feishu, "default", ["ou_a"])
+        config.save(file)
+
+        expect(described_class.load(file).platform_config(:feishu)[:blocked_users]).to eq(["ou_a"])
+      end
+    end
+  end
+
   describe "#deep_copy" do
     it "copies the progress cards flag independently of the original" do
       config = described_class.new(channels: {}, progress_cards: false)

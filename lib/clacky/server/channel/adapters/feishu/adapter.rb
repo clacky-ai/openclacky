@@ -21,7 +21,7 @@ module Clacky
           end
 
           def self.env_keys
-            %w[IM_FEISHU_APP_ID IM_FEISHU_APP_SECRET IM_FEISHU_DOMAIN IM_FEISHU_ALLOWED_USERS]
+            %w[IM_FEISHU_APP_ID IM_FEISHU_APP_SECRET IM_FEISHU_DOMAIN IM_FEISHU_ALLOWED_USERS IM_FEISHU_BLOCKED_USERS]
           end
 
           def self.platform_config(data)
@@ -29,7 +29,8 @@ module Clacky
               app_id: data["IM_FEISHU_APP_ID"],
               app_secret: data["IM_FEISHU_APP_SECRET"],
               domain: data["IM_FEISHU_DOMAIN"] || DEFAULT_DOMAIN,
-              allowed_users: data["IM_FEISHU_ALLOWED_USERS"]&.split(",")&.map(&:strip)&.reject(&:empty?)
+              allowed_users: data["IM_FEISHU_ALLOWED_USERS"]&.split(",")&.map(&:strip)&.reject(&:empty?),
+              blocked_users: data["IM_FEISHU_BLOCKED_USERS"]&.split(",")&.map(&:strip)&.reject(&:empty?)
             }
           end
 
@@ -38,6 +39,7 @@ module Clacky
             data["IM_FEISHU_APP_SECRET"] = config[:app_secret]
             data["IM_FEISHU_DOMAIN"] = config[:domain] if config[:domain]
             data["IM_FEISHU_ALLOWED_USERS"] = Array(config[:allowed_users]).join(",")
+            data["IM_FEISHU_BLOCKED_USERS"] = Array(config[:blocked_users]).join(",")
           end
 
           # Test connectivity with provided credentials (does not persist).
@@ -177,6 +179,19 @@ module Clacky
             errors
           end
 
+          # Swap the blocked-user list in place so the panel can apply a change
+          # without restarting the WebSocket connection.
+          # @param user_ids [Array<String>] open_ids
+          def update_blocked_users(user_ids)
+            @config[:blocked_users] = Array(user_ids).map(&:to_s)
+          end
+
+          private def blocked_user?(user_id)
+            blocked = Array(@config[:blocked_users]).map(&:to_s)
+            return false if blocked.empty?
+
+            blocked.include?(user_id.to_s)
+          end
 
           # Handle incoming WebSocket event
           # @param raw_event [Hash] Raw event data
@@ -203,6 +218,7 @@ module Clacky
           def handle_card_action(callback)
             operator = callback.dig("event", "operator") || {}
             user_id = operator["open_id"]
+            return {} if blocked_user?(user_id)
 
             allowed_users = @config[:allowed_users]
             return {} if allowed_users && !allowed_users.empty? && !allowed_users.include?(user_id)
@@ -220,6 +236,11 @@ module Clacky
           # @param event [Hash] Parsed message event
           # @return [void]
           def handle_message_event(event)
+            if blocked_user?(event[:user_id])
+              Clacky::Logger.info("[feishu] dropping message from blocked user #{event[:user_id]}")
+              return
+            end
+
             # In group chats, only respond when the bot is explicitly @-mentioned.
             # Private chats always respond.
             # Fail closed: if the bot's own open_id cannot be fetched (API error,

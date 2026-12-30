@@ -26,6 +26,7 @@ module Clacky
     LIST_REUSE_WINDOW = 2.0
 
     attr_accessor :protected_session_ids
+    attr_reader :sessions_dir
 
     def initialize(sessions_dir: nil)
       @sessions_dir = sessions_dir || SESSIONS_DIR

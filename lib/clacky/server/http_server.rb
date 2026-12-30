@@ -880,6 +880,16 @@ module Clacky
           elsif method == "GET" && path.match?(%r{^/api/channels/[^/]+/users$})
             platform = path.sub("/api/channels/", "").sub("/users", "")
             api_list_channel_users(platform, req, res)
+          elsif method == "GET" && path.match?(%r{^/api/channels/feishu/chats$})
+            api_feishu_chats(req, res)
+          elsif method == "GET" && path.match?(%r{^/api/channels/feishu/chats/[^/]+/members$})
+            chat_id = URI.decode_www_form_component(path[%r{^/api/channels/feishu/chats/([^/]+)/members$}, 1])
+            api_feishu_chat_members(chat_id, req, res)
+          elsif method == "GET" && path.match?(%r{^/api/channels/feishu/recent_users$})
+            api_feishu_recent_users(req, res)
+          elsif method == "PUT" && path.match?(%r{^/api/channels/[^/]+/blocked_users$})
+            platform = path.sub("/api/channels/", "").sub("/blocked_users", "")
+            api_set_blocked_users(platform, req, res)
           elsif method == "POST" && path.match?(%r{^/api/channels/qq/qr/start$})
             api_qq_qr_start(req, res)
           elsif method == "POST" && path.match?(%r{^/api/channels/qq/qr/poll$})
@@ -5084,6 +5094,122 @@ module Clacky
         json_response(res, 500, { ok: false, error: e.message })
       end
 
+      # GET /api/channels/feishu/chats?instance_id=...
+      # Group chats the bot belongs to, for the blocked-users picker.
+      def api_feishu_chats(req, res)
+        bot = feishu_bot(req.query["instance_id"].to_s.strip)
+        return json_response(res, 422, { ok: false, error: "Feishu is not configured" }) unless bot
+
+        json_response(res, 200, { ok: true, chats: bot.list_chats })
+      rescue Clacky::Channel::Adapters::Feishu::FeishuScopeError => e
+        json_response(res, 200, feishu_scope_error_body(e))
+      rescue StandardError => e
+        json_response(res, 200, { ok: false, error: e.message })
+      end
+
+      # GET /api/channels/feishu/chats/:chat_id/members?instance_id=...
+      def api_feishu_chat_members(chat_id, req, res)
+        bot = feishu_bot(req.query["instance_id"].to_s.strip)
+        return json_response(res, 422, { ok: false, error: "Feishu is not configured" }) unless bot
+
+        json_response(res, 200, { ok: true, members: bot.list_chat_members(chat_id) })
+      rescue Clacky::Channel::Adapters::Feishu::FeishuScopeError => e
+        json_response(res, 200, feishu_scope_error_body(e))
+      rescue StandardError => e
+        json_response(res, 200, { ok: false, error: e.message })
+      end
+
+      # GET /api/channels/feishu/recent_users?instance_id=...
+      # Feishu users this machine has already talked to — read from the
+      # channel_info stamped on session files. Needs no extra Feishu scope.
+      def api_feishu_recent_users(req, res)
+        instance_id = req.query["instance_id"].to_s.strip
+        instance_id = Clacky::ChannelConfig::DEFAULT_INSTANCE_ID if instance_id.empty?
+        dir = @session_manager.respond_to?(:sessions_dir) ? @session_manager.sessions_dir : Clacky::SessionManager::SESSIONS_DIR
+
+        seen = {}
+        Dir.glob(File.join(dir, "*.json")).each do |file|
+          head = begin
+            File.open(file) { |io| io.read(262_144).to_s }
+          rescue StandardError
+            next
+          end
+          idx = head.index('"channel_info"')
+          next unless idx
+
+          block = head[idx, 600].to_s
+          next unless block.include?('"platform": "feishu"')
+          next unless (block[/"channel_instance_id":\s*"([^"]*)"/, 1] || Clacky::ChannelConfig::DEFAULT_INSTANCE_ID) == instance_id
+
+          user_id = block[/"user_id":\s*"([^"]+)"/, 1]
+          next if user_id.nil? || user_id.empty?
+
+          updated_at = head[/"updated_at":\s*"([^"]+)"/, 1].to_s
+          existing = seen[user_id]
+          next if existing && existing[:updated_at].to_s >= updated_at
+
+          seen[user_id] = {
+            user_id:      user_id,
+            chat_id:      block[/"chat_id":\s*"([^"]+)"/, 1].to_s,
+            session_name: head[/"name":\s*"((?:[^"\\]|\\.)*)"/, 1].to_s,
+            updated_at:   updated_at
+          }
+        end
+
+        users = seen.values.sort_by { |u| u[:updated_at].to_s }.reverse.map { |u| u.reject { |k, _| k == :updated_at } }
+        json_response(res, 200, { ok: true, users: users })
+      rescue StandardError => e
+        json_response(res, 200, { ok: false, error: e.message })
+      end
+
+      # PUT /api/channels/:platform/blocked_users
+      # Body: { blocked_users: ["ou_..."], instance_id?: "..." }
+      # Blocked users get no reply in any group or direct chat of that instance.
+      def api_set_blocked_users(platform, req, res)
+        platform = platform.to_sym
+        body = parse_json_body(req)
+        config = Clacky::ChannelConfig.load
+        instance_id = body["instance_id"].to_s.strip
+        instance_id = config.instances(platform).first&.fetch("id", nil) if instance_id.empty?
+
+        ids = Array(body["blocked_users"]).map { |u| u.to_s.strip }.reject(&:empty?).uniq
+        unless instance_id && config.set_blocked_users(platform, instance_id, ids)
+          json_response(res, 422, { ok: false, error: "instance not found" })
+          return
+        end
+
+        config.save
+        adapter = @channel_manager.adapter_for(platform, instance_id)
+        adapter.update_blocked_users(ids) if adapter.respond_to?(:update_blocked_users)
+
+        json_response(res, 200, { ok: true, instance_id: instance_id, blocked_users: ids })
+      rescue StandardError => e
+        json_response(res, 422, { ok: false, error: e.message })
+      end
+
+      private def feishu_bot(instance_id)
+        config = Clacky::ChannelConfig.load
+        cfg = config.platform_config(:feishu, instance_id.empty? ? nil : instance_id)
+        return nil unless cfg && !cfg[:app_id].to_s.empty? && !cfg[:app_secret].to_s.empty?
+
+        Clacky::Channel::Adapters::Feishu::Bot.new(
+          app_id:     cfg[:app_id],
+          app_secret: cfg[:app_secret],
+          domain:     cfg[:domain] || Clacky::Channel::Adapters::Feishu::Adapter::DEFAULT_DOMAIN
+        )
+      end
+
+      private def feishu_scope_error_body(error)
+        scopes = error.required_scopes.empty? ? ["im:chat:readonly"] : error.required_scopes
+        {
+          ok:              false,
+          need_scope:      true,
+          required_scopes: scopes,
+          auth_url:        error.auth_url,
+          error:           "The Feishu app is missing permission: #{scopes.join(", ")}"
+        }
+      end
+
       # POST /api/upload
       # Accepts a multipart/form-data file upload (field name: "file").
       # Runs the file through FileProcessor: saves original + generates structured
@@ -5744,7 +5870,8 @@ module Clacky
           {
             app_id:        raw["app_id"] || "",
             domain:        raw["domain"] || Clacky::Channel::Adapters::Feishu::DEFAULT_DOMAIN,
-            allowed_users: raw["allowed_users"] || []
+            allowed_users: raw["allowed_users"] || [],
+            blocked_users: raw["blocked_users"] || []
           }
         when :wecom
           {

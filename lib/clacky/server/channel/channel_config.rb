@@ -165,7 +165,8 @@ module Clacky
           app_id:        raw["app_id"],
           app_secret:    raw["app_secret"],
           domain:        raw["domain"],
-          allowed_users: raw["allowed_users"]
+          allowed_users: raw["allowed_users"],
+          blocked_users: raw["blocked_users"]
         }.compact
       when :wecom
         {
@@ -258,6 +259,21 @@ module Clacky
       return false unless inst
 
       inst["name"] = name.to_s.strip
+      true
+    end
+
+    # Replace an instance's blocked-user list. Returns false when the instance
+    # does not exist — never creates one.
+    #
+    # @param platform [Symbol, String]
+    # @param instance_id [String, nil]
+    # @param user_ids [Array<String>]
+    # @return [Boolean]
+    def set_blocked_users(platform, instance_id, user_ids)
+      inst = instance(platform, instance_id)
+      return false unless inst
+
+      inst["blocked_users"] = Array(user_ids).map { |u| u.to_s.strip }.reject(&:empty?).uniq
       true
     end
 
