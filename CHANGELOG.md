@@ -4,6 +4,55 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
+## [1.5.33] - 2026-12-31
+
+### Added
+- Review GitHub pull requests inside the app: the new code review extension fetches a PR, checks out the code, runs its tests and reports a verdict
+- Add a chat-only mode for kiosk and library deployments, hiding settings, files and sessions behind an unlock key
+- Connect WeCom by scanning a QR code (#831)
+- Block selected users from reaching the Feishu bot
+- Reset the side chat from its tab menu (#830)
+- Locate the currently opened file in the workspace tree
+- Give tool calls semantic SVG icons instead of plain symbols (#820)
+- Highlight the curate button when arriving from the profile guide chips (#827)
+
+### Improved
+- Move the advisor suggestions to the end of the conversation, restyle them and hide them as soon as you send the next message
+- Keep the files panel stable across page reloads (#832)
+- Add the missing file icons in the workspace tree (#833)
+- Restore open file tabs after switching sessions (#824)
+- Keep the code review panel scroll position across re-renders, and refresh the PR list when returning from a detail view
+- Let the whole group sub-view header click back, with a larger hit target on the back button
+- Align wrapped session titles with the state icon
+- Add paragraph spacing to assistant markdown and thinking blocks
+- Rename the Git panel to 代码变更 in Chinese
+- Give each built-in extension a distinct icon color
+
+### Fixed
+- Steer a direct-chat message into the running task instead of interrupting it
+- Keep internal subagent output out of IM conversations
+- Drop the bot's own @mention from Feishu message text
+- Stop unbounded skill to subagent to skill recursion
+- Accumulate completion stats when sending queued input immediately (#829)
+- Scroll the message stream to the bottom when sending a message
+- Align the token usage line with its own tool call (#825)
+- Skip thinking blocks when reading messages aloud (#828), and avoid novelty voices for English (#821)
+- Fix audio player width in audio-only messages (#826)
+- Render and copy markdown code blocks in code review
+- Hide read aloud on image, video and audio-only messages (#823)
+- Keep the send time of archived user messages (#819)
+- Stop OAuth polling on terminal device-flow errors
+- Keep archived tool results from replaying as messages (#818)
+- Keep the aside tab badge before the close button (#817)
+- Replace the bubble when resending an edited message (#816)
+- Reject unknown CLI options in computer-use (#815)
+- Localize message timestamps (#814)
+
+### More
+- Rename the extension session group to Extensions Sessions
+- Unify tool call icon size and stroke weight
+- Add a CODEOWNERS file
+
 ## [1.5.32] - 2026-12-24
 
 ### Added
