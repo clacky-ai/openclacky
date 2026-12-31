@@ -37,7 +37,7 @@ Use the view menu at the top to switch section and density:
 ### AI review
 
 - Click **Review** and the panel starts a private review in a separate session — you don't have to wait, and the result stays attached to the pull request.
-- **View session** opens the full review conversation; **Review again** re-runs it; **Review prompt…** lets you customize the prompt (placeholders: `{url}`, `{repo}`, `{number}`, `{title}`).
+- **View session** opens the full review conversation; **Review again** re-runs it; **Review prompt…** lets you customize the prompt (`{url}` is replaced automatically with this PR's link).
 - Reviews never modify code and never post anything to GitHub on your behalf.
 
 ## Notes
