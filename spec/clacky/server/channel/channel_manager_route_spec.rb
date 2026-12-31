@@ -37,25 +37,28 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     allow(manager).to receive(:build_prompt_with_context).and_return("prompt")
   end
 
-  it "interrupts the running task instead of queueing the message" do
-    expect(agent).not_to receive(:enqueue_input)
-    expect(agent).to receive(:run).with("prompt", hash_including(files: [], display_text: "hello", created_at: Float))
+  it "steers a message that arrives while the task is running into that task" do
+    expect(agent).to receive(:enqueue_input)
+      .with("prompt", hash_including(files: [], display_text: "hello", source: :channel, delivery: "steer"))
+      .and_return("entry-1")
+    expect(agent).not_to receive(:run)
 
     manager.send(:route_message, adapter, event)
 
-    expect(interrupts).to eq(["s"])
-    expect(runs).to eq([:task])
+    expect(interrupts).to be_empty
+    expect(runs).to be_empty
   end
 
-  it "interrupts even when a previous task thread has already finished" do
+  it "steers even when a previous task thread object is still stored on the session" do
     dead_thread = double("dead-thread", alive?: false, join: nil)
     registry.with_session("s") { |s| s[:thread] = dead_thread }
 
-    expect(agent).not_to receive(:enqueue_input)
+    expect(agent).to receive(:enqueue_input)
+      .with("prompt", hash_including(delivery: "steer")).and_return("entry-1")
     manager.send(:route_message, adapter, event)
 
-    expect(interrupts).to eq(["s"])
-    expect(runs).to eq([:task])
+    expect(interrupts).to be_empty
+    expect(runs).to be_empty
   end
 
   it "runs the message as a new task on an idle session without interrupting" do
@@ -68,25 +71,10 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
     expect(runs).to eq([:task])
   end
 
-  it "retains the safety valve when the interrupted task does not stop in time" do
-    live_thread = double("live-thread", alive?: true, join: nil)
-    registry.with_session("s") { |s| s[:thread] = live_thread }
-
-    expect(agent).to receive(:enqueue_input)
-      .with("prompt", hash_including(files: [], display_text: "hello", source: :channel))
-    expect(adapter).to receive(:send_text)
-      .with("chat-1", "The current task is still stopping. Your message remains queued.")
-    expect(manager).not_to receive(:run_agent_task)
-
-    manager.send(:route_message, adapter, event)
-
-    expect(interrupts).to eq(["s"])
-    expect(runs).to be_empty
-  end
   it "broadcasts channel text and files with the same created_at passed to agent.run" do
     events = []
     web_ui = Clacky::Server::WebUIController.new("s", ->(_sid, ev) { events << ev })
-    registry.with_session("s") { |s| s[:ui] = web_ui }
+    registry.with_session("s") { |s| s[:ui] = web_ui; s[:status] = :idle }
     files = [{ name: "a.jpg", path: "/tmp/a.jpg", type: "image", data_url: "data:image/jpeg;base64,AAAA" }]
 
     manager.send(:route_message, adapter, event.merge(text: "", files: files))
@@ -128,6 +116,7 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
 
     it "does not apply the target to another bot instance" do
       allow(manager).to receive(:resolve_session).and_return("s")
+      registry.with_session("s") { |s| s[:status] = :idle }
       expect(manager).not_to receive(:bind_session)
       manager.route_message(adapter, event.merge(channel_instance_id: "other"))
       expect(channel_config.instance(:feishu)["bind_session_id"]).to eq("original")
@@ -266,12 +255,15 @@ RSpec.describe Clacky::Channel::ChannelManager, "route_message input behavior" d
       expect(enqueued.size).to eq(1)
     end
 
-    it "keeps the interrupt behavior for direct chats" do
+    it "steers a running direct-chat message into the task instead of queueing it" do
       allow(agent).to receive(:run)
       manager.send(:route_message, adapter, event.merge(chat_type: :direct))
 
-      expect(interrupts).to eq(["s"])
-      expect(enqueued).to be_empty
+      expect(interrupts).to be_empty
+      expect(agent).not_to have_received(:run)
+      expect(enqueued.size).to eq(1)
+      expect(enqueued.first[1]).to include(delivery: "steer")
+      expect(enqueued.first[1]).not_to have_key(:channel_context)
     end
   end
 end

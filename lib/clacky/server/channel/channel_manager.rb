@@ -362,8 +362,8 @@ module Clacky
         # Group chats queue additional messages instead of interrupting the
         # running task: each sender gets a "queued" card and the task worker
         # drains channel-queued entries in FIFO order once the current task
-        # settles (success, error or /stop). Direct chats keep the interrupt
-        # behavior below.
+        # settles (success, error or /stop). Direct chats steer the running
+        # task below; plain interrupt is only left for group fallbacks.
         race_context = nil
         if event[:chat_type] == :group
           queued = queue_group_message(adapter, event, session_id, session, text, files)
@@ -375,6 +375,16 @@ module Clacky
           # The snapshot above predates the enqueue attempt; refresh it so the
           # running check below sees the current status.
           session = @registry.get(session_id) || session if race_context
+        end
+
+        # IM clients split one "text + image" send into two separate events a
+        # few hundred ms apart (text first, image second). Interrupting the
+        # text task when the image arrives drops the text and sends a second
+        # "thinking" placeholder, so a direct chat message that lands while a
+        # task is running is steered into that task instead.
+        if event[:chat_type] != :group && session[:status] == :running &&
+           append_to_running_task(session_id, event, text, files)
+          return
         end
 
         # If session is running, interrupt it AND wait for the old thread to
@@ -1053,6 +1063,32 @@ module Clacky
           Clacky::Logger.warn("[ChannelManager] Failed to queue group message: #{e.message}")
           card_context || false
         end
+      end
+
+      # Feed a direct-chat message into the running task as steering input.
+      # The agent folds it into the next LLM turn of the same task, so the
+      # user gets one reply and one thinking placeholder. If the steering
+      # window already closed, enqueue_input demotes the entry to a queued
+      # turn that the task worker drains, so the message is never dropped.
+      # Returns false when the session stopped running before the enqueue.
+      private def append_to_running_task(session_id, event, text, files)
+        prompt = build_prompt_with_context(event, text)
+        msg_created_at = Time.now.to_f
+        entry_id = nil
+        @registry.with_session(session_id) do |s|
+          next unless s[:status] == :running
+
+          entry_id = s[:agent].enqueue_input(prompt, files: files, display_text: text,
+                                             source: :channel, created_at: msg_created_at,
+                                             delivery: "steer")
+        end
+        return false unless entry_id
+
+        Clacky::Logger.info("[ChannelManager] Steered running task session=#{session_id[0, 8]} entry=#{entry_id}")
+        true
+      rescue StandardError => e
+        Clacky::Logger.warn("[ChannelManager] Failed to steer running task: #{e.message}")
+        false
       end
 
       private def duplicate_message?(event, text, files)
