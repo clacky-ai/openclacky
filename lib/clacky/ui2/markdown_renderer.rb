@@ -36,6 +36,7 @@ module Clacky
           require "tty-markdown" unless defined?(TTY::Markdown)
           # Tables need CJK-aware column widths before anything is rendered.
           require_relative "tty_markdown_cjk_table_patch" unless defined?(Clacky::UI2::TTYMarkdownCJKTablePatch)
+          require_relative "tty_markdown_link_patch" unless defined?(Clacky::UI2::TTYMarkdownLinkPatch)
 
           content = align_box_diagrams(content)
 

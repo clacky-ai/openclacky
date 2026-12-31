@@ -69,6 +69,26 @@ RSpec.describe Clacky::UI2::MarkdownRenderer do
       expect(result.scan(/\e\[/)).not_to be_empty
     end
 
+    # Regression: tty-markdown calls URI.parse on every link href to spot
+    # mailto: links, and a file:// path with Chinese characters raises
+    # URI::InvalidURIError. render swallowed it and returned the raw markdown
+    # for the whole message.
+    it "renders links whose file path contains non-ASCII characters" do
+      allow(TTY::Screen).to receive(:width).and_return(200)
+
+      markdown = <<~MD
+        ## 执行步骤
+
+        [deploy.sh](file:///Users/demo/Desktop/项目方案/deploy.sh)
+      MD
+
+      result = described_class.render(markdown)
+
+      expect(result).not_to include("##")
+      expect(result).to include("执行步骤")
+      expect(result).to include("项目方案")
+    end
+
     # Regression: tty-markdown sized table columns with String#length, so a
     # cell of 40 Chinese characters was counted as 40 columns instead of 80.
     # The table was laid out too narrow, text ran past the border and the
