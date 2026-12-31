@@ -334,6 +334,11 @@ module Clacky
         event = { type: "phase_start", session_id: @session_id, phase_id: pid, kind: kind.to_s }
         event[:label] = label if label
         @broadcaster.call(@session_id, event)
+        # Channel subscribers need the phase boundaries too: subagent output is
+        # folded into a WebUI card but must not leak into the IM chat.
+        forward_to_subscribers do |sub|
+          sub.phase_start(kind: kind, label: label, concurrent: concurrent) if sub.respond_to?(:phase_start)
+        end
         pid
       end
 
@@ -344,6 +349,9 @@ module Clacky
         event = { type: "phase_end", session_id: @session_id, phase_id: phase_id }
         event[:summary] = summary if summary
         @broadcaster.call(@session_id, event)
+        forward_to_subscribers do |sub|
+          sub.phase_end(phase_id, summary: summary) if sub.respond_to?(:phase_end)
+        end
       end
 
       def show_error(message, code: nil, top_up_url: nil, raw_message: nil)

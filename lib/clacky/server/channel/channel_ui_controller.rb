@@ -22,6 +22,14 @@ module Clacky
       PROCESS_STATUS_MAX_LENGTH = 240
       TERMINAL_PROGRESS_STATES = %i[waiting success failed interrupted].freeze
 
+      # Phases wrap internal subagent runs (memory update, skill auto-evolution,
+      # invoke_skill, parallel fan-out). The WebUI folds their output into cards,
+      # but an IM chat has nothing to fold it into, so it must stay out of the
+      # conversation: chores are silent, subagents keep interim narration (still
+      # gated by process_messages) and drop only their final reply.
+      CHORE_PHASE_KINDS = %w[memory_update skill_evolution].freeze
+      SUBAGENT_PHASE_KINDS = %w[subagent fanout_subagent].freeze
+
       attr_reader :platform, :chat_id
 
       # @param event   [Hash]          inbound IM event
@@ -220,6 +228,8 @@ module Clacky
       end
 
       def show_assistant_message(content, files:, interim: false, created_at: nil)
+        return if internal_phase_message?(interim)
+
         if interim
           # Intermediate narration before a tool call. Suppressed unless
           # tool-process messages are enabled; flush pending previews first
@@ -247,6 +257,28 @@ module Clacky
           Clacky::Logger.info("[ChannelUI] sending file path=#{f[:path].inspect} name=#{f[:name].inspect}")
           send_file(f[:path], f[:name])
         end
+      end
+
+      # WebUIController forwards phase boundaries to channel subscribers in the
+      # thread running the subagent. Track the nesting per thread so
+      # #show_assistant_message can tell internal output from the answer.
+      def phase_start(kind:, label: nil, concurrent: false)
+        stack = (Thread.current[:clacky_channel_phase_kinds] ||= [])
+        stack.push(kind.to_s)
+        SecureRandom.uuid
+      end
+
+      def phase_end(phase_id, summary: nil)
+        stack = Thread.current[:clacky_channel_phase_kinds]
+        stack.pop if stack && !stack.empty?
+      end
+
+      private def internal_phase_message?(interim)
+        stack = Thread.current[:clacky_channel_phase_kinds]
+        return false if stack.nil? || stack.empty?
+        return true if stack.any? { |kind| CHORE_PHASE_KINDS.include?(kind) }
+
+        !interim && stack.any? { |kind| SUBAGENT_PHASE_KINDS.include?(kind) }
       end
 
       def show_tool_call(name, args)

@@ -199,6 +199,33 @@ RSpec.describe Clacky::Server::WebUIController, "#emit" do
   end
 end
 
+RSpec.describe Clacky::Server::WebUIController, "#phase_start / #phase_end" do
+  let(:events) { [] }
+  let(:controller) do
+    described_class.new("test-session", ->(_sid, event) { events << event })
+  end
+  let(:subscriber) { double("channel_ui", phase_start: nil, phase_end: nil) }
+
+  before { controller.subscribe_channel(subscriber) }
+
+  it "forwards phase boundaries to channel subscribers" do
+    expect(subscriber).to receive(:phase_start).with(kind: "memory_update", label: "Updating memory", concurrent: false)
+
+    pid = controller.phase_start(kind: "memory_update", label: "Updating memory")
+
+    expect(subscriber).to receive(:phase_end).with(pid, summary: nil)
+    controller.phase_end(pid)
+  end
+
+  it "keeps broadcasting phase events to the browser" do
+    pid = controller.phase_start(kind: "subagent")
+
+    expect(events.map { |e| e[:type] }).to eq(%w[phase_start])
+    controller.phase_end(pid)
+    expect(events.map { |e| e[:type] }).to eq(%w[phase_start phase_end])
+  end
+end
+
 RSpec.describe Clacky::Server::WebUIController, "feedback countdown" do
   let(:events) { Queue.new }
   let(:controller) { described_class.new("s", ->(_sid, event) { events << event }) }

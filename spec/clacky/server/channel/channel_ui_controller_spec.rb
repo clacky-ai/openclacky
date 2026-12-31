@@ -2,6 +2,7 @@
 
 require "spec_helper"
 require "clacky/server/channel"
+require "clacky/server/web_ui_controller"
 
 RSpec.describe Clacky::Channel::ChannelUIController do
   let(:sent) { [] }
@@ -485,6 +486,74 @@ RSpec.describe Clacky::Channel::ChannelUIController do
     it "removes an angle-bracket file link in full" do
       controller.show_assistant_message("见 [备份(旧) 副本.pdf](<file:///tmp/a/备份(旧) 副本.pdf>)", files: [])
       expect(sent.first).to eq("见")
+    end
+  end
+
+  describe "internal phase output" do
+    it "drops chore subagent replies (memory update / skill evolution)" do
+      %w[memory_update skill_evolution].each do |kind|
+        pid = controller.phase_start(kind: kind)
+        controller.show_assistant_message("This task doesn't warrant a new skill.", files: [])
+        controller.phase_end(pid)
+      end
+
+      expect(sent).to be_empty
+    end
+
+    it "drops chore interim narration even when process messages are enabled" do
+      pid = controller.phase_start(kind: "memory_update")
+      controller.show_assistant_message("checking memory files", files: [], interim: true)
+      controller.phase_end(pid)
+
+      expect(sent).to be_empty
+    end
+
+    it "drops a subagent's final reply but keeps interim narration" do
+      pid = controller.phase_start(kind: "subagent")
+      controller.show_assistant_message("looking up the skill", files: [], interim: true)
+      controller.show_assistant_message("skill answer", files: [])
+      controller.phase_end(pid)
+
+      expect(sent).to eq(["looking up the skill"])
+    end
+
+    it "drops fan-out subagent final replies" do
+      pid = controller.phase_start(kind: "fanout_subagent", concurrent: true)
+      controller.show_assistant_message("subtask done", files: [])
+      controller.phase_end(pid)
+
+      expect(sent).to be_empty
+    end
+
+    it "resumes sending once the phase closes" do
+      pid = controller.phase_start(kind: "memory_update")
+      controller.show_assistant_message("no memory change", files: [])
+      controller.phase_end(pid)
+      controller.show_assistant_message("the real answer", files: [])
+
+      expect(sent).to eq(["the real answer"])
+    end
+
+    it "keeps the outer phase active across nested phases" do
+      outer = controller.phase_start(kind: "subagent")
+      inner = controller.phase_start(kind: "memory_update")
+      controller.phase_end(inner)
+      controller.show_assistant_message("subagent reply", files: [])
+      controller.phase_end(outer)
+
+      expect(sent).to be_empty
+    end
+
+    it "keeps background replies out of the chat through WebUIController phases" do
+      web_ui = Clacky::Server::WebUIController.new("session-1", ->(_sid, _event) {})
+      web_ui.subscribe_channel(controller)
+
+      pid = web_ui.phase_start(kind: "memory_update")
+      web_ui.show_assistant_message("无需更新记忆。", files: [])
+      web_ui.phase_end(pid)
+
+      web_ui.show_assistant_message("任务完成，结果如下。", files: [])
+      expect(sent).to eq(["任务完成，结果如下。"])
     end
   end
 
