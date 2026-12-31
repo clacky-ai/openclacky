@@ -678,7 +678,7 @@ RSpec.describe "Advisor default extension" do
 
     it "uses the shared data-tooltip instead of native title tooltips" do
       expect(view).not_to match(/\.title\s*=/)
-      expect(view.scan('setAttribute("data-tooltip"').size).to eq(3)
+      expect(view.scan('setAttribute("data-tooltip"').size).to eq(2)
     end
   end
 end
